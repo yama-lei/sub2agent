@@ -3,6 +3,7 @@
 package tools
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -79,4 +80,43 @@ func SensitivePath(homeDir, target string) bool {
 		}
 	}
 	return false
+}
+
+// RealPath resolves every symlink in p, including a dangling final link and
+// links in a parent of a not-yet-existing file, so the gate judges where an
+// operation actually lands. ok is false when the chain cannot be resolved
+// (a loop, or more than 40 hops); callers must then deny.
+func RealPath(p string) (string, bool) {
+	return realPath(filepath.Clean(p), 0)
+}
+
+func realPath(p string, hops int) (string, bool) {
+	if hops > 40 {
+		return "", false
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r, true
+	}
+	if fi, err := os.Lstat(p); err == nil {
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return "", false // exists but cannot be resolved (permissions)
+		}
+		t, err := os.Readlink(p)
+		if err != nil {
+			return "", false
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
+		return realPath(filepath.Clean(t), hops+1)
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p, true
+	}
+	rp, ok := realPath(parent, hops+1)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(rp, filepath.Base(p)), true
 }

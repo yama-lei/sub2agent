@@ -219,25 +219,58 @@ func (r *Runtime) resolvePath(p string) string {
 	return filepath.Clean(filepath.Join(r.Root, p))
 }
 
+// allowedDir reports whether target is inside the workspace or an added
+// directory both as written and with symlinks resolved, so a link inside the
+// workspace cannot reach outside it.
 func (r *Runtime) allowedDir(target string) bool {
-	if InsideDir(r.Root, target) {
-		return true
+	real, ok := RealPath(target)
+	if !ok {
+		return false
 	}
+	roots := []string{r.Root}
 	for _, d := range r.Policy.AddDirs {
-		if d != "" && InsideDir(r.resolvePath(d), target) {
+		if d != "" {
+			roots = append(roots, r.resolvePath(d))
+		}
+	}
+	for _, root := range roots {
+		if !InsideDir(root, target) {
+			continue
+		}
+		if realRoot, ok := RealPath(root); ok && InsideDir(realRoot, real) {
 			return true
 		}
 	}
 	return false
 }
 
+// isHardDeniedPath checks target as written and with symlinks resolved
+// against the sensitive stores and deny paths (themselves resolved too). An
+// unresolvable chain is denied.
 func (r *Runtime) isHardDeniedPath(target string) bool {
-	if SensitivePath(r.Home, target) {
+	real, ok := RealPath(target)
+	if !ok {
 		return true
 	}
-	for _, d := range r.Policy.DenyPaths {
-		if d != "" && InsideDir(r.resolvePath(d), target) {
+	homes := []string{r.Home}
+	if rh, ok := RealPath(r.Home); ok && r.Home != "" {
+		homes = append(homes, rh)
+	}
+	for _, h := range homes {
+		if SensitivePath(h, target) || SensitivePath(h, real) {
 			return true
+		}
+	}
+	for _, d := range r.Policy.DenyPaths {
+		if d == "" {
+			continue
+		}
+		dp := r.resolvePath(d)
+		rdp, _ := RealPath(dp)
+		for _, x := range []string{dp, rdp} {
+			if x != "" && (InsideDir(x, target) || InsideDir(x, real)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -788,6 +821,9 @@ func doGrep(ctx context.Context, base, pattern, globFilter string) (string, erro
 				return filepath.SkipDir
 			}
 			return nil
+		}
+		if !d.Type().IsRegular() && p != base {
+			return nil // never follow links found while searching
 		}
 		raw, err := os.ReadFile(p)
 		if err != nil || len(raw) > 2<<20 {
