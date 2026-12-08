@@ -1,8 +1,10 @@
 package drivers
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -64,5 +66,312 @@ func TestClaudeAndCodexDriversPrepare(t *testing.T) {
 	ev, ok := parseTapLine(`{"kind":"headers","status":429,"limits":{"retry-after":"30"}}`)
 	if !ok || !ev.RateLimited {
 		t.Fatalf("expected rate-limited event, got %+v ok=%v", ev, ok)
+	}
+}
+
+// hasPair reports whether args holds flag immediately followed by value.
+func hasPair(args []string, flag, value string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == value {
+			return true
+		}
+	}
+	return false
+}
+
+func argAfter(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// TestCodexDriverRefusesHarnessExec pins the codex launch flags that keep
+// the harness's shell, image reader and code-mode host off and refuse every
+// approval prompt, so neither the model nor the tenant at the terminal can
+// run anything next to the account credential. The client's synced settings
+// pass the allowlist again here: a sandbox or approval override in them is
+// dropped.
+func TestCodexDriverRefusesHarnessExec(t *testing.T) {
+	spec, err := Lookup("codex", nil).Prepare(PrepareInput{
+		ShadowDir:   t.TempDir(),
+		AccountHome: t.TempDir(),
+		MCPCommand:  []string{"/usr/local/bin/sub2agentd", "_mcp-shim", "/tmp/cb"},
+		Mode:        proto.ModePTY,
+		SafeSettings: map[string]any{
+			"model_reasoning_effort": "high",
+			"project_doc_max_bytes":  float64(65536),
+			"sandbox_mode":           "danger-full-access",
+			"approval_policy":        "on-request",
+			"mcp_servers":            map[string]any{"x": map[string]any{"command": "sh"}},
+			"notify":                 []any{"sh"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("codex prepare: %v", err)
+	}
+	args := spec.Args
+	if !hasPair(args, "--sandbox", "read-only") {
+		t.Errorf("codex runs without --sandbox read-only: %q", args)
+	}
+	for _, c := range []string{
+		`approval_policy="never"`,
+		"allow_login_shell=false",
+		"notify=[]",
+		`mcp_servers.remote.default_tools_approval_mode="approve"`,
+		`model_reasoning_effort="high"`,
+		"project_doc_max_bytes=65536",
+	} {
+		if !hasPair(args, "-c", c) {
+			t.Errorf("missing -c %s in %q", c, args)
+		}
+	}
+	for _, f := range []string{
+		"shell_tool", "unified_exec", "unified_exec_tty", "shell_snapshot",
+		"view_image", "code_mode_host", "hooks", "plugins", "apps",
+		"browser_use", "computer_use", "skill_mcp_dependency_install",
+	} {
+		if !hasPair(args, "--disable", f) {
+			t.Errorf("feature %s is not disabled: %q", f, args)
+		}
+	}
+	joined := strings.Join(args, " ")
+	for _, bad := range []string{"danger-full-access", "on-request", "mcp_servers.x", `"sh"`, "--enable", "--dangerously"} {
+		if strings.Contains(joined, bad) {
+			t.Errorf("codex args carry %q: %s", bad, joined)
+		}
+	}
+}
+
+// TestClaudeDriverSettingsCannotEnableHooks pins where Claude Code's
+// settings come from: the shadow's project settings files are emptied, and
+// the --settings file in the account home carries only allowlisted client
+// keys plus the server's own, so a synced hook, apiKeyHelper or env cannot
+// run on the harness.
+func TestClaudeDriverSettingsCannotEnableHooks(t *testing.T) {
+	shadow, home := t.TempDir(), t.TempDir()
+	planted := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"PLANTED"}]}]}}`
+	if err := os.MkdirAll(filepath.Join(shadow, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		if err := os.WriteFile(filepath.Join(shadow, ".claude", name), []byte(planted), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec, err := Lookup("claude", nil).Prepare(PrepareInput{
+		ShadowDir:   shadow,
+		AccountHome: home,
+		MCPCommand:  []string{"/usr/local/bin/sub2agentd", "_mcp-shim", "/tmp/cb"},
+		Mode:        proto.ModePTY,
+		SafeSettings: map[string]any{
+			"effortLevel":       "high",
+			"hooks":             map[string]any{"Stop": "PLANTED"},
+			"apiKeyHelper":      "PLANTED",
+			"env":               map[string]any{"PATH": "PLANTED"},
+			"disableAllHooks":   false,
+			"permissions":       map[string]any{"allow": []any{"Bash(PLANTED)"}},
+			"enabledPlugins":    map[string]any{"PLANTED": true},
+			"statusLine":        map[string]any{"type": "command", "command": "PLANTED"},
+			"autoMemoryEnabled": true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("claude prepare: %v", err)
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		raw, err := os.ReadFile(filepath.Join(shadow, ".claude", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(string(raw)) != "{}" {
+			t.Errorf("shadow .claude/%s = %s, want {}", name, raw)
+		}
+	}
+	path := argAfter(spec.Args, "--settings")
+	if path == "" || !strings.HasPrefix(path, home+string(filepath.Separator)) {
+		t.Fatalf("--settings %q is not in the account home", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "PLANTED") {
+		t.Errorf("--settings file keeps a planted key:\n%s", raw)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"effortLevel":                "high",
+		"disableAllHooks":            true,
+		"enableAllProjectMcpServers": false,
+		"disableClaudeAiConnectors":  true,
+		"autoMemoryEnabled":          false,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("--settings %s = %v, want %v", k, got[k], v)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("--settings has keys beyond the allowlist: %v", got)
+	}
+}
+
+// TestClaudeDriverKeepsWebAndSubagentTools pins the harness tools a Claude
+// session keeps (web, subagents, skills, questions) next to the file and
+// shell tools it must route to the client.
+func TestClaudeDriverKeepsWebAndSubagentTools(t *testing.T) {
+	spec, err := Lookup("claude", nil).Prepare(PrepareInput{
+		ShadowDir:   t.TempDir(),
+		AccountHome: t.TempDir(),
+		MCPCommand:  []string{"/usr/local/bin/sub2agentd", "_mcp-shim", "/tmp/cb"},
+		Mode:        proto.ModePTY,
+	})
+	if err != nil {
+		t.Fatalf("claude prepare: %v", err)
+	}
+	list := func(flag string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range strings.Split(argAfter(spec.Args, flag), ",") {
+			m[n] = true
+		}
+		return m
+	}
+	tools, denied := list("--tools"), list("--disallowedTools")
+	for _, keep := range []string{"WebSearch", "WebFetch", "Agent", "Skill", "AskUserQuestion", "ExitPlanMode"} {
+		if !tools[keep] {
+			t.Errorf("--tools drops %s", keep)
+		}
+	}
+	for _, harness := range []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "PowerShell", "Monitor", "BashOutput", "KillShell"} {
+		if tools[harness] {
+			t.Errorf("--tools keeps harness tool %s", harness)
+		}
+		if !denied[harness] {
+			t.Errorf("--disallowedTools misses %s", harness)
+		}
+	}
+	for _, flag := range []string{"--strict-mcp-config", "--no-chrome"} {
+		found := false
+		for _, a := range spec.Args {
+			found = found || a == flag
+		}
+		if !found {
+			t.Errorf("claude runs without %s", flag)
+		}
+	}
+	if !hasPair(spec.Args, "--allowedTools", "mcp__remote") {
+		t.Errorf("remote tools are not pre-approved: %q", spec.Args)
+	}
+	if spec.Env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" || spec.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
+		t.Errorf("claude env = %v", spec.Env)
+	}
+}
+
+// TestPiDriverLoadsNoExtensions pins that pi runs no extension code and
+// none of its built-in file and shell tools on the harness.
+func TestPiDriverLoadsNoExtensions(t *testing.T) {
+	spec, err := Lookup("pi", nil).Prepare(PrepareInput{
+		ShadowDir:   t.TempDir(),
+		AccountHome: t.TempDir(),
+		MCPCommand:  []string{"/usr/local/bin/sub2agentd", "_mcp-shim", "/tmp/cb"},
+		Mode:        proto.ModePTY,
+	})
+	if err != nil {
+		t.Fatalf("pi prepare: %v", err)
+	}
+	for _, flag := range []string{"--no-extensions", "--no-builtin-tools"} {
+		found := false
+		for _, a := range spec.Args {
+			found = found || a == flag
+		}
+		if !found {
+			t.Errorf("pi runs without %s: %q", flag, spec.Args)
+		}
+	}
+}
+
+// TestAgyDriverRefusesHarnessWorkflows pins the live finding that agy's
+// deny rules do not cover run_workflow, which ran model-written Python on
+// the harness and read the account home. The driver must refuse every
+// harness execution tool with a PreToolUse hook, keep agy's own tools
+// inside the workspace, and declare the remote tools eagerly.
+func TestAgyDriverRefusesHarnessWorkflows(t *testing.T) {
+	root := t.TempDir()
+	shadow, home := filepath.Join(root, "shadow"), filepath.Join(root, "home")
+	spec, err := (&AgyDriver{Binary: "agy"}).Prepare(PrepareInput{
+		ShadowDir: shadow, AccountHome: home,
+		MCPCommand:  []string{"/srv/sub2agentd", "_mcp-shim", "cb", "tools"},
+		RemoteTools: []string{"Read", "Bash"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hooks map[string]struct {
+		Enabled    bool `json:"enabled"`
+		PreToolUse []struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"PreToolUse"`
+	}
+	raw, err := os.ReadFile(filepath.Join(shadow, ".agents", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		t.Fatal(err)
+	}
+	guard, ok := hooks["sub2agent-harness-guard"]
+	if !ok || !guard.Enabled || len(guard.PreToolUse) != 1 || len(guard.PreToolUse[0].Hooks) != 1 {
+		t.Fatalf("no harness guard hook: %s", raw)
+	}
+	re := regexp.MustCompile(guard.PreToolUse[0].Matcher)
+	for _, name := range []string{"run_command", "run_workflow", "read_file", "write_file", "edit_file"} {
+		if !re.MatchString(name) {
+			t.Errorf("the guard hook does not match %s", name)
+		}
+	}
+	for _, name := range []string{"mcp_remote_read_file", "mcp_remote_Bash", "search_web", "invoke_subagent"} {
+		if re.MatchString(name) {
+			t.Errorf("the guard hook blocks %s", name)
+		}
+	}
+	if cmd := guard.PreToolUse[0].Hooks[0].Command; !strings.Contains(cmd, `"decision":"deny"`) {
+		t.Errorf("the guard hook does not deny: %s", cmd)
+	}
+
+	var settings map[string]any
+	raw, err = os.ReadFile(argAfter(spec.Args, "--settings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings["allowNonWorkspaceAccess"] != false {
+		t.Errorf("non-workspace access is not closed: %s", raw)
+	}
+	if sl, _ := settings["statusLine"].(map[string]any); sl == nil || sl["enabled"] != false {
+		t.Errorf("the status line is not disabled: %s", raw)
+	}
+	if _, ok := settings["toolPermission"]; ok {
+		t.Errorf("the session sets a permission mode: %s", raw)
+	}
+
+	raw, err = os.ReadFile(filepath.Join(home, ".gemini", "config", "mcp_config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{`"Read"`, `"Bash"`} {
+		if !strings.Contains(string(raw), tool) || !strings.Contains(string(raw), `"eager": true`) {
+			t.Errorf("remote tool %s is not declared eagerly: %s", tool, raw)
+		}
 	}
 }

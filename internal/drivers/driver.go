@@ -17,9 +17,12 @@ type LaunchSpec struct {
 
 // PrepareInput supplies everything a Driver needs to configure a shadow dir.
 type PrepareInput struct {
-	ShadowDir    string
-	AccountHome  string
-	MCPCommand   []string // e.g. [sub2agentd, "_mcp-shim", callbackFile, toolsFile, listedFile]
+	ShadowDir   string
+	AccountHome string
+	MCPCommand  []string // e.g. [sub2agentd, "_mcp-shim", callbackFile, toolsFile, listedFile]
+	// RemoteTools names the client tools the remote MCP server offers at
+	// launch, so a driver can declare them up front.
+	RemoteTools  []string
 	Model        string
 	ResumeID     string
 	Mode         proto.Mode

@@ -388,6 +388,7 @@ func (g *Gateway) startSession(
 		ShadowDir:    shadowDir,
 		AccountHome:  accountHome,
 		MCPCommand:   append([]string{g.selfExe}, br.MCPArgs()...),
+		RemoteTools:  mcpToolNames(initialTools),
 		Model:        hello.Model,
 		ResumeID:     hello.ResumeID,
 		Mode:         hello.Mode,
@@ -934,4 +935,13 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	if s.sessRoot != "" {
 		_ = os.RemoveAll(s.sessRoot)
 	}
+}
+
+// mcpToolNames lists the names of the client's remote tools.
+func mcpToolNames(defs []proto.MCPToolDef) []string {
+	names := make([]string, 0, len(defs))
+	for _, d := range defs {
+		names = append(names, d.Name)
+	}
+	return names
 }

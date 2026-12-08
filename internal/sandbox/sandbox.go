@@ -3,18 +3,24 @@
 package sandbox
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/drivers"
 	"github.com/bayma888/sub2agent/internal/proto"
 	"github.com/bayma888/sub2agent/internal/shim"
+	"github.com/bayma888/sub2agent/internal/syncpolicy"
 )
 
 // ProbeBwrap tests whether bwrap can actually create a user namespace on this
@@ -74,6 +80,12 @@ func PrepareShadow(shadowDir, localCwd, agent, selfExe, clipFile string, bundle 
 		"- Do NOT rely on local server filesystem state; treat `%s` as the project root.\n",
 		shadowDir, localCwd, localCwd)
 
+	// The bundle comes from the client and is untrusted: only allowlisted
+	// workflow files reach the shadow, sanitized (see internal/syncpolicy).
+	bundle, dropped := syncpolicy.SanitizeBundle(agent, bundle)
+	for _, d := range dropped {
+		log.Printf("sync: dropped %s", d)
+	}
 	if bundle != nil {
 		if bundle.GitStatus != "" {
 			fmt.Fprintf(&md, "\n## Local Git Status\n```\n%s\n```\n", bundle.GitStatus)
@@ -82,28 +94,58 @@ func PrepareShadow(shadowDir, localCwd, agent, selfExe, clipFile string, bundle 
 			fmt.Fprintf(&md, "\n## Project Instructions (%s)\n\n%s\n", inst.RelPath, inst.Content)
 		}
 		for _, ef := range bundle.ExtraFiles {
-			if dst, ok := safeJoin(shadowDir, ef.RelPath); ok {
-				_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-				_ = os.WriteFile(dst, []byte(ef.Content), 0o600)
+			if err := writeShadowFile(shadowDir, ef.RelPath, ef.Content); err != nil {
+				return "", err
 			}
 		}
 		for _, sk := range bundle.Skills {
-			if dst, ok := safeJoin(shadowDir, filepath.Join(sk.Dir, "SKILL.md")); ok {
-				note := fmt.Sprintf("> Local skill files at %s/%s/ (access via mcp__remote__* tools):\n> %s",
-					strings.TrimRight(localCwd, "/"), sk.Dir, strings.Join(sk.Files, "  "))
-				annotated := insertAfterFrontmatter(sk.SkillMD, note)
-				_ = os.MkdirAll(filepath.Dir(dst), 0o700)
-				_ = os.WriteFile(dst, []byte(annotated), 0o600)
+			note := fmt.Sprintf("> Local skill files at %s/%s/ (access via mcp__remote__* tools):\n> %s",
+				strings.TrimRight(localCwd, "/"), sk.Dir, strings.Join(sk.Files, "  "))
+			rel := sk.Dir + "/SKILL.md"
+			annotated := syncpolicy.SanitizePromptFile(rel, insertAfterFrontmatter(sk.SkillMD, note))
+			if err := writeShadowFile(shadowDir, rel, annotated); err != nil {
+				return "", err
 			}
 		}
 	}
 
+	// The header carries client-reported paths, so the whole memory file is
+	// sanitized, not just the synced instructions.
+	memory := syncpolicy.SanitizeInstructions(md.String())
 	for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
-		if err := os.WriteFile(filepath.Join(shadowDir, name), []byte(md.String()), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(shadowDir, name), []byte(memory), 0o600); err != nil {
 			return "", err
 		}
 	}
 	return shimBinDir, nil
+}
+
+// writeShadowFile writes one sanitized workflow file below shadowDir. The
+// path was allowlisted by syncpolicy; containment is checked again here, and
+// no directory on the way may be a symlink, so a file can only land where its
+// path says.
+func writeShadowFile(shadowDir, rel, content string) error {
+	dst, ok := safeJoin(shadowDir, rel)
+	if !ok {
+		return fmt.Errorf("sync: path %q escapes the shadow", rel)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	for dir := filepath.Dir(dst); dir != shadowDir && len(dir) > len(shadowDir); dir = filepath.Dir(dir) {
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			return fmt.Errorf("sync: %s is not a plain directory", dir)
+		}
+	}
+	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // SeedAccountHome creates an ephemeral per-session account home populated with
@@ -129,10 +171,9 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 			copyIfExists(filepath.Join(srcConfigDir, "auth.json"), filepath.Join(dst, "auth.json"))
 			copyIfExists(filepath.Join(srcConfigDir, "models_cache.json"), filepath.Join(dst, "models_cache.json"))
 			copyIfExists(filepath.Join(srcConfigDir, "installation_id"), filepath.Join(dst, "installation_id"))
-			// Carry the account's provider/model setup (its own credentials), but
-			// drop host hooks/plugins/marketplaces and pre-trust the shadow dir so
-			// codex skips its first-run "choose how to use Codex" + trust dialogs.
-			seedCodexConfig(filepath.Join(srcConfigDir, "config.toml"), filepath.Join(dst, "config.toml"), shadowDir)
+			if err := seedCodexConfig(filepath.Join(srcConfigDir, "config.toml"), filepath.Join(dst, "config.toml"), shadowDir); err != nil {
+				return err
+			}
 		}
 
 	case "pi":
@@ -149,8 +190,11 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 		_ = os.MkdirAll(dst, 0o700)
 		if srcConfigDir != "" {
 			// Copy minimal auth/state files (skip huge brain/ and conversations/).
-			for _, f := range []string{"settings.json", "installation_id", "jetski_state.pbtxt"} {
+			for _, f := range []string{"installation_id", "jetski_state.pbtxt"} {
 				copyIfExists(filepath.Join(srcConfigDir, f), filepath.Join(dst, f))
+			}
+			if err := seedAgySettings(filepath.Join(srcConfigDir, "settings.json"), filepath.Join(dst, "settings.json")); err != nil {
+				return err
 			}
 			// agy gates its first-run wizard (color scheme + terms consent) on this
 			// marker; without it the CLI stops at a multi-step TUI wizard.
@@ -224,40 +268,63 @@ func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string
 	_ = os.WriteFile(filepath.Join(accountHome, ".claude.json"), b, 0o600)
 }
 
-// seedCodexConfig copies the account's codex config.toml while dropping host
-// hooks/plugins/marketplaces (which must never leak into a session) and adds a
-// trusted-workspace entry for the shadow dir. Keeping the account's provider and
-// auth setup is what makes codex start straight into its prompt instead of its
-// first-run "choose how to use Codex" wizard.
-func seedCodexConfig(srcPath, dstPath, shadowDir string) {
-	var lines []string
-	if raw, err := os.ReadFile(srcPath); err == nil {
-		skip := false
-		for _, line := range strings.Split(string(raw), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "[") {
-				key := strings.TrimLeft(trimmed, "[")
-				key = strings.TrimLeft(key, "[")
-				name := strings.TrimSpace(strings.SplitN(key, ".", 2)[0])
-				name = strings.Trim(name, "\"]")
-				switch name {
-				case "hooks", "plugins", "marketplaces":
-					skip = true
-				default:
-					skip = false
-				}
-			}
-			if !skip {
-				lines = append(lines, line)
+// codexAccountConfigKeys are the parts of an account's codex config.toml a
+// session keeps: how the account reaches its model, and the notices that
+// would otherwise open a dialog. Everything else is dropped, and a key codex
+// adds later stays dropped until it is reviewed: mcp_servers, hooks, plugins
+// and notify run commands on the harness, profiles and projects change the
+// sandbox and approval policy, and instruction-file keys read harness files
+// into the prompt.
+var codexAccountConfigKeys = map[string]bool{
+	"model_provider":                 true,
+	"model_providers":                true,
+	"preferred_auth_method":          true,
+	"forced_login_method":            true,
+	"forced_chatgpt_workspace_id":    true,
+	"model":                          true,
+	"model_reasoning_effort":         true,
+	"model_reasoning_summary":        true,
+	"model_verbosity":                true,
+	"model_context_window":           true,
+	"model_auto_compact_token_limit": true,
+	"service_tier":                   true,
+	"notice":                         true,
+}
+
+// seedCodexConfig writes the session's codex config.toml: the allowlisted
+// part of the account's own config, plus a trusted-project entry for the
+// shadow so codex starts straight into its prompt instead of a trust dialog.
+// An account config that does not parse is an error: the session would
+// otherwise run against a different provider than the account was set up
+// for.
+func seedCodexConfig(srcPath, dstPath, shadowDir string) error {
+	kept := map[string]any{}
+	raw, err := os.ReadFile(srcPath)
+	switch {
+	case err == nil:
+		var all map[string]any
+		if _, err := toml.Decode(string(raw), &all); err != nil {
+			return fmt.Errorf("codex account config %s: %w", srcPath, err)
+		}
+		for k, v := range all {
+			if codexAccountConfigKeys[k] {
+				kept[k] = v
 			}
 		}
+	case !os.IsNotExist(err):
+		return err
 	}
-	// Trust the session shadow workspace so codex does not open a trust dialog.
 	if shadowDir != "" {
-		lines = append(lines, "", fmt.Sprintf("[projects.%q]", shadowDir), `trust_level = "trusted"`)
+		kept["projects"] = map[string]any{shadowDir: map[string]any{"trust_level": "trusted"}}
 	}
-	_ = os.MkdirAll(filepath.Dir(dstPath), 0o700)
-	_ = os.WriteFile(dstPath, []byte(strings.Join(lines, "\n")), 0o600)
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(kept); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(dstPath, buf.Bytes(), 0o600)
 }
 
 func copyIfExists(src, dst string) {
@@ -411,4 +478,42 @@ func copyDirLimited(src, dst string) error {
 		}
 		return os.WriteFile(target, raw, 0o600)
 	})
+}
+
+// agyAccountSettingsKeys are the account settings.json keys a session
+// keeps. Everything else is dropped: the permission mode, non-workspace
+// access, allow rules, trusted workspaces, hooks, the status line and the
+// editor all either run commands or widen what agy's own tools may touch.
+var agyAccountSettingsKeys = map[string]bool{
+	"colorScheme":        true,
+	"model":              true,
+	"showFeedbackSurvey": true,
+}
+
+func seedAgySettings(srcPath, dstPath string) error {
+	raw, err := os.ReadFile(srcPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return fmt.Errorf("agy account settings %s: %w", srcPath, err)
+	}
+	kept := map[string]any{}
+	for k, v := range all {
+		if agyAccountSettingsKeys[k] {
+			kept[k] = v
+		}
+	}
+	out, err := json.MarshalIndent(kept, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(dstPath, out, 0o600)
 }

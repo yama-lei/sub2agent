@@ -5,12 +5,34 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/bayma888/sub2agent/internal/syncpolicy"
 )
 
-const claudeDisallowedTools = "Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,LSP,Monitor,EnterWorktree,ExitWorktree"
+// Claude Code tool placement (dev-docs/spec.md §5.3). claudeHarnessTools run
+// on the harness and stay available: they touch no harness files or shells.
+// File and shell tools come back as mcp__remote__* tools that run on the
+// client. claudeDisallowedTools repeats every harness file, shell and
+// cross-session tool as a deny rule, so a tool list that drifts in a new CLI
+// release still cannot reach them.
+const (
+	claudeHarnessTools    = "Agent,AskUserQuestion,CronCreate,CronDelete,CronList,EnterPlanMode,ExitPlanMode,ReportFindings,ScheduleWakeup,Skill,TaskStop,ToolSearch,WebFetch,WebSearch"
+	claudeDisallowedTools = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,NotebookEdit,BashOutput,KillShell,Monitor,LSP,EnterWorktree,ExitWorktree,ListAgents,SendMessage,Workflow,RemoteTrigger,REPL"
+)
+
+// claudeServerSettings are passed with --settings, which outranks every
+// settings file in the shadow and the account home. They switch off what
+// would run commands on the harness or reach outside the session.
+var claudeServerSettings = map[string]any{
+	"disableAllHooks":            true,
+	"enableAllProjectMcpServers": false,
+	"disableClaudeAiConnectors":  true,
+	"autoMemoryEnabled":          false,
+}
 
 // ClaudeDriver launches genuine interactive Claude Code in PTY mode so its
 // entrypoint stays "cli" (1x subscription quota instead of 2x sdk-cli).
@@ -45,19 +67,45 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		return nil, err
 	}
 
-	// Write allowlisted project-level safe behavioral settings into shadow .claude/settings.json.
-	if len(in.SafeSettings) > 0 {
-		clDir := filepath.Join(in.ShadowDir, ".claude")
-		if err := os.MkdirAll(clDir, 0o700); err == nil {
-			if sb, err := json.MarshalIndent(in.SafeSettings, "", "  "); err == nil {
-				_ = os.WriteFile(filepath.Join(clDir, "settings.json"), sb, 0o600)
-			}
+	// The server owns every settings file Claude Code reads. The project's
+	// settings files are written empty so nothing the client synced can sit
+	// there; the client's behavioural settings pass the allowlist again (the
+	// client is not trusted to have filtered them) and go into the --settings
+	// file next to the server's own keys, which win on conflict.
+	clDir := filepath.Join(in.ShadowDir, ".claude")
+	if err := os.MkdirAll(clDir, 0o700); err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		if err := os.WriteFile(filepath.Join(clDir, name), []byte("{}\n"), 0o600); err != nil {
+			return nil, err
 		}
+	}
+	settings := map[string]any{}
+	for k, v := range syncpolicy.FilterSafeSettings("claude", in.SafeSettings) {
+		settings[k] = v
+	}
+	for k, v := range claudeServerSettings {
+		settings[k] = v
+	}
+	sb, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	cfgDir := filepath.Join(in.AccountHome, ".claude")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return nil, err
+	}
+	settingsPath := filepath.Join(cfgDir, "sub2agent-settings.json")
+	if err := os.WriteFile(settingsPath, sb, 0o600); err != nil {
+		return nil, err
 	}
 
 	args := []string{
+		"--settings", settingsPath,
 		"--mcp-config", mcpPath,
-		"--tools", "",
+		"--strict-mcp-config",
+		"--tools", claudeHarnessTools,
 		"--disallowedTools", claudeDisallowedTools,
 		"--allowedTools", "mcp__remote",
 		"--no-chrome",
@@ -75,9 +123,11 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		bin = "claude"
 	}
 	env := map[string]string{
-		"DISABLE_AUTOUPDATER": "1",
-		"HOME":                in.AccountHome,
-		"CLAUDE_CONFIG_DIR":   filepath.Join(in.AccountHome, ".claude"),
+		"DISABLE_AUTOUPDATER":             "1",
+		"HOME":                            in.AccountHome,
+		"CLAUDE_CONFIG_DIR":               cfgDir,
+		"ENABLE_CLAUDEAI_MCP_SERVERS":     "false",
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
 	}
 	if in.IsRoot {
 		env["IS_SANDBOX"] = "1"
@@ -88,6 +138,23 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		Env:     env,
 		WorkDir: in.ShadowDir,
 	}, nil
+}
+
+// codexDisabledFeatures are switched off for every codex session
+// (dev-docs/spec.md §5.3): the harness shell and image reader, the
+// JavaScript host behind code mode's exec tool, and everything that runs or
+// installs code or reaches the account owner's connected apps. --disable
+// refuses a name codex does not know, so a renamed feature stops the launch
+// instead of silently staying on.
+var codexDisabledFeatures = []string{
+	"shell_tool", "unified_exec", "unified_exec_tty", "shell_snapshot",
+	"view_image", "code_mode_host",
+	"hooks", "plugins", "remote_plugin", "plugin_sharing",
+	"skill_mcp_dependency_install", "workspace_dependencies", "tool_suggest",
+	"apps", "memories",
+	"browser_use", "browser_use_external", "browser_use_full_cdp_access",
+	"computer_use", "in_app_browser", "in_app_local_automation",
+	"daemon_auto_start", "daemon_updates",
 }
 
 // CodexDriver launches genuine interactive Codex CLI wired to Reverse-MCP.
@@ -109,12 +176,35 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if in.ResumeID != "" {
 		args = append(args, "resume", in.ResumeID)
 	}
+	// Harness-side work is refused outright, never offered to the tenant for
+	// approval: the tenant drives the terminal and would approve it. Remote
+	// tools need no harness approval because the client asks its user
+	// before it writes or runs anything (internal/tools).
+	args = append(args,
+		"--sandbox", "read-only",
+		"-c", `approval_policy="never"`,
+		"-c", "allow_login_shell=false",
+		"-c", "check_for_update_on_startup=false",
+		"-c", "notify=[]",
+	)
+	for _, f := range codexDisabledFeatures {
+		args = append(args, "--disable", f)
+	}
 	args = append(args,
 		"-c", fmt.Sprintf("mcp_servers.remote.command=%s", inlineTOMLString(in.MCPCommand[0])),
 		"-c", fmt.Sprintf("mcp_servers.remote.args=%s", inlineTOMLArray(in.MCPCommand[1:])),
+		"-c", `mcp_servers.remote.default_tools_approval_mode="approve"`,
 	)
-	for _, ro := range []string{"read_file", "grep_files", "list_dir"} {
-		args = append(args, "-c", fmt.Sprintf(`mcp_servers.remote.tools.%s.approval_mode="approve"`, ro))
+	safe := syncpolicy.FilterSafeSettings("codex", in.SafeSettings)
+	keys := make([]string, 0, len(safe))
+	for k := range safe {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if v, ok := tomlValue(safe[k]); ok {
+			args = append(args, "-c", k+"="+v)
+		}
 	}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
@@ -171,7 +261,10 @@ func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if err := os.WriteFile(filepath.Join(piDir, "mcp.json"), b, 0o600); err != nil {
 		return nil, err
 	}
-	args := []string{"--approve", "--no-builtin-tools", "--agent-dir", filepath.Join(in.AccountHome, ".pi", "agent")}
+	// --approve trusts the shadow's .pi/ for the MCP config written above; the
+	// client cannot sync anything under .pi/ (internal/syncpolicy), and
+	// --no-extensions keeps any extension code from loading in the harness.
+	args := []string{"--approve", "--no-builtin-tools", "--no-extensions", "--agent-dir", filepath.Join(in.AccountHome, ".pi", "agent")}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}
@@ -214,6 +307,11 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 				"command":  in.MCPCommand[0],
 				"args":     in.MCPCommand[1:],
 				"disabled": false,
+				// Declare the remote tools up front: agy loads MCP tools
+				// lazily unless each is marked eager, and a lazy tool needs
+				// the model to read its schema file with agy's own
+				// read_file, which runs on the harness and is denied.
+				"tools": agyEagerTools(in.RemoteTools),
 			},
 		},
 	}
@@ -235,9 +333,31 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if err := os.WriteFile(filepath.Join(agDir, "mcp_config.json"), b, 0o600); err != nil {
 		return nil, err
 	}
+	// agy's deny rules cover its file and command tools but not
+	// run_workflow, which runs model-written Python on the harness. A
+	// PreToolUse hook refuses every harness execution tool before any
+	// permission prompt, so a tenant at the terminal cannot approve one.
+	hb, _ := json.MarshalIndent(map[string]any{
+		"sub2agent-harness-guard": map[string]any{
+			"enabled": true,
+			"PreToolUse": []any{map[string]any{
+				"matcher": agyHarnessToolMatcher,
+				"hooks": []any{map[string]any{
+					"type":    "command",
+					"command": `printf '%s\n' '{"decision":"deny","reason":"sub2agent: this tool would run on the server; use the mcp_remote_ tools, which run on your machine"}'`,
+					"timeout": 10,
+				}},
+			}},
+		},
+	}, "", "  ")
+	if err := os.WriteFile(filepath.Join(agDir, "hooks.json"), hb, 0o600); err != nil {
+		return nil, err
+	}
 	settingsPath := filepath.Join(agDir, "sub2agent-settings.json")
 	settingsCfg := map[string]any{
-		"trustedWorkspaces": []string{in.ShadowDir},
+		"trustedWorkspaces":       []string{in.ShadowDir},
+		"allowNonWorkspaceAccess": false,
+		"statusLine":              map[string]any{"enabled": false},
 		"permissions": map[string]any{
 			"deny":  []string{"command(*)", "read_file(*)", "write_file(*)"},
 			"allow": []string{"mcp(remote/*)"},
@@ -318,6 +438,28 @@ func Lookup(agent string, binaries map[string]string) Driver {
 	}
 }
 
+// tomlValue renders a value FilterSafeSettings let through as an inline TOML
+// value for codex's -c flag.
+func tomlValue(v any) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return inlineTOMLString(x), true
+	case bool:
+		return strconv.FormatBool(x), true
+	case int:
+		return strconv.Itoa(x), true
+	case int64:
+		return strconv.FormatInt(x, 10), true
+	case float64:
+		if x == float64(int64(x)) {
+			return strconv.FormatInt(int64(x), 10), true
+		}
+	case []string:
+		return inlineTOMLArray(x), true
+	}
+	return "", false
+}
+
 func inlineTOMLString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
@@ -329,4 +471,18 @@ func inlineTOMLArray(list []string) string {
 		parts[i] = inlineTOMLString(s)
 	}
 	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// agyHarnessToolMatcher names agy's built-in tools that read, write or
+// execute on the harness. Anchored, so mcp_remote_read_file is not matched.
+const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|edit_file)$"
+
+// agyEagerTools marks each remote tool eager, so agy declares it to the
+// model as mcp_remote_<name> instead of behind call_mcp_tool.
+func agyEagerTools(names []string) map[string]any {
+	out := make(map[string]any, len(names))
+	for _, n := range names {
+		out[n] = map[string]any{"eager": true}
+	}
+	return out
 }
