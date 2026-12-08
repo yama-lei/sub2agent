@@ -1,0 +1,18 @@
+THIRD-PARTY NOTICES
+
+sub2agent draws architectural inspiration and adapts selected engineering patterns
+from the following open-source projects:
+
+1. magpie (https://github.com/yetone/magpie)
+   License: MIT License
+   Copyright (c) 2026 yetone
+   Patterns referenced/adapted: interactive PTY driving (tuidrive), passive Bun
+   FetchSession stream/rate-limit tapping (tap.js), hidden stdio MCP helper with
+   0600 callback token file and direct Proxy=nil transport (tuitools), official
+   Claude Code release auto-downloader (claudecode), and loopback HTTP-to-SOCKS5
+   proxy bridging (netproxy).
+
+2. cc-remote (https://github.com/AkaraChen/cc-remote)
+   Patterns referenced: NDJSON bidirectional sequence-numbered reconnect spool,
+   local permission prefix allowlisting, local transcript mirroring, and remote
+   workspace path mapping.

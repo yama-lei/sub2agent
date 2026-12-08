@@ -1,0 +1,78 @@
+// Package config defines the unified config.toml schemas for both the client
+// (sub / sub2agent) and the server (sub2agentd).
+//
+// Server config.toml holds static deployment/runtime configuration only.
+// Users, hashed API keys, encrypted upstream accounts, cooldowns, and usage
+// logs live in the database configured under [database].
+package config
+
+// ClientConfig maps ~/.config/sub2agent/config.toml (mode 0600).
+// Token may also be supplied via SUB2AGENT_TOKEN instead of the file.
+type ClientConfig struct {
+	Server       string           `toml:"server"`
+	Token        string           `toml:"token"`
+	DefaultAgent string           `toml:"default_agent"`
+	DefaultMode  string           `toml:"default_mode"` // "pty" | "acp"
+	Policy       PolicyConfig     `toml:"policy"`
+	Tools        ToolsConfig      `toml:"tools"`
+	Project      ProjectConfig    `toml:"project"`
+	Transcript   TranscriptConfig `toml:"transcript"`
+}
+
+type PolicyConfig struct {
+	Mode             string   `toml:"mode"` // "local-single" | "strict-guard" | "yolo"
+	AcceptEditsInCwd bool     `toml:"accept_edits_in_cwd"`
+	AllowPrefixes    []string `toml:"allow_prefixes"`
+	DenyPaths        []string `toml:"deny_paths"`
+	AddDirs          []string `toml:"add_dirs"`
+}
+
+type ToolsConfig struct {
+	Profile        string `toml:"profile"` // "auto"|"claude"|"codex"|"gemini"|"pi"|"generic"
+	BridgeLocalMCP bool   `toml:"bridge_local_mcp"`
+}
+
+type ProjectConfig struct {
+	SyncInstructions bool `toml:"sync_instructions"`
+	SyncSkills       bool `toml:"sync_skills"`
+	SyncSafeSettings bool `toml:"sync_safe_settings"`
+	RunLocalHooks    bool `toml:"run_local_hooks"`
+}
+
+type TranscriptConfig struct {
+	MirrorLocal      bool `toml:"mirror_local"`
+	RewriteToolNames bool `toml:"rewrite_tool_names"`
+}
+
+// ServerConfig maps sub2agentd's static config.toml.
+type ServerConfig struct {
+	Listen        string            `toml:"listen"`
+	DataDir       string            `toml:"data_dir"`
+	IdleHibernate string            `toml:"idle_hibernate"`
+	SpoolBytes    int               `toml:"spool_bytes"`
+	Database      DatabaseConfig    `toml:"database"`
+	Security      SecurityConfig    `toml:"security"`
+	Admin         AdminConfig       `toml:"admin"`
+	Sandbox       SandboxConfig     `toml:"sandbox"`
+	Binaries      map[string]string `toml:"binaries"`
+}
+
+type DatabaseConfig struct {
+	Driver string `toml:"driver"` // "sqlite" (default) | "postgres"
+	DSN    string `toml:"dsn"`
+}
+
+type SecurityConfig struct {
+	// MasterKeyFile points to a 0600 keyfile used when SUB2AGENTD_MASTER_KEY is unset.
+	MasterKeyFile string `toml:"master_key_file"`
+}
+
+type AdminConfig struct {
+	Listen string `toml:"listen"` // loopback-only by default, e.g. "127.0.0.1:8444"
+}
+
+type SandboxConfig struct {
+	Engine          string `toml:"engine"` // "bwrap" | "none"
+	BwrapPath       string `toml:"bwrap_path"`
+	BlockPrivateNet bool   `toml:"block_private_net"`
+}

@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/BurntSushi/toml"
+	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/bayma888/sub2agent/internal/controlplane"
+	"github.com/bayma888/sub2agent/internal/crypto"
+	"github.com/bayma888/sub2agent/internal/server"
+	"github.com/bayma888/sub2agent/internal/shim"
+)
+
+const version = "0.1.0-dev"
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		// Hidden shims run BEFORE loading any server config or touching disk.
+		case shim.CommandMCP:
+			if err := shim.RunMCP(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case shim.CommandXclip:
+			if err := shim.RunXclip(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		case "-v", "--version", "version":
+			fmt.Printf("sub2agentd %s\n", version)
+			return
+		case "-h", "--help", "help":
+			printUsage()
+			return
+		case "init":
+			runInit(os.Args[2:])
+			return
+		case "serve":
+			runServe(os.Args[2:])
+			return
+		case "user":
+			runUser(os.Args[2:])
+			return
+		case "account":
+			runAccount(os.Args[2:])
+			return
+		}
+	}
+	printUsage()
+}
+
+func printUsage() {
+	fmt.Print(`sub2agentd — sub2agent server daemon
+
+Usage:
+  sub2agentd init    [--config config.toml]
+  sub2agentd serve   [--config config.toml]
+  sub2agentd user    <create|ls> [flags]
+  sub2agentd account <add|ls|enable|disable> [flags]
+  sub2agentd --version
+`)
+}
+
+func openStore(cfgPath string) (config.ServerConfig, *controlplane.SQLiteProvider) {
+	cfg, err := config.LoadServer(cfgPath)
+	if err != nil {
+		log.Fatalf("load config: %v", err)
+	}
+	box, err := crypto.LoadOrCreateMasterKey("SUB2AGENTD_MASTER_KEY", cfg.Security.MasterKeyFile)
+	if err != nil {
+		log.Fatalf("master key: %v", err)
+	}
+	cp, err := controlplane.OpenSQLite(cfg.Database.DSN, box)
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+	return cfg, cp
+}
+
+func runInit(args []string) {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+	_ = fs.Parse(args)
+
+	cfg := config.DefaultServer()
+	if err := os.MkdirAll(filepath.Dir(*cfgPath), 0o755); err != nil && filepath.Dir(*cfgPath) != "." {
+		log.Fatalf("mkdir: %v", err)
+	}
+	f, err := os.OpenFile(*cfgPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		log.Fatalf("write %s: %v", *cfgPath, err)
+	}
+	defer f.Close()
+	if err := toml.NewEncoder(f).Encode(cfg); err != nil {
+		log.Fatalf("encode toml: %v", err)
+	}
+	fmt.Printf("Wrote default server config to %s\n", *cfgPath)
+}
+
+func runServe(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+	_ = fs.Parse(args)
+
+	cfg, cp := openStore(*cfgPath)
+	defer cp.Close()
+
+	gw, err := server.NewGateway(cfg, cp)
+	if err != nil {
+		log.Fatalf("init gateway: %v", err)
+	}
+	defer gw.Close()
+
+	httpSrv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           gw.Handler(),
+		ReadHeaderTimeout: 15 * time.Second,
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		log.Printf("sub2agentd: shutting down...")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(ctx)
+		gw.Close()
+	}()
+
+	log.Printf("sub2agentd %s listening on %s (sandbox=%s, db=%s)", version, cfg.Listen, cfg.Sandbox.Engine, cfg.Database.DSN)
+	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("listen: %v", err)
+	}
+}
+
+func runUser(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: sub2agentd user <create|ls> [flags]")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("user create", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		name := fs.String("name", "", "username (required)")
+		agents := fs.String("agents", "claude,codex", "comma-separated allowed agents")
+		budget := fs.Float64("budget", 0, "daily budget USD (0 = unlimited)")
+		_ = fs.Parse(args[1:])
+		if *name == "" {
+			log.Fatal("--name is required")
+		}
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		var list []string
+		for _, a := range strings.Split(*agents, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				list = append(list, a)
+			}
+		}
+		uid, rawKey, err := cp.CreateUser(context.Background(), *name, list, *budget)
+		if err != nil {
+			log.Fatalf("create user: %v", err)
+		}
+		fmt.Printf("Created user %s (id=%s)\nAPI Key (shown once, stored as SHA-256 hash only):\n  %s\n", *name, uid, rawKey)
+
+	case "ls":
+		fs := flag.NewFlagSet("user ls", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		_ = fs.Parse(args[1:])
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		users, err := cp.ListUsers(context.Background())
+		if err != nil {
+			log.Fatalf("list users: %v", err)
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tNAME\tSTATUS\tAGENTS\tDAILY_BUDGET")
+		for _, u := range users {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%.2f\n", u.ID, u.Name, u.Status, strings.Join(u.AllowedAgents, ","), u.DailyBudgetUSD)
+		}
+		_ = w.Flush()
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown user subcommand %q\n", args[0])
+		os.Exit(2)
+	}
+}
+
+func runAccount(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: sub2agentd account <add|ls|enable|disable> [flags]")
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("account add", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		agent := fs.String("agent", "", "agent name (claude|codex|gemini|pi|opencode|agy)")
+		name := fs.String("name", "", "account label (required)")
+		dir := fs.String("config-dir", "", "host credential directory for this account")
+		proxyURL := fs.String("proxy", "", "outbound proxy URL (http:// or socks5://, encrypted at rest)")
+		conc := fs.Int("concurrency", 1, "max concurrent active sessions")
+		prio := fs.Int("priority", 100, "scheduling priority (higher preferred)")
+		_ = fs.Parse(args[1:])
+		if *agent == "" || *name == "" {
+			log.Fatal("--agent and --name are required")
+		}
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		id, err := cp.AddAccount(context.Background(), controlplane.AddAccountParams{
+			Agent:          *agent,
+			Name:           *name,
+			ConfigDir:      *dir,
+			ProxyURL:       *proxyURL,
+			MaxConcurrency: *conc,
+			Priority:       *prio,
+		})
+		if err != nil {
+			log.Fatalf("add account: %v", err)
+		}
+		fmt.Printf("Added account %s (id=%s, agent=%s)\n", *name, id, *agent)
+
+	case "ls":
+		fs := flag.NewFlagSet("account ls", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		_ = fs.Parse(args[1:])
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		accs, err := cp.ListAccounts(context.Background())
+		if err != nil {
+			log.Fatalf("list accounts: %v", err)
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tAGENT\tNAME\tSTATUS\tCONC\tPRIO\tPROXY\tCOOLDOWN")
+		for _, a := range accs {
+			cd := "-"
+			if time.Now().Before(a.CooldownUntil) {
+				cd = time.Until(a.CooldownUntil).Round(time.Second).String()
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%v\t%s\n", a.ID, a.Agent, a.Name, a.Status, a.MaxConcurrency, a.Priority, a.HasProxy, cd)
+		}
+		_ = w.Flush()
+
+	case "enable", "disable":
+		status := "active"
+		if args[0] == "disable" {
+			status = "disabled"
+		}
+		fs := flag.NewFlagSet("account "+args[0], flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() < 1 {
+			log.Fatalf("usage: sub2agentd account %s [--config config.toml] <id-or-name>", args[0])
+		}
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		if err := cp.SetAccountStatus(context.Background(), fs.Arg(0), status); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Account %s -> %s\n", fs.Arg(0), status)
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown account subcommand %q\n", args[0])
+		os.Exit(2)
+	}
+}

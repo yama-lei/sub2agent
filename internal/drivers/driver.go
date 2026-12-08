@@ -1,0 +1,37 @@
+// Package drivers abstracts server-side real CLI harnesses (claude, codex,
+// gemini, opencode, pi, agy).
+package drivers
+
+import "github.com/bayma888/sub2agent/internal/proto"
+
+// LaunchSpec describes how to spawn a real CLI inside a session sandbox.
+type LaunchSpec struct {
+	Binary  string
+	Args    []string
+	Env     map[string]string
+	WorkDir string
+	// TerminalReplies are extra terminal probe answers required before the CLI
+	// draws (e.g. agy 1.5.17 waits for secondary device attributes ESC[>c).
+	TerminalReplies map[string]string
+}
+
+// PrepareInput supplies everything a Driver needs to configure a shadow dir.
+type PrepareInput struct {
+	ShadowDir    string
+	AccountHome  string
+	MCPCommand   []string // e.g. [sub2agentd, "_mcp-shim", callbackFile, toolsFile, listedFile]
+	Model        string
+	ResumeID     string
+	Mode         proto.Mode
+	SafeSettings map[string]any // allowlisted project-level behavioral settings
+	ExtraArgs    []string
+	IsRoot       bool
+}
+
+// Driver adapts one official coding CLI to sub2agentd's server runtime.
+type Driver interface {
+	Name() string
+	DefaultToolProfile() string
+	SupportsMode(mode proto.Mode) bool
+	Prepare(in PrepareInput) (*LaunchSpec, error)
+}

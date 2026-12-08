@@ -1,0 +1,168 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+// DefaultClientPath returns ~/.config/sub2agent/config.toml (respecting XDG_CONFIG_HOME).
+func DefaultClientPath() string {
+	if v := os.Getenv("SUB2AGENT_CONFIG"); v != "" {
+		return v
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "sub2agent", "config.toml")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "sub2agent", "config.toml")
+}
+
+// DefaultServerPath returns SUB2AGENTD_CONFIG or ./config.toml.
+func DefaultServerPath() string {
+	if v := os.Getenv("SUB2AGENTD_CONFIG"); v != "" {
+		return v
+	}
+	return "config.toml"
+}
+
+// DefaultClient returns a ClientConfig with safe defaults.
+func DefaultClient() ClientConfig {
+	return ClientConfig{
+		Server:       "ws://127.0.0.1:8443/v1/session",
+		DefaultAgent: "claude",
+		DefaultMode:  "pty",
+		Policy: PolicyConfig{
+			Mode: "local-single",
+			DenyPaths: []string{
+				"~/.ssh",
+				"~/.aws",
+				"~/.gnupg",
+				"~/.config/sub2agent",
+			},
+		},
+		Tools: ToolsConfig{
+			Profile:        "auto",
+			BridgeLocalMCP: true,
+		},
+		Project: ProjectConfig{
+			SyncInstructions: true,
+			SyncSkills:       true,
+			SyncSafeSettings: true,
+			RunLocalHooks:    true,
+		},
+		Transcript: TranscriptConfig{
+			MirrorLocal:      true,
+			RewriteToolNames: true,
+		},
+	}
+}
+
+// LoadClient reads ClientConfig from path (applying defaults when fields are omitted
+// or when path does not exist). SUB2AGENT_TOKEN and SUB2AGENT_SERVER override the file.
+func LoadClient(path string) (ClientConfig, error) {
+	cfg := DefaultClient()
+	if path != "" {
+		if _, err := os.Stat(path); err == nil {
+			if _, err := toml.DecodeFile(path, &cfg); err != nil {
+				return cfg, fmt.Errorf("decode client config %s: %w", path, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return cfg, err
+		}
+	}
+	if v := os.Getenv("SUB2AGENT_SERVER"); v != "" {
+		cfg.Server = v
+	}
+	if v := os.Getenv("SUB2AGENT_TOKEN"); v != "" {
+		cfg.Token = v
+	}
+	return cfg, nil
+}
+
+// WriteDefaultClient writes an initial 0600 client config.toml if it doesn't exist.
+func WriteDefaultClient(path string, cfg ClientConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return toml.NewEncoder(f).Encode(cfg)
+}
+
+// DefaultServer returns a ServerConfig with safe defaults.
+func DefaultServer() ServerConfig {
+	dataDir := filepath.Join(os.TempDir(), "sub2agent-data")
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dataDir = filepath.Join(home, ".local", "share", "sub2agent")
+	}
+	return ServerConfig{
+		Listen:        "127.0.0.1:8443",
+		DataDir:       dataDir,
+		IdleHibernate: "8m",
+		SpoolBytes:    16 * 1024 * 1024,
+		Database: DatabaseConfig{
+			Driver: "sqlite",
+			DSN:    filepath.Join(dataDir, "sub2agent.db"),
+		},
+		Security: SecurityConfig{
+			MasterKeyFile: filepath.Join(dataDir, "master.key"),
+		},
+		Admin: AdminConfig{
+			Listen: "127.0.0.1:8444",
+		},
+		Sandbox: SandboxConfig{
+			Engine:          "bwrap",
+			BwrapPath:       "/usr/bin/bwrap",
+			BlockPrivateNet: true,
+		},
+		Binaries: map[string]string{
+			"claude":   "claude",
+			"codex":    "codex",
+			"gemini":   "gemini",
+			"opencode": "opencode",
+			"pi":       "pi",
+			"agy":      "agy",
+		},
+	}
+}
+
+// LoadServer reads ServerConfig from path, applying defaults for unset fields.
+func LoadServer(path string) (ServerConfig, error) {
+	cfg := DefaultServer()
+	if path != "" {
+		if _, err := os.Stat(path); err == nil {
+			if _, err := toml.DecodeFile(path, &cfg); err != nil {
+				return cfg, fmt.Errorf("decode server config %s: %w", path, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return cfg, err
+		}
+	}
+	if cfg.DataDir != "" {
+		if cfg.Database.DSN == "" {
+			cfg.Database.DSN = filepath.Join(cfg.DataDir, "sub2agent.db")
+		}
+		if cfg.Security.MasterKeyFile == "" {
+			cfg.Security.MasterKeyFile = filepath.Join(cfg.DataDir, "master.key")
+		}
+	}
+	if cfg.SpoolBytes <= 0 {
+		cfg.SpoolBytes = 16 * 1024 * 1024
+	}
+	return cfg, nil
+}
+
+// IdleDuration parses IdleHibernate, defaulting to 8m.
+func (c ServerConfig) IdleDuration() time.Duration {
+	if d, err := time.ParseDuration(c.IdleHibernate); err == nil && d > 0 {
+		return d
+	}
+	return 8 * time.Minute
+}
