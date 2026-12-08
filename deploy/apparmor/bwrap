@@ -1,0 +1,18 @@
+# AppArmor profile letting bubblewrap create user namespaces on hosts that
+# restrict them (Ubuntu 23.10+: kernel.apparmor_restrict_unprivileged_userns=1).
+# sub2agentd refuses to start with sandbox engine "bwrap" until this works.
+#
+#   sudo install -m 0644 deploy/apparmor/bwrap /etc/apparmor.d/bwrap
+#   sudo apparmor_parser -r /etc/apparmor.d/bwrap
+#
+# The profile only adds the userns permission to /usr/bin/bwrap; bwrap then
+# applies sub2agentd's own isolation (all namespaces but the network, no
+# capabilities, read-only system dirs, an /etc allowlist).
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}

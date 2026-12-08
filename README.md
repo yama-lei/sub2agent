@@ -13,3 +13,16 @@ Instead of spoofing upstream HTTP APIs or replaying OAuth tokens over HTTP, `sub
 make build
 make test
 ```
+
+## Server Sandbox
+
+`sub2agentd` runs every vendor CLI inside `bwrap` and **refuses to start** when bwrap cannot create its sandbox. There is no silent fallback.
+
+- **Debian / most distros**: `apt install bubblewrap`.
+- **Ubuntu 23.10+**: AppArmor blocks unprivileged user namespaces. Load the bundled profile:
+  ```sh
+  sudo install -m 0644 deploy/apparmor/bwrap /etc/apparmor.d/bwrap
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap
+  ```
+- **Docker**: the host kernel must allow user namespaces, and the container needs `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`.
+- **Development only**: `[sandbox] engine = "none"` runs CLIs unisolated and logs a warning on every start and session.
