@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/BurntSushi/toml"
@@ -23,8 +25,54 @@ import (
 	"github.com/bayma888/sub2agent/internal/syncpolicy"
 )
 
-// ProbeBwrap tests whether bwrap can actually create a user namespace on this
-// host (e.g. Ubuntu 24.04 AppArmor may block unprivileged uid maps).
+// etcAllowlist is what a vendor CLI needs from /etc: name resolution, TLS
+// roots, user lookup, the dynamic linker and time zone. Everything else in
+// /etc (shadow, sudoers, ssh host keys, the server's own config) stays out.
+var etcAllowlist = []string{
+	"resolv.conf", "hosts", "host.conf", "nsswitch.conf", "gai.conf",
+	"passwd", "group",
+	"ssl", "ca-certificates", "ca-certificates.conf", "pki", "crypto-policies",
+	"ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives",
+	"localtime", "timezone", "mime.types", "os-release", "terminfo",
+}
+
+// bwrapBaseArgs are the isolation flags every sandboxed launch, and the
+// probe, use: fresh user, pid, ipc, uts and cgroup namespaces, no
+// capabilities, read-only system directories and a private /tmp.
+func bwrapBaseArgs() []string {
+	args := []string{
+		"--unshare-all", "--share-net",
+		"--die-with-parent",
+		"--cap-drop", "ALL",
+		"--proc", "/proc",
+		"--dev", "/dev",
+		"--tmpfs", "/tmp",
+	}
+	for _, sysRO := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt"} {
+		if fi, err := os.Lstat(sysRO); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				if t, err := os.Readlink(sysRO); err == nil {
+					args = append(args, "--symlink", t, sysRO)
+				}
+				continue
+			}
+			args = append(args, "--ro-bind", sysRO, sysRO)
+		}
+	}
+	for _, e := range etcAllowlist {
+		p := "/etc/" + e
+		if _, err := os.Stat(p); err == nil {
+			args = append(args, "--ro-bind", p, p)
+		}
+	}
+	return args
+}
+
+var probeOK sync.Map // resolved bwrap path -> struct{}
+
+// ProbeBwrap checks that bwrap can create the sandbox BuildCommand uses on
+// this host (Ubuntu 24.04's AppArmor, for one, blocks unprivileged user
+// namespaces until a profile allows bwrap). A success is cached.
 func ProbeBwrap(bwrapPath string) error {
 	if bwrapPath == "" {
 		bwrapPath = "bwrap"
@@ -33,18 +81,38 @@ func ProbeBwrap(bwrapPath string) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"--proc", "/proc", "--dev", "/dev"}
-	for _, sysRO := range []string{"/usr", "/bin", "/lib", "/lib64"} {
-		if _, err := os.Stat(sysRO); err == nil {
-			args = append(args, "--ro-bind", sysRO, sysRO)
-		}
+	if _, ok := probeOK.Load(resolved); ok {
+		return nil
 	}
-	args = append(args, "--", "/bin/true")
+	args := append(bwrapBaseArgs(), "--", "/bin/true")
 	out, err := exec.Command(resolved, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("bwrap probe failed: %v (%s)", err, strings.TrimSpace(string(out)))
 	}
+	probeOK.Store(resolved, struct{}{})
 	return nil
+}
+
+// NoSandboxWarning is logged at start and on every session when the
+// operator explicitly turned the sandbox off.
+const NoSandboxWarning = "WARNING: sandbox engine = \"none\": vendor CLIs run on this host WITHOUT isolation; any tenant's prompt can read and change this machine. Use only for single-user development."
+
+// CheckEngine validates the sandbox engine at server start. "bwrap" must
+// actually work here; "none" must be spelled out. Anything else, including
+// an empty or "auto" engine, is refused so no host silently runs CLIs
+// unsandboxed.
+func CheckEngine(cfg config.SandboxConfig) error {
+	switch cfg.Engine {
+	case "bwrap":
+		if err := ProbeBwrap(cfg.BwrapPath); err != nil {
+			return fmt.Errorf("sandbox engine bwrap is unusable: %w (install bubblewrap, allow it in AppArmor, or set engine = \"none\" for development only)", err)
+		}
+		return nil
+	case "none":
+		return nil
+	default:
+		return fmt.Errorf("sandbox engine %q is not supported: use \"bwrap\" (or \"none\" for development only)", cfg.Engine)
+	}
 }
 
 // PrepareShadow populates shadowDir with synced project instructions, skills
@@ -336,78 +404,117 @@ func copyIfExists(src, dst string) {
 	_ = os.WriteFile(dst, raw, 0o600)
 }
 
-// BuildCommand creates the final *exec.Cmd wrapped in bwrap when enabled and supported.
-func BuildCommand(cfg config.SandboxConfig, spec *drivers.LaunchSpec, rwPaths, roPaths []string) *exec.Cmd {
+// BuildCommand creates the vendor CLI command inside the configured
+// sandbox. With engine "bwrap" it fails rather than run unsandboxed.
+func BuildCommand(cfg config.SandboxConfig, spec *drivers.LaunchSpec, rwPaths, roPaths []string) (*exec.Cmd, error) {
 	envSlice := buildEnv(spec.Env)
-
-	useBwrap := false
 	switch cfg.Engine {
+	case "none":
+		log.Print(NoSandboxWarning)
+		cmd := exec.Command(spec.Binary, spec.Args...)
+		cmd.Dir = spec.WorkDir
+		cmd.Env = envSlice
+		return cmd, nil
 	case "bwrap":
-		useBwrap = ProbeBwrap(cfg.BwrapPath) == nil
-	case "auto":
-		useBwrap = ProbeBwrap(cfg.BwrapPath) == nil
+	default:
+		return nil, CheckEngine(cfg)
 	}
-
-	if useBwrap {
-		bwrap := cfg.BwrapPath
-		if bwrap == "" {
-			bwrap = "bwrap"
-		}
-		if resolved, err := exec.LookPath(bwrap); err == nil {
-			args := []string{
-				"--die-with-parent",
-				"--unshare-pid",
-				"--proc", "/proc",
-				"--dev", "/dev",
-				"--tmpfs", "/tmp",
-			}
-			for _, sysRO := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc"} {
-				if _, err := os.Stat(sysRO); err == nil {
-					args = append(args, "--ro-bind", sysRO, sysRO)
-				}
-			}
-			// Auto-bind binary path & its realpath target (e.g. ~/.local/share/claude or ~/.nvm).
-			if binPath, err := exec.LookPath(spec.Binary); err == nil {
-				roPaths = append(roPaths, binPath)
-				if realBin, err := filepath.EvalSymlinks(binPath); err == nil && realBin != binPath {
-					roPaths = append(roPaths, filepath.Dir(realBin))
-				}
-			}
-			seenRO := map[string]bool{}
-			for _, p := range roPaths {
-				if p == "" || seenRO[p] {
-					continue
-				}
-				seenRO[p] = true
-				if _, err := os.Stat(p); err == nil {
-					args = append(args, "--ro-bind", p, p)
-				}
-			}
-			for _, p := range rwPaths {
-				if p != "" {
-					_ = os.MkdirAll(p, 0o700)
-					args = append(args, "--bind", p, p)
-				}
-			}
-			args = append(args, "--chdir", spec.WorkDir, "--", spec.Binary)
-			args = append(args, spec.Args...)
-			cmd := exec.Command(resolved, args...)
-			cmd.Env = envSlice
-			return cmd
-		}
+	if err := ProbeBwrap(cfg.BwrapPath); err != nil {
+		return nil, fmt.Errorf("sandbox unavailable, refusing to launch %s: %w", spec.Binary, err)
 	}
-
-	cmd := exec.Command(spec.Binary, spec.Args...)
-	cmd.Dir = spec.WorkDir
+	bwrap := cfg.BwrapPath
+	if bwrap == "" {
+		bwrap = "bwrap"
+	}
+	resolved, err := exec.LookPath(bwrap)
+	if err != nil {
+		return nil, err
+	}
+	args, err := bwrapArgs(spec, rwPaths, roPaths)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(resolved, args...)
 	cmd.Env = envSlice
-	return cmd
+	return cmd, nil
 }
 
+// systemDirs are bound read-only by bwrapBaseArgs; paths inside them are
+// already visible and must not be bound again (a symlink there, such as
+// /usr/bin/env on Alpine, makes bwrap refuse the mount).
+var systemDirs = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/opt", "/etc"}
+
+func underSystemDir(p string) bool {
+	for _, d := range systemDirs {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// bwrapArgs builds the bwrap argument list for spec: the base isolation,
+// the CLI's own install directory and the session's binds.
+func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string) ([]string, error) {
+	args := bwrapBaseArgs()
+	// Bind the CLI and the directory its real binary lives in (for example
+	// ~/.local/share/claude or an npm prefix) read-only.
+	if binPath, err := exec.LookPath(spec.Binary); err == nil {
+		roPaths = append(roPaths, binPath)
+		if realBin, err := filepath.EvalSymlinks(binPath); err == nil && realBin != binPath {
+			roPaths = append(roPaths, filepath.Dir(realBin))
+		}
+	}
+	seenRO := map[string]bool{}
+	for _, p := range roPaths {
+		if p == "" || seenRO[p] || underSystemDir(p) {
+			continue
+		}
+		seenRO[p] = true
+		if _, err := os.Stat(p); err == nil {
+			args = append(args, "--ro-bind", p, p)
+		}
+	}
+	for _, p := range rwPaths {
+		if p != "" {
+			if err := os.MkdirAll(p, 0o700); err != nil {
+				return nil, err
+			}
+			args = append(args, "--bind", p, p)
+		}
+	}
+	args = append(args, "--chdir", spec.WorkDir, "--", spec.Binary)
+	return append(args, spec.Args...), nil
+}
+
+// passEnv names the server environment variables a vendor CLI may inherit:
+// locale, time zone and TLS roots. Everything else (the master key, database
+// DSNs, cloud credentials, the operator's own API keys) is dropped; the
+// driver and session set what the CLI needs explicitly.
+var passEnv = []string{"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
+
+// proxyEnv is inherited only when the session sets no proxy of its own, so
+// a host that reaches vendor APIs through a proxy keeps working.
+var proxyEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"}
+
 func buildEnv(extra map[string]string) []string {
-	merged := map[string]string{}
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
+	merged := map[string]string{"PATH": "/usr/local/bin:/usr/bin:/bin"}
+	for _, k := range passEnv {
+		if v, ok := os.LookupEnv(k); ok {
 			merged[k] = v
+		}
+	}
+	sessionProxy := false
+	for _, k := range proxyEnv {
+		if _, ok := extra[k]; ok {
+			sessionProxy = true
+		}
+	}
+	if !sessionProxy {
+		for _, k := range proxyEnv {
+			if v, ok := os.LookupEnv(k); ok {
+				merged[k] = v
+			}
 		}
 	}
 	for k, v := range extra {
@@ -417,6 +524,7 @@ func buildEnv(extra map[string]string) []string {
 	for k, v := range merged {
 		out = append(out, k+"="+v)
 	}
+	sort.Strings(out)
 	return out
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ assert "SYNC_MARKER_FROM_LOCAL_PROJECT" in claude_md, "CLAUDE.md not synced!"
 
 mcp_cmd = json.loads(os.environ["SUB2AGENT_MCP_CMD_JSON"])
 # Replace executable with our built sub2agentd binary if needed
-mcp_cmd[0] = os.environ["TEST_SERVER_BIN"]
+mcp_cmd[0] = SERVER_BIN_PATH
 
 p = subprocess.Popen(mcp_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 def rpc(obj):
@@ -69,7 +70,7 @@ p.stdin.close()
 p.wait()
 print("MCP_RESULT=" + r3["result"]["content"][0]["text"], flush=True)
 `
-	if err := os.WriteFile(fakeCLI, []byte(fakeScript), 0o755); err != nil {
+	if err := os.WriteFile(fakeCLI, []byte(strings.Replace(fakeScript, "SERVER_BIN_PATH", strconv.Quote(serverBin), 1)), 0o755); err != nil {
 		t.Fatalf("write fakeCLI: %v", err)
 	}
 
@@ -97,7 +98,6 @@ print("MCP_RESULT=" + r3["result"]["content"][0]["text"], flush=True)
 		t.Fatalf("AddAccount: %v", err)
 	}
 
-	t.Setenv("TEST_SERVER_BIN", serverBin)
 	srvCfg := config.DefaultServer()
 	srvCfg.Sandbox.Engine = "none" // dev/test loopback mode
 	srvCfg.Binaries["fakeagent"] = fakeCLI

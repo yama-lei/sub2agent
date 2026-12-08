@@ -45,6 +45,12 @@ type Gateway struct {
 
 // NewGateway creates a sub2agentd WSS gateway backed by cp.
 func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, error) {
+	if err := sandbox.CheckEngine(cfg.Sandbox); err != nil {
+		return nil, err
+	}
+	if cfg.Sandbox.Engine == "none" {
+		log.Print(sandbox.NoSandboxWarning)
+	}
 	exe, _ := os.Executable()
 	return &Gateway{
 		cfg:     cfg,
@@ -433,7 +439,16 @@ func (g *Gateway) startSession(
 		roBinds = append(roBinds, g.selfExe)
 	}
 
-	cmd := sandbox.BuildCommand(g.cfg.Sandbox, spec, rwBinds, roBinds)
+	cmd, err := sandbox.BuildCommand(g.cfg.Sandbox, spec, rwBinds, roBinds)
+	if err != nil {
+		if s.tap != nil {
+			s.tap.Close()
+		}
+		proxyCleanup()
+		br.Close()
+		cancel()
+		return nil, err
+	}
 	cols := hello.Cols
 	rows := hello.Rows
 	if cols == 0 {
