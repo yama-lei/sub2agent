@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/bayma888/sub2agent/internal/config"
@@ -494,7 +493,7 @@ func (r *Runtime) KillBackgroundJobs() {
 	r.mu.Unlock()
 	for _, j := range jobs {
 		if j.cmd != nil && j.cmd.Process != nil {
-			_ = syscall.Kill(-j.cmd.Process.Pid, syscall.SIGTERM)
+			terminateGroup(j.cmd.Process.Pid, j.done, 2*time.Second)
 		}
 	}
 }
@@ -848,7 +847,7 @@ func (r *Runtime) doShell(ctx context.Context, command, workdir string, timeoutM
 		cmd.Dir = cwd
 		cmd.Stdout = f
 		cmd.Stderr = f
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		setProcGroup(cmd)
 		if err := cmd.Start(); err != nil {
 			f.Close()
 			return err.Error(), true
@@ -884,7 +883,7 @@ func (r *Runtime) doShell(ctx context.Context, command, workdir string, timeoutM
 	defer cancel()
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Dir = cwd
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcGroup(cmd)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -893,7 +892,12 @@ func (r *Runtime) doShell(ctx context.Context, command, workdir string, timeoutM
 		return err.Error(), true
 	}
 	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
+	reaped := make(chan struct{})
+	go func() {
+		err := cmd.Wait()
+		close(reaped)
+		waitCh <- err
+	}()
 
 	var runErr error
 	timedOut := false
@@ -902,8 +906,7 @@ func (r *Runtime) doShell(ctx context.Context, command, workdir string, timeoutM
 	case <-runCtx.Done():
 		timedOut = runCtx.Err() == context.DeadlineExceeded
 		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			time.AfterFunc(2*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+			terminateGroup(cmd.Process.Pid, reaped, 2*time.Second)
 		}
 		runErr = <-waitCh
 	}

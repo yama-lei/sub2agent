@@ -8,11 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/bayma888/sub2agent/internal/config"
@@ -217,24 +215,22 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// Forward terminal resizes (SIGWINCH).
+	// Forward terminal resizes.
 	if isTTY {
-		winch := make(chan os.Signal, 2)
-		signal.Notify(winch, syscall.SIGWINCH)
-		defer signal.Stop(winch)
-		go func() {
-			for {
-				select {
-				case <-runCtx.Done():
-					return
-				case <-winch:
-					if c, r, err := term.GetSize(ttyFD); err == nil && c > 0 && r > 0 {
-						cols, rows = uint16(c), uint16(r)
-						_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols, "rows": rows})
-					}
-				}
+		var resizeMu sync.Mutex
+		watchResize(runCtx, func() {
+			c, r, err := term.GetSize(ttyFD)
+			if err != nil || c <= 0 || r <= 0 {
+				return
 			}
-		}()
+			resizeMu.Lock()
+			changed := uint16(c) != cols || uint16(r) != rows
+			cols, rows = uint16(c), uint16(r)
+			resizeMu.Unlock()
+			if changed {
+				_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": uint16(c), "rows": uint16(r)})
+			}
+		})
 	}
 
 	// Forward stdin -> overlay or pty_in (with bracketed-paste attachment staging).
