@@ -12,29 +12,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/bayma888/sub2agent/internal/syncpolicy"
 )
-
-const (
-	maxSyncFileBytes = 512 << 10
-	maxSkillListed   = 30
-)
-
-var claudeSafeSettingKeys = map[string]bool{
-	"model":                 true,
-	"effortLevel":           true,
-	"alwaysThinkingEnabled": true,
-	"outputStyle":           true,
-	"language":              true,
-}
-
-var codexSafeSettingKeys = map[string]bool{
-	"model":                          true,
-	"model_reasoning_effort":         true,
-	"model_verbosity":                true,
-	"web_search":                     true,
-	"project_doc_max_bytes":          true,
-	"project_doc_fallback_filenames": true,
-}
 
 // CollectProjectSync gathers project-level instructions, skills (SKILL.md +
 // sibling file index), commands/agents/rules, allowlisted behavioral settings,
@@ -61,48 +40,43 @@ func CollectProjectSync(cwd, agent string, cfg config.ProjectConfig) (*proto.Syn
 }
 
 func collectInstructions(cwd string) []proto.SyncFile {
-	names := []string{"CLAUDE.md", "CLAUDE.local.md", filepath.Join(".claude", "CLAUDE.md"), "AGENTS.md", "AGENTS.override.md", "GEMINI.md"}
 	seen := map[string]bool{}
 	var out []proto.SyncFile
-	for _, rel := range names {
-		p := filepath.Join(cwd, rel)
-		raw, err := readBounded(p)
-		if err != nil || strings.TrimSpace(raw) == "" {
-			continue
-		}
-		if seen[raw] {
+	for _, rel := range syncpolicy.InstructionNames() {
+		raw, err := readBounded(cwd, filepath.Join(cwd, filepath.FromSlash(rel)))
+		if err != nil || strings.TrimSpace(raw) == "" || seen[raw] {
 			continue
 		}
 		seen[raw] = true
-		out = append(out, proto.SyncFile{RelPath: filepath.ToSlash(rel), Content: raw})
+		out = append(out, proto.SyncFile{RelPath: rel, Content: raw})
+		if len(out) == syncpolicy.MaxInstructions {
+			break
+		}
 	}
 	return out
 }
 
 func collectExtraWorkflowFiles(cwd string) []proto.SyncFile {
-	roots := []string{
-		filepath.Join(".claude", "commands"),
-		filepath.Join(".claude", "agents"),
-		filepath.Join(".claude", "rules"),
-		filepath.Join(".codex", "prompts"),
-		filepath.Join(".gemini", "commands"),
-	}
 	var out []proto.SyncFile
-	for _, r := range roots {
-		abs := filepath.Join(cwd, r)
-		_ = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return nil
+	for _, r := range syncpolicy.ExtraFileDirs() {
+		_ = filepath.WalkDir(filepath.Join(cwd, filepath.FromSlash(r)), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || len(out) >= syncpolicy.MaxExtraFiles {
+				return filepath.SkipDir
 			}
-			raw, err := readBounded(p)
-			if err != nil {
+			if d.IsDir() || !d.Type().IsRegular() {
 				return nil
 			}
 			rel, err := filepath.Rel(cwd, p)
 			if err != nil {
 				return nil
 			}
-			out = append(out, proto.SyncFile{RelPath: filepath.ToSlash(rel), Content: raw})
+			clean, ok := syncpolicy.ExtraFileAllowed(filepath.ToSlash(rel))
+			if !ok {
+				return nil
+			}
+			if raw, err := readBounded(cwd, p); err == nil {
+				out = append(out, proto.SyncFile{RelPath: clean, Content: raw})
+			}
 			return nil
 		})
 	}
@@ -110,24 +84,26 @@ func collectExtraWorkflowFiles(cwd string) []proto.SyncFile {
 }
 
 func collectSkills(cwd string) []proto.SyncSkill {
-	roots := []string{
-		filepath.Join(".claude", "skills"),
-		filepath.Join(".agents", "skills"),
-		filepath.Join(".codex", "skills"),
-	}
 	var out []proto.SyncSkill
-	for _, r := range roots {
-		absRoot := filepath.Join(cwd, r)
+	for _, r := range syncpolicy.SkillRoots() {
+		absRoot := filepath.Join(cwd, filepath.FromSlash(r))
+		if !realDirInside(cwd, absRoot) {
+			continue
+		}
 		ents, err := os.ReadDir(absRoot)
 		if err != nil {
 			continue
 		}
 		for _, e := range ents {
-			if !e.IsDir() {
+			if !e.IsDir() || len(out) >= syncpolicy.MaxSkills {
+				continue
+			}
+			dir, ok := syncpolicy.SkillDirAllowed(r + "/" + e.Name())
+			if !ok {
 				continue
 			}
 			skillDir := filepath.Join(absRoot, e.Name())
-			md, err := readBounded(filepath.Join(skillDir, "SKILL.md"))
+			md, err := readBounded(cwd, filepath.Join(skillDir, "SKILL.md"))
 			if err != nil {
 				continue
 			}
@@ -147,51 +123,40 @@ func collectSkills(cwd string) []proto.SyncSkill {
 				return nil
 			})
 			sort.Strings(files)
-			if len(files) > maxSkillListed {
-				files = files[:maxSkillListed]
+			if len(files) > syncpolicy.MaxSkillFilesListed {
+				files = files[:syncpolicy.MaxSkillFilesListed]
 			}
-			out = append(out, proto.SyncSkill{
-				Dir:     filepath.ToSlash(filepath.Join(r, e.Name())),
-				SkillMD: md,
-				Files:   files,
-			})
+			out = append(out, proto.SyncSkill{Dir: dir, SkillMD: md, Files: files})
 		}
 	}
 	return out
 }
 
+// collectSafeSettings reads the project's own settings file and keeps only
+// the keys the shared sync policy allows for the agent.
 func collectSafeSettings(cwd, agent string) map[string]any {
-	out := map[string]any{}
+	raw := map[string]any{}
 	switch agent {
 	case "claude":
-		for _, rel := range []string{filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json")} {
-			raw, err := os.ReadFile(filepath.Join(cwd, rel))
+		for _, rel := range []string{".claude/settings.json", ".claude/settings.local.json"} {
+			data, err := readBounded(cwd, filepath.Join(cwd, filepath.FromSlash(rel)))
 			if err != nil {
 				continue
 			}
 			var m map[string]any
-			if json.Unmarshal(raw, &m) != nil {
+			if json.Unmarshal([]byte(data), &m) != nil {
 				continue
 			}
 			for k, v := range m {
-				if claudeSafeSettingKeys[k] {
-					out[k] = v
-				}
+				raw[k] = v
 			}
 		}
 	case "codex":
-		raw, err := os.ReadFile(filepath.Join(cwd, ".codex", "config.toml"))
-		if err == nil {
-			var m map[string]any
-			if toml.Unmarshal(raw, &m) == nil {
-				for k, v := range m {
-					if codexSafeSettingKeys[k] {
-						out[k] = v
-					}
-				}
-			}
+		if data, err := readBounded(cwd, filepath.Join(cwd, ".codex", "config.toml")); err == nil {
+			_ = toml.Unmarshal([]byte(data), &raw)
 		}
 	}
+	out := syncpolicy.FilterSafeSettings(agent, raw)
 	if len(out) == 0 {
 		return nil
 	}
@@ -208,17 +173,41 @@ func collectGitStatus(cwd string) string {
 	logCmd := exec.Command("git", "log", "--oneline", "-5")
 	logCmd.Dir = cwd
 	lg, _ := logCmd.Output()
-	return strings.TrimSpace(string(st)) + "\n\nRecent commits:\n" + strings.TrimSpace(string(lg))
+	out := strings.TrimSpace(string(st)) + "\n\nRecent commits:\n" + strings.TrimSpace(string(lg))
+	if len(out) > syncpolicy.MaxGitStatusBytes {
+		out = strings.ToValidUTF8(out[:syncpolicy.MaxGitStatusBytes], "")
+	}
+	return out
 }
 
-func readBounded(path string) (string, error) {
-	fi, err := os.Stat(path)
-	if err != nil || fi.IsDir() || fi.Size() > maxSyncFileBytes {
+// readBounded returns the content of path if it is a regular file (not a
+// symlink) within the size bound whose real location is inside root.
+// Following links would upload whatever they point at, such as an SSH key.
+func readBounded(root, path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > syncpolicy.MaxFileBytes {
+		return "", os.ErrNotExist
+	}
+	if !realDirInside(root, filepath.Dir(path)) {
 		return "", os.ErrNotExist
 	}
 	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
+	if err != nil || len(b) > syncpolicy.MaxFileBytes {
+		return "", os.ErrNotExist
 	}
 	return string(b), nil
+}
+
+// realDirInside reports whether dir, with symlinks resolved, is root or
+// below it.
+func realDirInside(root, dir string) bool {
+	rr, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	rd, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	return InsideDir(rr, rd)
 }
