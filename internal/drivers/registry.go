@@ -143,8 +143,8 @@ type PiDriver struct {
 	Binary string
 }
 
-func (d *PiDriver) Name() string                  { return "pi" }
-func (d *PiDriver) DefaultToolProfile() string    { return "generic" }
+func (d *PiDriver) Name() string                   { return "pi" }
+func (d *PiDriver) DefaultToolProfile() string     { return "generic" }
 func (d *PiDriver) SupportsMode(m proto.Mode) bool { return m == proto.ModePTY }
 
 func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
@@ -200,8 +200,8 @@ type AgyDriver struct {
 	Binary string
 }
 
-func (d *AgyDriver) Name() string                  { return "agy" }
-func (d *AgyDriver) DefaultToolProfile() string    { return "generic" }
+func (d *AgyDriver) Name() string                   { return "agy" }
+func (d *AgyDriver) DefaultToolProfile() string     { return "generic" }
 func (d *AgyDriver) SupportsMode(m proto.Mode) bool { return m == proto.ModePTY }
 
 func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
@@ -278,8 +278,8 @@ type GenericDriver struct {
 	Binary    string
 }
 
-func (d *GenericDriver) Name() string                  { return d.AgentName }
-func (d *GenericDriver) DefaultToolProfile() string    { return "generic" }
+func (d *GenericDriver) Name() string                   { return d.AgentName }
+func (d *GenericDriver) DefaultToolProfile() string     { return "generic" }
 func (d *GenericDriver) SupportsMode(m proto.Mode) bool { return m == proto.ModePTY }
 func (d *GenericDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	bin := d.Binary

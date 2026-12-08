@@ -45,16 +45,16 @@ type ClipResult struct {
 
 // Bridge exposes a loopback HTTP callback for one session's _mcp-shim and _xclip-shim.
 type Bridge struct {
-	dir     string
-	token   string
-	ln      net.Listener
-	srv     *http.Server
-	onCall  func(Call)
-	onDrop  func(callID string)
-	onClip  func(ctx context.Context, mimeTypes []string) (ClipResult, error)
-	listed  chan struct{}
-	closed  chan struct{}
-	once    sync.Once
+	dir    string
+	token  string
+	ln     net.Listener
+	srv    *http.Server
+	onCall func(Call)
+	onDrop func(callID string)
+	onClip func(ctx context.Context, mimeTypes []string) (ClipResult, error)
+	listed chan struct{}
+	closed chan struct{}
+	once   sync.Once
 
 	mu      sync.Mutex
 	waiting map[string]chan callbackResponse
@@ -121,11 +121,11 @@ func NewBridge(
 	return b, nil
 }
 
-func (b *Bridge) Dir() string          { return b.dir }
-func (b *Bridge) CallbackFile() string { return filepath.Join(b.dir, "callback") }
-func (b *Bridge) ClipFile() string     { return filepath.Join(b.dir, "clip") }
-func (b *Bridge) ToolsFile() string    { return filepath.Join(b.dir, "tools.json") }
-func (b *Bridge) ListedFile() string   { return filepath.Join(b.dir, "listed") }
+func (b *Bridge) Dir() string             { return b.dir }
+func (b *Bridge) CallbackFile() string    { return filepath.Join(b.dir, "callback") }
+func (b *Bridge) ClipFile() string        { return filepath.Join(b.dir, "clip") }
+func (b *Bridge) ToolsFile() string       { return filepath.Join(b.dir, "tools.json") }
+func (b *Bridge) ListedFile() string      { return filepath.Join(b.dir, "listed") }
 func (b *Bridge) Listed() <-chan struct{} { return b.listed }
 
 // MCPArgs returns the subcommand + file arguments to pass to sub2agentd.

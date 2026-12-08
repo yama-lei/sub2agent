@@ -28,11 +28,11 @@ var claudeSafeSettingKeys = map[string]bool{
 }
 
 var codexSafeSettingKeys = map[string]bool{
-	"model":                       true,
-	"model_reasoning_effort":      true,
-	"model_verbosity":             true,
-	"web_search":                  true,
-	"project_doc_max_bytes":       true,
+	"model":                          true,
+	"model_reasoning_effort":         true,
+	"model_verbosity":                true,
+	"web_search":                     true,
+	"project_doc_max_bytes":          true,
 	"project_doc_fallback_filenames": true,
 }
 
