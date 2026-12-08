@@ -34,12 +34,14 @@ const (
 	remoteMarker = "REMOTE-TOOL-RAN-ON-CLIENT"
 )
 
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == fakeMCPArg {
-		serveFakeMCP(os.Stdin, os.Stdout)
-		return
+func init() {
+	testMainHook = func() bool {
+		if len(os.Args) > 1 && os.Args[1] == fakeMCPArg {
+			serveFakeMCP(os.Stdin, os.Stdout)
+			return true
+		}
+		return false
 	}
-	os.Exit(m.Run())
 }
 
 func serveFakeMCP(in io.Reader, out io.Writer) {

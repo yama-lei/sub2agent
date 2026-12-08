@@ -97,14 +97,16 @@ func NewBridge(
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// A unix socket in the session's 0700 dir, which the sandbox binds: the
+	// CLI runs in its own network namespace and has no host loopback.
+	ln, err := net.Listen("unix", b.SocketFile())
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
 	b.ln = ln
-	mcpURL := fmt.Sprintf("http://%s/%s/mcp", ln.Addr().String(), b.token)
-	clipURL := fmt.Sprintf("http://%s/%s/clip", ln.Addr().String(), b.token)
+	mcpURL := fmt.Sprintf("http://%s/%s/mcp", socketHost, b.token)
+	clipURL := fmt.Sprintf("http://%s/%s/clip", socketHost, b.token)
 	if err := os.WriteFile(b.CallbackFile(), []byte(mcpURL+"\n"), 0o600); err != nil {
 		ln.Close()
 		os.RemoveAll(dir)
@@ -122,6 +124,7 @@ func NewBridge(
 }
 
 func (b *Bridge) Dir() string             { return b.dir }
+func (b *Bridge) SocketFile() string      { return filepath.Join(b.dir, SocketName) }
 func (b *Bridge) CallbackFile() string    { return filepath.Join(b.dir, "callback") }
 func (b *Bridge) ClipFile() string        { return filepath.Join(b.dir, "clip") }
 func (b *Bridge) ToolsFile() string       { return filepath.Join(b.dir, "tools.json") }
@@ -269,4 +272,25 @@ func (b *Bridge) Close() {
 		_ = b.ln.Close()
 		_ = os.RemoveAll(b.dir)
 	})
+}
+
+// SocketName is the bridge's unix socket, next to its callback files.
+const SocketName = "bridge.sock"
+
+// socketHost is the placeholder host in callback URLs served over the socket.
+const socketHost = "bridge.sock"
+
+// callbackClient returns an HTTP client for a callback URL read from
+// urlFile: it dials the bridge socket next to that file and never uses a
+// proxy.
+func callbackClient(urlFile string) *http.Client {
+	sock := filepath.Join(filepath.Dir(urlFile), SocketName)
+	tr := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", sock)
+		},
+	}
+	return &http.Client{Transport: tr}
 }

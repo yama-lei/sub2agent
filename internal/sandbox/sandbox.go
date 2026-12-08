@@ -5,6 +5,7 @@ package sandbox
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -37,11 +38,12 @@ var etcAllowlist = []string{
 }
 
 // bwrapBaseArgs are the isolation flags every sandboxed launch, and the
-// probe, use: fresh user, pid, ipc, uts and cgroup namespaces, no
-// capabilities, read-only system directories and a private /tmp.
+// probe, use: fresh user, pid, ipc, uts, cgroup and network namespaces (the
+// only route out is the session's egress proxy), no capabilities, read-only
+// system directories and a private /tmp.
 func bwrapBaseArgs() []string {
 	args := []string{
-		"--unshare-all", "--share-net",
+		"--unshare-all",
 		"--die-with-parent",
 		"--cap-drop", "ALL",
 		"--proc", "/proc",
@@ -406,8 +408,25 @@ func copyIfExists(src, dst string) {
 
 // BuildCommand creates the vendor CLI command inside the configured
 // sandbox. With engine "bwrap" it fails rather than run unsandboxed.
-func BuildCommand(cfg config.SandboxConfig, spec *drivers.LaunchSpec, rwPaths, roPaths []string) (*exec.Cmd, error) {
-	envSlice := buildEnv(spec.Env)
+func BuildCommand(cfg config.SandboxConfig, spec *drivers.LaunchSpec, rwPaths, roPaths []string, netw Network) (*exec.Cmd, error) {
+	env := map[string]string{}
+	for k, v := range spec.Env {
+		env[k] = v
+	}
+	proxyURL := "http://" + SandboxProxyAddr
+	if cfg.Engine == "none" {
+		proxyURL = netw.HostProxyURL
+	}
+	if proxyURL != "" {
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			env[k] = proxyURL
+		}
+		env["NO_PROXY"], env["no_proxy"] = "127.0.0.1,localhost", "127.0.0.1,localhost"
+		env["NODE_USE_ENV_PROXY"] = "1" // Node 24+ fetch honours the proxy env only with this
+		delete(env, "ALL_PROXY")
+		delete(env, "all_proxy")
+	}
+	envSlice := buildEnv(env)
 	switch cfg.Engine {
 	case "none":
 		log.Print(NoSandboxWarning)
@@ -430,7 +449,7 @@ func BuildCommand(cfg config.SandboxConfig, spec *drivers.LaunchSpec, rwPaths, r
 	if err != nil {
 		return nil, err
 	}
-	args, err := bwrapArgs(spec, rwPaths, roPaths)
+	args, err := bwrapArgs(spec, rwPaths, roPaths, netw)
 	if err != nil {
 		return nil, err
 	}
@@ -455,8 +474,12 @@ func underSystemDir(p string) bool {
 
 // bwrapArgs builds the bwrap argument list for spec: the base isolation,
 // the CLI's own install directory and the session's binds.
-func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string) ([]string, error) {
+func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string, netw Network) ([]string, error) {
+	if netw.SelfExe == "" || netw.EgressSocket == "" {
+		return nil, errors.New("sandbox launch needs the forwarder and an egress proxy socket")
+	}
 	args := bwrapBaseArgs()
+	roPaths = append(roPaths, netw.SelfExe)
 	// Bind the CLI and the directory its real binary lives in (for example
 	// ~/.local/share/claude or an npm prefix) read-only.
 	if binPath, err := exec.LookPath(spec.Binary); err == nil {
@@ -483,38 +506,23 @@ func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string) ([]string, e
 			args = append(args, "--bind", p, p)
 		}
 	}
-	args = append(args, "--chdir", spec.WorkDir, "--", spec.Binary)
+	args = append(args, "--bind", netw.EgressSocket, netw.EgressSocket)
+	args = append(args, "--chdir", spec.WorkDir, "--", netw.SelfExe, NetFwdCommand, netw.EgressSocket, SandboxProxyAddr, "--", spec.Binary)
 	return append(args, spec.Args...), nil
 }
 
 // passEnv names the server environment variables a vendor CLI may inherit:
 // locale, time zone and TLS roots. Everything else (the master key, database
 // DSNs, cloud credentials, the operator's own API keys) is dropped; the
-// driver and session set what the CLI needs explicitly.
+// driver and session set what the CLI needs explicitly, and BuildCommand
+// points the proxy variables at the session's egress proxy.
 var passEnv = []string{"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}
-
-// proxyEnv is inherited only when the session sets no proxy of its own, so
-// a host that reaches vendor APIs through a proxy keeps working.
-var proxyEnv = []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"}
 
 func buildEnv(extra map[string]string) []string {
 	merged := map[string]string{"PATH": "/usr/local/bin:/usr/bin:/bin"}
 	for _, k := range passEnv {
 		if v, ok := os.LookupEnv(k); ok {
 			merged[k] = v
-		}
-	}
-	sessionProxy := false
-	for _, k := range proxyEnv {
-		if _, ok := extra[k]; ok {
-			sessionProxy = true
-		}
-	}
-	if !sessionProxy {
-		for _, k := range proxyEnv {
-			if v, ok := os.LookupEnv(k); ok {
-				merged[k] = v
-			}
 		}
 	}
 	for k, v := range extra {

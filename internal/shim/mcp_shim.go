@@ -59,15 +59,13 @@ func RunMCP(args []string) error {
 	if len(args) != 2 && len(args) != 3 {
 		return errors.New("usage: sub2agentd _mcp-shim <callback-file> <tools-file> [listed-file]")
 	}
-	callbackURL := args[0]
-	if !strings.HasPrefix(callbackURL, "http://") && !strings.HasPrefix(callbackURL, "https://") {
-		b, err := os.ReadFile(callbackURL)
-		if err != nil {
-			return fmt.Errorf("read callback file: %w", err)
-		}
-		callbackURL = strings.TrimSpace(string(b))
+	b, err := os.ReadFile(args[0])
+	if err != nil {
+		return fmt.Errorf("read callback file: %w", err)
 	}
-	b, err := os.ReadFile(args[1])
+	callbackURL := strings.TrimSpace(string(b))
+	client := callbackClient(args[0])
+	b, err = os.ReadFile(args[1])
 	if err != nil {
 		return fmt.Errorf("read tools file: %w", err)
 	}
@@ -83,11 +81,6 @@ func RunMCP(args []string) error {
 			listedOnce.Do(func() { _ = os.WriteFile(listedPath, []byte("ok\n"), 0o600) })
 		}
 	}
-
-	// Never use inherited HTTP_PROXY / HTTPS_PROXY for loopback callbacks.
-	direct := http.DefaultTransport.(*http.Transport).Clone()
-	direct.Proxy = nil
-	client := &http.Client{Transport: direct}
 
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 64<<10), 16<<20)

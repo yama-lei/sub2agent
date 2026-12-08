@@ -50,9 +50,7 @@ func RunXclip(args []string) error {
 	}
 
 	body, _ := json.Marshal(map[string]any{"mime_types": mimeTypes})
-	direct := http.DefaultTransport.(*http.Transport).Clone()
-	direct.Proxy = nil
-	resp, err := (&http.Client{Transport: direct}).Post(clipURL, "application/json", bytes.NewReader(body))
+	resp, err := callbackClient(clipFile).Post(clipURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

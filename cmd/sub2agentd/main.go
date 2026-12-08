@@ -18,6 +18,7 @@ import (
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
+	"github.com/bayma888/sub2agent/internal/sandbox"
 	"github.com/bayma888/sub2agent/internal/server"
 	"github.com/bayma888/sub2agent/internal/shim"
 )
@@ -32,6 +33,12 @@ func main() {
 			if err := shim.RunMCP(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
+			}
+			return
+		case sandbox.NetFwdCommand:
+			if err := sandbox.RunNetFwd(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(125)
 			}
 			return
 		case shim.CommandXclip:

@@ -9,6 +9,7 @@ import (
 
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/drivers"
+	"github.com/bayma888/sub2agent/internal/netproxy"
 )
 
 // TestBwrapUnavailableFailsClosed pins a silent downgrade: with
@@ -20,7 +21,7 @@ func TestBwrapUnavailableFailsClosed(t *testing.T) {
 		t.Error("CheckEngine accepted a missing bwrap")
 	}
 	spec := &drivers.LaunchSpec{Binary: "/bin/true", WorkDir: t.TempDir()}
-	if cmd, err := BuildCommand(missing, spec, nil, nil); err == nil {
+	if cmd, err := BuildCommand(missing, spec, nil, nil, Network{}); err == nil {
 		t.Errorf("BuildCommand fell back to an unsandboxed command: %v", cmd.Args)
 	}
 	for _, eng := range []string{"", "auto", "docker", "BWRAP"} {
@@ -53,7 +54,8 @@ func TestSandboxEnvDoesNotLeakMasterKey(t *testing.T) {
 		cfg = config.SandboxConfig{Engine: "bwrap"}
 	}
 	spec := &drivers.LaunchSpec{Binary: "env", WorkDir: home, Env: map[string]string{"HOME": home, "PATH": os.Getenv("PATH")}}
-	cmd, err := BuildCommand(cfg, spec, []string{home}, nil)
+	netw := testNetwork(t, home)
+	cmd, err := BuildCommand(cfg, spec, []string{home}, nil, netw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +85,7 @@ func TestSandboxHidesHostSecrets(t *testing.T) {
 	}
 	home := t.TempDir()
 	spec := &drivers.LaunchSpec{Binary: "sh", WorkDir: home, Args: []string{"-c", "ls -a /etc /root /home 2>&1; id -u; cat /proc/1/cmdline"}, Env: map[string]string{"HOME": home, "PATH": "/usr/bin:/bin"}}
-	cmd, err := BuildCommand(config.SandboxConfig{Engine: "bwrap"}, spec, []string{home}, nil)
+	cmd, err := BuildCommand(config.SandboxConfig{Engine: "bwrap"}, spec, []string{home}, nil, testNetwork(t, home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func TestBwrapDoesNotRebindSystemPaths(t *testing.T) {
 		t.Skip("no env binary")
 	}
 	home := t.TempDir()
-	args, err := bwrapArgs(&drivers.LaunchSpec{Binary: "env", WorkDir: home}, []string{home}, []string{"/usr/share", home + "/ro"})
+	args, err := bwrapArgs(&drivers.LaunchSpec{Binary: "env", WorkDir: home}, []string{home}, []string{"/usr/share", home + "/ro"}, Network{SelfExe: "/usr/bin/true", EgressSocket: home + "/egress.sock"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,24 @@ func TestBwrapDoesNotRebindSystemPaths(t *testing.T) {
 		}
 	}
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "--bind "+home+" "+home) || !strings.HasSuffix(joined, "--chdir "+home+" -- env") {
+	if !strings.Contains(joined, "--bind "+home+" "+home) || !strings.Contains(joined, "--chdir "+home+" -- ") {
 		t.Errorf("workspace bind or command missing: %s", joined)
 	}
+}
+
+// testNetwork starts an egress proxy for a test sandbox and returns the
+// launch network, with this test binary as the forwarder.
+func testNetwork(t *testing.T, dir string) Network {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "egress.sock")
+	e, err := netproxy.StartEgress(sock, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	return Network{SelfExe: self, EgressSocket: sock}
 }

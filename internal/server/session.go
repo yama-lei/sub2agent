@@ -377,11 +377,27 @@ func (g *Gateway) startSession(
 		return nil, err
 	}
 
-	effProxy, proxyCleanup, err := netproxy.MaybeWrap(lease.ProxyURL)
+	// The session's only route out: the account's proxy, else the host's.
+	upstream := lease.ProxyURL
+	if upstream == "" {
+		upstream = hostProxyURL()
+	}
+	egressSock := filepath.Join(br.Dir(), "egress.sock")
+	egress, err := netproxy.StartEgress(egressSock, upstream, !g.cfg.Sandbox.BlockPrivateNet)
 	if err != nil {
 		br.Close()
 		cancel()
-		return nil, err
+		return nil, fmt.Errorf("egress proxy: %w", err)
+	}
+	proxyCleanup := egress.Close
+	netw := sandbox.Network{SelfExe: g.selfExe, EgressSocket: egressSock}
+	if g.cfg.Sandbox.Engine == "none" {
+		if netw.HostProxyURL, err = egress.ListenTCP(); err != nil {
+			proxyCleanup()
+			br.Close()
+			cancel()
+			return nil, err
+		}
 	}
 	s.proxyCleanup = proxyCleanup
 
@@ -416,11 +432,6 @@ func (g *Gateway) startSession(
 	spec.Env["DISPLAY"] = ":0"
 	spec.Env[shim.ClipFileEnv] = br.ClipFile()
 	spec.Env["TERM"] = "xterm-256color"
-	if effProxy != "" {
-		spec.Env["HTTP_PROXY"] = effProxy
-		spec.Env["HTTPS_PROXY"] = effProxy
-		spec.Env["NO_PROXY"] = "127.0.0.1,localhost"
-	}
 	for k, v := range lease.Env {
 		spec.Env[k] = v
 	}
@@ -439,7 +450,7 @@ func (g *Gateway) startSession(
 		roBinds = append(roBinds, g.selfExe)
 	}
 
-	cmd, err := sandbox.BuildCommand(g.cfg.Sandbox, spec, rwBinds, roBinds)
+	cmd, err := sandbox.BuildCommand(g.cfg.Sandbox, spec, rwBinds, roBinds, netw)
 	if err != nil {
 		if s.tap != nil {
 			s.tap.Close()
@@ -959,4 +970,15 @@ func mcpToolNames(defs []proto.MCPToolDef) []string {
 		names = append(names, d.Name)
 	}
 	return names
+}
+
+// hostProxyURL is the proxy the server host itself uses, if any; sessions
+// whose account has no proxy leave through it.
+func hostProxyURL() string {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
