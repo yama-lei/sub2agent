@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,5 +49,26 @@ engine = "none"
 	}
 	if gotS.Listen != "0.0.0.0:9443" || gotS.Sandbox.Engine != "none" || gotS.IdleDuration() != 5*time.Minute {
 		t.Fatalf("unexpected server config: %+v", gotS)
+	}
+}
+
+// TestUnknownConfigKeyIsRejected pins a silent misconfiguration: a typo in
+// a security setting (deny_path for deny_paths, blok_private_net) was
+// ignored and the default stayed in force without a word.
+func TestUnknownConfigKeyIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "client.toml")
+	if err := os.WriteFile(cli, []byte("[policy]\ndeny_path = [\"~/secrets\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadClient(cli); err == nil || !strings.Contains(err.Error(), "policy.deny_path") {
+		t.Errorf("client typo accepted: %v", err)
+	}
+	srv := filepath.Join(dir, "server.toml")
+	if err := os.WriteFile(srv, []byte("[sandbox]\nengine = \"bwrap\"\nblok_private_net = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadServer(srv); err == nil || !strings.Contains(err.Error(), "sandbox.blok_private_net") {
+		t.Errorf("server typo accepted: %v", err)
 	}
 }

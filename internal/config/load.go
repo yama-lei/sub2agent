@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -67,7 +68,7 @@ func LoadClient(path string) (ClientConfig, error) {
 	cfg := DefaultClient()
 	if path != "" {
 		if _, err := os.Stat(path); err == nil {
-			if _, err := toml.DecodeFile(path, &cfg); err != nil {
+			if err := decodeStrict(path, &cfg); err != nil {
 				return cfg, fmt.Errorf("decode client config %s: %w", path, err)
 			}
 		} else if !os.IsNotExist(err) {
@@ -138,7 +139,7 @@ func LoadServer(path string) (ServerConfig, error) {
 	cfg := DefaultServer()
 	if path != "" {
 		if _, err := os.Stat(path); err == nil {
-			if _, err := toml.DecodeFile(path, &cfg); err != nil {
+			if err := decodeStrict(path, &cfg); err != nil {
 				return cfg, fmt.Errorf("decode server config %s: %w", path, err)
 			}
 		} else if !os.IsNotExist(err) {
@@ -165,4 +166,22 @@ func (c ServerConfig) IdleDuration() time.Duration {
 		return d
 	}
 	return 8 * time.Minute
+}
+
+// decodeStrict decodes a TOML file and rejects keys the config does not
+// define: a misspelt security setting must not silently fall back to its
+// default.
+func decodeStrict(path string, v any) error {
+	md, err := toml.DecodeFile(path, v)
+	if err != nil {
+		return err
+	}
+	if und := md.Undecoded(); len(und) > 0 {
+		keys := make([]string, len(und))
+		for i, k := range und {
+			keys[i] = k.String()
+		}
+		return fmt.Errorf("unknown key(s): %s", strings.Join(keys, ", "))
+	}
+	return nil
 }
