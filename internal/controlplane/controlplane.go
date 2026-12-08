@@ -64,7 +64,12 @@ const (
 type Provider interface {
 	Authenticate(ctx context.Context, bearerToken string) (*Principal, error)
 	AcquireLease(ctx context.Context, req LeaseRequest) (*AccountLease, error)
-	Heartbeat(ctx context.Context, leaseID string, updatedCreds map[string][]byte) error
+	// Heartbeat renews a lease; a lease not renewed within its TTL is freed.
+	Heartbeat(ctx context.Context, leaseID string) error
+	// StoreCredentials merges credential files a session's CLI refreshed
+	// into the account's stored set (file by file, atomically), so the next
+	// session starts from the newest token. It works after the lease ended.
+	StoreCredentials(ctx context.Context, accountID string, files map[string][]byte) error
 	ReportUsage(ctx context.Context, leaseID string, report UsageReport) error
 	ReleaseLease(ctx context.Context, leaseID string, reason ReleaseReason) error
 }

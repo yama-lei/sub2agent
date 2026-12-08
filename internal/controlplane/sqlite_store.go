@@ -108,8 +108,9 @@ type activeLease struct {
 
 // SQLiteProvider is the built-in self-contained ControlPlane backed by SQLite WAL.
 type SQLiteProvider struct {
-	db  *sql.DB
-	box *crypto.Box
+	credMu sync.Mutex // serialises credential read-merge-write
+	db     *sql.DB
+	box    *crypto.Box
 
 	mu            sync.Mutex
 	activeByLease map[string]*activeLease
@@ -508,31 +509,60 @@ func (p *SQLiteProvider) reapExpiredLocked(now time.Time) {
 	}
 }
 
-// Heartbeat extends the lease TTL and atomically persists refreshed OAuth creds if provided.
-func (p *SQLiteProvider) Heartbeat(ctx context.Context, leaseID string, updatedCreds map[string][]byte) error {
+// Heartbeat extends the lease TTL.
+func (p *SQLiteProvider) Heartbeat(ctx context.Context, leaseID string) error {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	l, ok := p.activeByLease[leaseID]
-	if ok {
-		l.expiresAt = time.Now().Add(p.leaseTTL)
-	}
-	p.mu.Unlock()
 	if !ok {
 		return errors.New("controlplane: lease not found")
 	}
-	if len(updatedCreds) > 0 {
-		b, err := json.Marshal(updatedCreds)
-		if err != nil {
-			return err
-		}
-		enc, err := p.box.Seal(b)
-		if err != nil {
-			return err
-		}
-		_, err = p.db.ExecContext(ctx, `UPDATE accounts SET creds_enc = ?, updated_at = ? WHERE id = ?`,
-			enc, time.Now().Unix(), l.accountID)
+	l.expiresAt = time.Now().Add(p.leaseTTL)
+	return nil
+}
+
+// StoreCredentials merges refreshed credential files into the account's
+// encrypted set in one transaction; files not named are kept.
+func (p *SQLiteProvider) StoreCredentials(ctx context.Context, accountID string, files map[string][]byte) error {
+	if len(files) == 0 {
+		return nil
+	}
+	p.credMu.Lock()
+	defer p.credMu.Unlock()
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return nil
+	defer tx.Rollback()
+	var enc []byte
+	if err := tx.QueryRowContext(ctx, `SELECT creds_enc FROM accounts WHERE id = ?`, accountID).Scan(&enc); err != nil {
+		return fmt.Errorf("controlplane: account %s: %w", accountID, err)
+	}
+	creds := map[string][]byte{}
+	if len(enc) > 0 {
+		plain, err := p.box.Open(enc)
+		if err != nil {
+			return fmt.Errorf("decrypt credentials: %w", err)
+		}
+		if err := json.Unmarshal(plain, &creds); err != nil {
+			return err
+		}
+	}
+	for rel, b := range files {
+		creds[rel] = b
+	}
+	b, err := json.Marshal(creds)
+	if err != nil {
+		return err
+	}
+	if enc, err = p.box.Seal(b); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET creds_enc = ?, updated_at = ? WHERE id = ?`,
+		enc, time.Now().Unix(), accountID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReportUsage appends a usage record for accounting and daily budget checks.
@@ -584,4 +614,12 @@ func (p *SQLiteProvider) ReleaseLease(ctx context.Context, leaseID string, reaso
 		return err
 	}
 	return nil
+}
+
+// SetLeaseTTL changes how long a lease lives without a heartbeat. Sessions
+// heartbeat at a third of it.
+func (p *SQLiteProvider) SetLeaseTTL(d time.Duration) {
+	p.mu.Lock()
+	p.leaseTTL = d
+	p.mu.Unlock()
 }

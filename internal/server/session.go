@@ -316,6 +316,8 @@ type Session struct {
 	procDone    chan struct{} // closed once cmd.Wait has returned
 
 	tailStart map[string]int64 // seeded transcript -> bytes the client already has; set before tailing starts
+
+	creds *sandbox.CredentialWatch // nil until the account home is seeded
 }
 
 func (g *Gateway) startSession(
@@ -349,6 +351,7 @@ func (g *Gateway) startSession(
 		cancel()
 		return nil, err
 	}
+	s.creds = sandbox.WatchCredentials(accountHome, hello.Agent, lease.Credentials)
 
 	// Seed uploaded transcript for --resume continuity if client sent one.
 	if uploadedTranscript != nil && uploadedTranscript.DataB64 != "" {
@@ -485,6 +488,7 @@ func (g *Gateway) startSession(
 	go s.readPTYLoop(spec.TerminalReplies)
 	go s.waitProcessLoop()
 	go s.tailTranscriptsLoop()
+	go s.heartbeatLoop()
 	if s.tap != nil {
 		go s.tap.Watch(ctx, s.onTapEvent)
 	}
@@ -955,12 +959,70 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	if s.proxyCleanup != nil {
 		s.proxyCleanup()
 	}
-	if s.lease != nil {
-		_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, reason)
+	finish := func() {
+		// The CLI may rewrite its credentials while exiting: store them only
+		// once it is gone, and keep the lease (the account slot) until then.
+		if s.procDone != nil {
+			select {
+			case <-s.procDone:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		s.writeBackCredentials()
+		if s.lease != nil {
+			_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, reason)
+		}
+		if s.sessRoot != "" {
+			_ = os.RemoveAll(s.sessRoot)
+		}
 	}
-	if s.sessRoot != "" {
-		_ = os.RemoveAll(s.sessRoot)
+	if s.cmd != nil && s.cmd.Process != nil && !exited {
+		go finish()
+	} else {
+		finish()
 	}
+}
+
+// heartbeatLoop renews the lease at a third of its TTL and stores any
+// credential the CLI refreshed meanwhile.
+func (s *Session) heartbeatLoop() {
+	if s.lease == nil {
+		return
+	}
+	every := time.Until(s.lease.ExpiresAt) / 3
+	if every < 50*time.Millisecond {
+		every = 50 * time.Millisecond
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+			if err := s.gw.cp.Heartbeat(s.ctx, s.lease.LeaseID); err != nil && s.ctx.Err() == nil {
+				log.Printf("session %s: lease heartbeat: %v", s.id, err)
+			}
+			s.writeBackCredentials()
+		}
+	}
+}
+
+// writeBackCredentials stores credential files the CLI changed since the
+// last write-back.
+func (s *Session) writeBackCredentials() {
+	if s.creds == nil || s.lease == nil {
+		return
+	}
+	changed := s.creds.Changes()
+	if len(changed) == 0 {
+		return
+	}
+	if err := s.gw.cp.StoreCredentials(context.Background(), s.lease.AccountID, changed); err != nil {
+		log.Printf("session %s: store refreshed credentials of account %s: %v", s.id, s.lease.AccountID, err)
+		return
+	}
+	s.creds.Commit(changed)
 }
 
 // mcpToolNames lists the names of the client's remote tools.
