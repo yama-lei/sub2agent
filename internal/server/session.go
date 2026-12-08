@@ -113,12 +113,14 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hello proto.HelloPayload
-	if err := json.Unmarshal(env.Payload, &hello); err != nil || hello.Agent == "" {
-		writeErrAndClose(conn, "internal", "invalid hello payload")
+	if err := json.Unmarshal(env.Payload, &hello); err != nil {
+		writeErrAndClose(conn, errCodeBadRequest, "invalid hello payload")
 		return
 	}
-	if hello.Mode == "" {
-		hello.Mode = proto.ModePTY
+	if err := g.validateHello(&hello); err != nil {
+		log.Printf("session: user %s: rejected hello: %v", principal.UserID, err)
+		writeErrAndClose(conn, errCodeBadRequest, err.Error())
+		return
 	}
 
 	// Reattach to existing session if requested.
@@ -134,15 +136,16 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 			existing.Attach(conn, hello.LastServerSeq, hello.Steal)
 			return
 		}
-		if hello.LastServerSeq > 0 {
-			writeErrAndClose(conn, "gone", "session expired or closed")
-			return
-		}
+		writeErrAndClose(conn, "gone", "session expired or closed")
+		return
 	}
 
-	sessID := hello.SessionID
-	if sessID == "" {
-		sessID, _ = crypto.RandomHex(12)
+	// The server names new sessions; a client-chosen id would let one client
+	// pick the key another client's reattach or sticky routing uses.
+	sessID, err := crypto.RandomHex(12)
+	if err != nil {
+		writeErrAndClose(conn, "internal", "session id")
+		return
 	}
 
 	// Read optional pre-launch sync frames (sync_bundle, mcp_tools_sync, transcript_upload)
@@ -150,6 +153,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	var syncBundle *proto.SyncBundlePayload
 	var initialTools []proto.MCPToolDef
 	var uploadedTranscript *proto.TranscriptUploadPayload
+	var badUpload error
 
 	// Send welcome immediately so client knows shadow_cwd & can start streaming/tools.
 	sessRoot, err := os.MkdirTemp("", "sub2agent-sess-")
@@ -221,15 +225,31 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 			}
 		case proto.FrameTranscriptUpload:
 			var tu proto.TranscriptUploadPayload
-			if json.Unmarshal(menv.Payload, &tu) == nil {
-				uploadedTranscript = &tu
+			if err := json.Unmarshal(menv.Payload, &tu); err != nil {
+				badUpload = err
+				break
 			}
+			if err := validateUpload(&hello, &tu); err != nil {
+				badUpload = err
+				break
+			}
+			uploadedTranscript = &tu
+		}
+		if badUpload != nil {
+			break
 		}
 		if syncBundle != nil && initialTools != nil && (hello.ResumeID == "" || uploadedTranscript != nil) {
 			break
 		}
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if badUpload != nil {
+		log.Printf("session %s: user %s: rejected transcript upload: %v", sessID, principal.UserID, badUpload)
+		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseNormal)
+		os.RemoveAll(sessRoot)
+		writeErrAndClose(conn, errCodeBadRequest, badUpload.Error())
+		return
+	}
 
 	sess, err := g.startSession(sessID, principal.UserID, hello, lease, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, uploadedTranscript)
 	if err != nil {
@@ -287,6 +307,9 @@ type Session struct {
 	closed      bool
 	exitCode    int
 	exited      bool
+	procDone    chan struct{} // closed once cmd.Wait has returned
+
+	tailStart map[string]int64 // seeded transcript -> bytes the client already has; set before tailing starts
 }
 
 func (g *Gateway) startSession(
@@ -323,8 +346,14 @@ func (g *Gateway) startSession(
 
 	// Seed uploaded transcript for --resume continuity if client sent one.
 	if uploadedTranscript != nil && uploadedTranscript.DataB64 != "" {
-		if raw, err := base64.StdEncoding.DecodeString(uploadedTranscript.DataB64); err == nil {
-			s.seedTranscript(uploadedTranscript, raw)
+		raw, err := base64.StdEncoding.DecodeString(uploadedTranscript.DataB64)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("transcript upload: %w", err)
+		}
+		if err := s.seedTranscript(uploadedTranscript, raw); err != nil {
+			cancel()
+			return nil, err
 		}
 	}
 
@@ -424,6 +453,7 @@ func (g *Gateway) startSession(
 	}
 	s.cmd = cmd
 	s.ptmx = ptmx
+	s.procDone = make(chan struct{})
 
 	go s.readPTYLoop(spec.TerminalReplies)
 	go s.waitProcessLoop()
@@ -434,12 +464,33 @@ func (g *Gateway) startSession(
 	return s, nil
 }
 
-func (s *Session) seedTranscript(tu *proto.TranscriptUploadPayload, raw []byte) {
-	if s.agent == "claude" {
-		dir := filepath.Join(s.accountHome, ".claude", "projects", encodeShadowProject(s.shadowDir))
-		_ = os.MkdirAll(dir, 0o700)
-		_ = os.WriteFile(filepath.Join(dir, tu.SessionID+".jsonl"), raw, 0o600)
+// seedTranscript writes an uploaded transcript where the agent will look for
+// it on --resume. The upload was validated against the hello; the containment
+// check repeats it here so no caller can skip it.
+func (s *Session) seedTranscript(tu *proto.TranscriptUploadPayload, raw []byte) error {
+	if s.agent != "claude" {
+		return nil // other agents: transcript continuity lands with their drivers
 	}
+	if err := proto.ValidSessionID(tu.SessionID); err != nil {
+		return err
+	}
+	dir := filepath.Join(s.accountHome, ".claude", "projects", encodeShadowProject(s.shadowDir))
+	dst := filepath.Join(dir, tu.SessionID+".jsonl")
+	if filepath.Dir(dst) != dir {
+		return fmt.Errorf("transcript %q escapes %s", tu.SessionID, dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst, raw, 0o600); err != nil {
+		return err
+	}
+	// The client already holds these lines; mirror only what the CLI appends.
+	if s.tailStart == nil {
+		s.tailStart = map[string]int64{}
+	}
+	s.tailStart[dst] = int64(len(raw))
+	return nil
 }
 
 func encodeShadowProject(p string) string {
@@ -488,6 +539,7 @@ func (s *Session) readPTYLoop(replies map[string]string) {
 
 func (s *Session) waitProcessLoop() {
 	err := s.cmd.Wait()
+	close(s.procDone)
 	code := 0
 	if err != nil {
 		var ee *exec.ExitError
@@ -530,16 +582,19 @@ func (s *Session) onTapEvent(ev drivers.TapEvent) {
 			CacheCreate:  ev.CacheCreate,
 		})
 		s.sendControl(proto.FrameUsage, "", proto.UsagePayload{
-			InputTokens: ev.InputTokens,
+			InputTokens:  ev.InputTokens,
 			OutputTokens: ev.OutputToken,
-			CacheRead:   ev.CacheRead,
-			CacheCreate: ev.CacheCreate,
+			CacheRead:    ev.CacheRead,
+			CacheCreate:  ev.CacheCreate,
 		})
 	}
 }
 
 func (s *Session) tailTranscriptsLoop() {
 	offsets := map[string]int64{}
+	for p, n := range s.tailStart {
+		offsets[p] = n
+	}
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -581,6 +636,12 @@ func (s *Session) tailTranscriptsLoop() {
 				f.Close()
 				if len(lines) > 0 {
 					sid := strings.TrimSuffix(filepath.Base(fpath), ".jsonl")
+					if s.agent == "codex" {
+						sid = codexRolloutSessionID(fpath)
+					}
+					if proto.ValidSessionID(sid) != nil {
+						continue
+					}
 					s.sendControl(proto.FrameTranscriptSync, "", proto.TranscriptSyncPayload{
 						Agent:     s.agent,
 						SessionID: sid,
@@ -824,6 +885,7 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	}
 	conn := s.conn
 	s.conn = nil
+	exited := s.exited
 	s.mu.Unlock()
 
 	s.cancel()
@@ -833,13 +895,23 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	}
 	s.gw.mu.Unlock()
 
-	if s.cmd != nil && s.cmd.Process != nil && !s.exited {
-		_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGTERM)
-		time.AfterFunc(3*time.Second, func() {
-			if s.cmd.ProcessState == nil {
-				_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
-			}
-		})
+	if s.cmd != nil && s.cmd.Process != nil && !exited {
+		// Signal the group only while the leader is unreaped: once Wait has
+		// returned, the pid (and so the group id) may already belong to
+		// another process.
+		pid, done := s.cmd.Process.Pid, s.procDone
+		select {
+		case <-done:
+		default:
+			_ = syscall.Kill(-pid, syscall.SIGTERM)
+			time.AfterFunc(3*time.Second, func() {
+				select {
+				case <-done:
+				default:
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			})
+		}
 	}
 	if s.ptmx != nil {
 		_ = s.ptmx.Close()

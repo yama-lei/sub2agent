@@ -110,6 +110,7 @@ func TestCollectProjectSyncAndTranscriptMirror(t *testing.T) {
 		Home:             home,
 		LocalCwd:         ws,
 		ShadowCwd:        "/workspace",
+		Agent:            "claude",
 		RewriteToolNames: true,
 	}
 	dst, err := mirror.Append(proto.TranscriptSyncPayload{

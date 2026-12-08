@@ -30,6 +30,7 @@ type RunOptions struct {
 	Steal    bool
 	In       io.Reader
 	Out      io.Writer
+	Notices  io.Writer      // where session notices go once the terminal is restored; nil means stderr
 	Prompter tools.Prompter // optional override (tests); nil uses Overlay.Prompt
 }
 
@@ -51,6 +52,36 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	if opts.Out == nil {
 		opts.Out = os.Stdout
 	}
+	if opts.Notices == nil {
+		opts.Notices = os.Stderr
+	}
+	if err := proto.ValidAgentName(opts.Agent); err != nil {
+		return 1, err
+	}
+	if opts.Model != "" {
+		if err := proto.ValidModel(opts.Model); err != nil {
+			return 1, err
+		}
+	}
+	if opts.ResumeID != "" {
+		if err := proto.ValidSessionID(opts.ResumeID); err != nil {
+			return 1, fmt.Errorf("resume: %w", err)
+		}
+	}
+
+	// Notices are printed after the deferred terminal restore below has run
+	// (defers run last-in first-out), so they never land inside the remote TUI.
+	var notices []string
+	addNotice := func(format string, args ...any) {
+		if len(notices) < 8 {
+			notices = append(notices, fmt.Sprintf(format, args...))
+		}
+	}
+	defer func() {
+		for _, n := range notices {
+			fmt.Fprintf(opts.Notices, "sub2agent: %s\n", n)
+		}
+	}()
 
 	rt := tools.NewRuntime(opts.Cwd, opts.Agent, cfg.Tools.Profile, cfg.Policy)
 	defer rt.KillBackgroundJobs()
@@ -209,8 +240,10 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	mirror := &tools.TranscriptMirror{
 		LocalCwd:         opts.Cwd,
 		ShadowCwd:        welcome.ShadowCwd,
+		Agent:            opts.Agent,
 		RewriteToolNames: cfg.Transcript.RewriteToolNames,
 	}
+	mirrorRefused := 0
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -323,7 +356,11 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if cfg.Transcript.MirrorLocal {
 				var ts proto.TranscriptSyncPayload
 				if json.Unmarshal(env.Payload, &ts) == nil {
-					_, _ = mirror.Append(ts)
+					if _, err := mirror.Append(ts); err != nil {
+						if mirrorRefused++; mirrorRefused == 1 {
+							addNotice("transcript mirror refused a server frame: %v", err)
+						}
+					}
 				}
 			}
 
