@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -37,13 +38,14 @@ var claudeServerSettings = map[string]any{
 // ClaudeDriver launches genuine interactive Claude Code in PTY mode so its
 // entrypoint stays "cli" (1x subscription quota instead of 2x sdk-cli).
 type ClaudeDriver struct {
-	Binary string
+	Binary    string
+	ACPBinary string // claude-agent-acp, for mode "acp"
 }
 
 func (d *ClaudeDriver) Name() string               { return "claude" }
 func (d *ClaudeDriver) DefaultToolProfile() string { return "claude" }
 func (d *ClaudeDriver) SupportsMode(m proto.Mode) bool {
-	return m == proto.ModePTY
+	return m == proto.ModePTY || m == proto.ModeACP
 }
 
 func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
@@ -132,6 +134,9 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if in.IsRoot {
 		env["IS_SANDBOX"] = "1"
 	}
+	if in.Mode == proto.ModeACP {
+		return d.prepareACP(in, bin, env, settings)
+	}
 	return &LaunchSpec{
 		Binary:  bin,
 		Args:    args,
@@ -157,6 +162,47 @@ var codexDisabledFeatures = []string{
 	"daemon_auto_start", "daemon_updates",
 }
 
+// prepareACP runs claude-agent-acp, which drives the claude binary through
+// the Agent SDK (dev-docs/spec.md §8.3). The lockdown the PTY launch passes as
+// flags goes into _meta.claudeCode.options, which the server puts on every
+// session-creating request in place of anything the editor sent.
+func (d *ClaudeDriver) prepareACP(in PrepareInput, claudeBin string, env map[string]string, settings map[string]any) (*LaunchSpec, error) {
+	claudePath, err := exec.LookPath(claudeBin)
+	if err != nil {
+		return nil, fmt.Errorf("claude driver: %w", err)
+	}
+	if claudePath, err = filepath.Abs(claudePath); err != nil {
+		return nil, err
+	}
+	acpBin := d.ACPBinary
+	if acpBin == "" {
+		acpBin = "claude-agent-acp"
+	}
+	env["CLAUDE_CODE_EXECUTABLE"] = claudePath
+	env["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"] = "false"
+	options := map[string]any{
+		"tools":                           strings.Split(claudeHarnessTools, ","),
+		"disallowedTools":                 strings.Split(claudeDisallowedTools, ","),
+		"allowedTools":                    []string{"mcp__remote"},
+		"allowDangerouslySkipPermissions": false,
+		"settings":                        settings,
+		"settingSources":                  []string{"user", "project", "local"},
+		"strictMcpConfig":                 true,
+		"promptSuggestions":               false,
+		"extraArgs":                       map[string]any{"no-chrome": nil},
+	}
+	if in.Model != "" {
+		options["model"] = in.Model
+	}
+	return &LaunchSpec{
+		Binary:  acpBin,
+		Args:    append([]string{}, in.ExtraArgs...),
+		Env:     env,
+		WorkDir: in.ShadowDir,
+		ACP:     &ACPLaunch{SessionMeta: map[string]any{"claudeCode": map[string]any{"options": options}}},
+	}, nil
+}
+
 // CodexDriver launches genuine interactive Codex CLI wired to Reverse-MCP.
 type CodexDriver struct {
 	Binary string
@@ -165,23 +211,31 @@ type CodexDriver struct {
 func (d *CodexDriver) Name() string               { return "codex" }
 func (d *CodexDriver) DefaultToolProfile() string { return "codex" }
 func (d *CodexDriver) SupportsMode(m proto.Mode) bool {
-	return m == proto.ModePTY
+	return m == proto.ModePTY || m == proto.ModeACP
 }
 
 func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if len(in.MCPCommand) == 0 {
 		return nil, fmt.Errorf("codex driver: MCPCommand is required")
 	}
+	acp := in.Mode == proto.ModeACP
 	var args []string
-	if in.ResumeID != "" {
+	switch {
+	case acp:
+		// app-server takes the sandbox as config, and the model and the
+		// thread to resume per request (internal/acp).
+		args = append(args, "app-server", "-c", `sandbox_mode="read-only"`)
+	case in.ResumeID != "":
 		args = append(args, "resume", in.ResumeID)
+	}
+	if !acp {
+		args = append(args, "--sandbox", "read-only")
 	}
 	// Harness-side work is refused outright, never offered to the tenant for
 	// approval: the tenant drives the terminal and would approve it. Remote
 	// tools need no harness approval because the client asks its user
 	// before it writes or runs anything (internal/tools).
 	args = append(args,
-		"--sandbox", "read-only",
 		"-c", `approval_policy="never"`,
 		"-c", "allow_login_shell=false",
 		"-c", "check_for_update_on_startup=false",
@@ -206,7 +260,7 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 			args = append(args, "-c", k+"="+v)
 		}
 	}
-	if in.Model != "" {
+	if in.Model != "" && !acp {
 		args = append(args, "--model", in.Model)
 	}
 	args = append(args, in.ExtraArgs...)
@@ -214,6 +268,10 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	bin := d.Binary
 	if bin == "" {
 		bin = "codex"
+	}
+	var acpLaunch *ACPLaunch
+	if acp {
+		acpLaunch = &ACPLaunch{Translate: "codex"}
 	}
 	env := map[string]string{
 		"HOME":       in.AccountHome,
@@ -224,6 +282,7 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		Args:    args,
 		Env:     env,
 		WorkDir: in.ShadowDir,
+		ACP:     acpLaunch,
 	}, nil
 }
 

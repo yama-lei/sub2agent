@@ -13,6 +13,18 @@ type LaunchSpec struct {
 	// TerminalReplies are extra terminal probe answers required before the CLI
 	// draws (e.g. agy 1.5.17 waits for secondary device attributes ESC[>c).
 	TerminalReplies map[string]string
+	// ACP is set for mode "acp": the process speaks ACP (or, with Translate,
+	// another JSON-RPC protocol) on stdin/stdout instead of drawing a TUI.
+	ACP *ACPLaunch
+}
+
+// ACPLaunch is how the server talks to an agent started for mode "acp".
+type ACPLaunch struct {
+	// SessionMeta replaces _meta on every session-creating ACP request.
+	SessionMeta map[string]any
+	// Translate names the bridge between ACP and the process's own protocol
+	// ("codex": app-server JSON-RPC). Empty: the process speaks ACP.
+	Translate string
 }
 
 // PrepareInput supplies everything a Driver needs to configure a shadow dir.

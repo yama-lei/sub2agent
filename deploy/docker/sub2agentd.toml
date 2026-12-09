@@ -32,3 +32,7 @@ spool_bytes = 16777216
   gemini = "gemini"
   opencode = "opencode"
   pi = "pi"
+
+# ACP servers for `sub acp <agent>`; codex translates its own app-server.
+[acp_binaries]
+  claude = "claude-agent-acp"

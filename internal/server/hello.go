@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bayma888/sub2agent/internal/drivers"
 	"github.com/bayma888/sub2agent/internal/proto"
 )
 
@@ -27,6 +28,10 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 	case "":
 		h.Mode = proto.ModePTY
 	case proto.ModePTY:
+	case proto.ModeACP:
+		if !drivers.Lookup(h.Agent, g.cfg.Binaries).SupportsMode(proto.ModeACP) {
+			return fmt.Errorf("agent %q does not support mode %q", h.Agent, h.Mode)
+		}
 	default:
 		return fmt.Errorf("mode %q is not supported", h.Mode)
 	}

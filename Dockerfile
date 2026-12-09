@@ -54,8 +54,12 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # agy has no public Linux package: mount its binary at /opt/agy/agy.
 ARG CODEX_VERSION=latest
 ARG PI_VERSION=latest
+# claude-agent-acp serves `sub acp claude` (pinned: the server injects
+# options it reads from _meta.claudeCode.options).
+ARG CLAUDE_AGENT_ACP_VERSION=0.99.1
 RUN npm install -g --no-fund --no-audit \
       "@openai/codex@${CODEX_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+      "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
     && npm cache clean --force
 # Claude Code's official installer puts a native binary under the
 # installing user's HOME; copy the binary itself into /usr/local/bin.

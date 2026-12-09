@@ -55,6 +55,9 @@ type ServerConfig struct {
 	Admin         AdminConfig       `toml:"admin"`
 	Sandbox       SandboxConfig     `toml:"sandbox"`
 	Binaries      map[string]string `toml:"binaries"`
+	// ACPBinaries are the ACP servers for mode "acp" by agent, where the
+	// agent's own binary does not speak ACP (claude: claude-agent-acp).
+	ACPBinaries map[string]string `toml:"acp_binaries"`
 	// ClientDir holds client binaries named sub2agent-OS-ARCH[.exe];
 	// when set they are served with install scripts (/install.sh,
 	// /install.ps1, /download/...). Empty: no downloads.

@@ -150,6 +150,11 @@ type MCPCallPayload struct {
 }
 
 // MCPResultPayload returns the local tool execution result to the server shim.
+// ACPMsgPayload carries one ACP JSON-RPC message (dev-docs/spec.md §8.3).
+type ACPMsgPayload struct {
+	JSONRPCRaw json.RawMessage `json:"jsonrpc_raw"`
+}
+
 type MCPResultPayload struct {
 	CallID  string          `json:"call_id"`
 	Content json.RawMessage `json:"content"`

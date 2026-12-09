@@ -30,6 +30,9 @@ func main() {
 		case "init":
 			runInit(prog, os.Args[2:])
 			return
+		case "acp":
+			runACP(prog, os.Args[2:])
+			return
 		}
 	}
 
@@ -86,6 +89,43 @@ func main() {
 	os.Exit(code)
 }
 
+// runACP serves ACP on stdio for an editor (Zed, acpc, ...), which starts
+// it as its agent command: `sub acp claude`. Stdout carries only protocol
+// messages; diagnostics go to stderr.
+func runACP(prog string, args []string) {
+	agentArg := ""
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
+		agentArg = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("acp", flag.ExitOnError)
+	fs.SetOutput(os.Stderr)
+	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
+	serverURL := fs.String("server", "", "override server address")
+	token := fs.String("token", "", "override API token (or set SUB2AGENT_TOKEN)")
+	model := fs.String("model", "", "model override")
+	cwd := fs.String("cwd", "", "local workspace directory (default: current dir)")
+	_ = fs.Parse(args)
+	if agentArg == "" && fs.NArg() > 0 {
+		agentArg = fs.Arg(0)
+	}
+	cfg, err := config.LoadClient(*cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s acp: %v\n", prog, err)
+		os.Exit(1)
+	}
+	if *serverURL != "" {
+		cfg.Server = *serverURL
+	}
+	if *token != "" {
+		cfg.Token = *token
+	}
+	if err := client.RunACP(context.Background(), cfg, client.ACPOptions{Agent: agentArg, Model: *model, Cwd: *cwd}); err != nil {
+		fmt.Fprintf(os.Stderr, "%s acp: %v\n", prog, err)
+		os.Exit(1)
+	}
+}
+
 // runInit points the client at a server with a key, changing only what
 // it is given: run again with another key to switch keys. The key comes
 // from --token or, kept off the command line, SUB2AGENT_TOKEN.
@@ -129,9 +169,10 @@ func printUsage(prog string) {
 Usage:
   %s init [--server https://host] [--token sub_k_...] [--agent claude]
   %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>] [--yolo]
+  %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
   %s --version
 
 Config:
   ~/.config/sub2agent/config.toml (override with --config or SUB2AGENT_CONFIG)
-`, prog, prog, prog, prog)
+`, prog, prog, prog, prog, prog)
 }

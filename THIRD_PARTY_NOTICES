@@ -20,3 +20,14 @@ from the following open-source projects:
    Patterns referenced: NDJSON bidirectional sequence-numbered reconnect spool,
    local permission prefix allowlisting, local transcript mirroring, and remote
    workspace path mapping.
+
+3. claude-agent-acp (https://github.com/agentclientprotocol/claude-agent-acp)
+   License: Apache License 2.0
+   Not vendored: the Docker image installs it from npm, unmodified, to serve
+   `sub acp claude`. sub2agentd configures it only through the documented
+   _meta.claudeCode.options of ACP session requests.
+
+4. Agent Client Protocol (https://agentclientprotocol.com)
+   License: Apache License 2.0
+   The ACP message shapes in internal/acp follow its published schema; no
+   code is copied.

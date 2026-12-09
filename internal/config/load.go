@@ -159,6 +159,9 @@ func DefaultServer() ServerConfig {
 			"pi":       "pi",
 			"agy":      "agy",
 		},
+		ACPBinaries: map[string]string{
+			"claude": "claude-agent-acp",
+		},
 	}
 }
 

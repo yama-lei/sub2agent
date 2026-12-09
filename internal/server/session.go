@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bayma888/sub2agent/internal/acp"
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
@@ -241,7 +242,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		Agent:        hello.Agent,
 		Mode:         hello.Mode,
 		ShadowCwd:    shadowDir,
-		Capabilities: []string{"pty", "reverse_mcp", "clipboard", "file_stage", "transcript_mirror"},
+		Capabilities: welcomeCapabilities(hello.Mode),
 	})
 	wb, _ := json.Marshal(welcome)
 	if err := conn.WriteMessage(websocket.TextMessage, wb); err != nil {
@@ -341,8 +342,14 @@ type Session struct {
 	lease       *controlplane.AccountLease
 	gw          *Gateway
 
+	mode         proto.Mode
 	cmd          *exec.Cmd
 	ptmx         *os.File
+	acpIn        io.WriteCloser    // mode "acp": the agent's stdin
+	acpInMu      sync.Mutex        // one message per write
+	acpPolicy    *acp.ServerPolicy // mode "acp": filter for editor messages
+	codex        *acp.CodexBridge  // mode "acp" with codex: ACP <-> app-server
+	acpReadDone  chan struct{}     // closed once the agent's stdout is drained
 	bridge       *shim.Bridge
 	tap          *drivers.Tap
 	proxyCleanup func()
@@ -381,6 +388,7 @@ func (g *Gateway) startSession(
 		userID:      userID,
 		agent:       hello.Agent,
 		model:       hello.Model,
+		mode:        hello.Mode,
 		shadowDir:   shadowDir,
 		accountHome: accountHome,
 		stageDir:    stageDir,
@@ -451,6 +459,9 @@ func (g *Gateway) startSession(
 	s.proxyCleanup = proxyCleanup
 
 	drv := drivers.Lookup(hello.Agent, g.cfg.Binaries)
+	if cd, ok := drv.(*drivers.ClaudeDriver); ok {
+		cd.ACPBinary = g.cfg.ACPBinaries["claude"]
+	}
 	var safeSettings map[string]any
 	if syncBundle != nil {
 		safeSettings = syncBundle.SafeSettings
@@ -508,6 +519,18 @@ func (g *Gateway) startSession(
 		br.Close()
 		cancel()
 		return nil, err
+	}
+	if hello.Mode == proto.ModeACP {
+		if err := s.startACP(cmd, spec, br.MCPArgs()); err != nil {
+			if s.tap != nil {
+				s.tap.Close()
+			}
+			proxyCleanup()
+			br.Close()
+			cancel()
+			return nil, err
+		}
+		return s, nil
 	}
 	cols := hello.Cols
 	rows := hello.Rows
@@ -615,6 +638,10 @@ func (s *Session) readPTYLoop(replies map[string]string) {
 }
 
 func (s *Session) waitProcessLoop() {
+	if s.acpReadDone != nil {
+		// Wait closes the stdout pipe: read it to the end first.
+		<-s.acpReadDone
+	}
 	err := s.cmd.Wait()
 	close(s.procDone)
 	code := 0
@@ -817,7 +844,7 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal bool)
 		welcome, _ := proto.NewEnvelope(proto.FrameWelcome, 0, 0, "", proto.WelcomePayload{
 			SessionID: s.id,
 			Agent:     s.agent,
-			Mode:      proto.ModePTY,
+			Mode:      s.mode,
 			ShadowCwd: s.shadowDir,
 			Resumed:   true,
 		})
@@ -861,7 +888,30 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal bool)
 
 func (s *Session) handleClientFrame(env proto.Envelope) {
 	switch env.Type {
+	case proto.FrameACPMsg:
+		if s.acpPolicy == nil {
+			return
+		}
+		var p proto.ACPMsgPayload
+		if json.Unmarshal(env.Payload, &p) != nil || len(p.JSONRPCRaw) == 0 {
+			return
+		}
+		fwd, reply := s.acpPolicy.FilterClient(p.JSONRPCRaw)
+		if reply != nil {
+			s.emitACP(reply)
+		}
+		if fwd != nil {
+			if s.codex != nil {
+				s.codex.FromClient(fwd)
+			} else {
+				s.writeAgent(fwd)
+			}
+		}
+
 	case proto.FramePTYIn:
+		if s.ptmx == nil {
+			return
+		}
 		var p struct {
 			DataB64 string `json:"data_b64"`
 		}
@@ -876,7 +926,7 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 			Cols uint16 `json:"cols"`
 			Rows uint16 `json:"rows"`
 		}
-		if json.Unmarshal(env.Payload, &p) == nil && p.Cols > 0 && p.Rows > 0 {
+		if s.ptmx != nil && json.Unmarshal(env.Payload, &p) == nil && p.Cols > 0 && p.Rows > 0 {
 			_ = pty.Setsize(s.ptmx, &pty.Winsize{Cols: p.Cols, Rows: p.Rows})
 		}
 
@@ -992,6 +1042,9 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	}
 	if s.ptmx != nil {
 		_ = s.ptmx.Close()
+	}
+	if s.acpIn != nil {
+		_ = s.acpIn.Close()
 	}
 	if conn != nil {
 		_ = conn.Close()

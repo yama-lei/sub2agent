@@ -400,7 +400,12 @@ async function renderGuide() {
         h("p", {}, "cd into the project, then:"),
         cmdBox(myAgents().map((a) => "sub " + a + (AGENTS[a] ? "        # " + AGENTS[a].label : "")).join("\n")),
         h("div", {class: "sub"}, "Useful flags: --model <name>, --resume <session id> to pick up where you left off, --yolo to approve the agent's actions without asking (sensitive paths like ~/.ssh stay off limits). sub --help lists them.")),
-      step(4, "Good to know",
+      step(4, "Or use it from your editor (ACP)",
+        h("p", {}, "Editors that speak the Agent Client Protocol, such as Zed, can run the agent in their own panel. Point the editor at ", h("code", {}, "sub acp <agent>"), ". In Zed, add to settings.json:"),
+        cmdBox(JSON.stringify({agent_servers: Object.fromEntries(myAgents().filter((a) => a === "claude" || a === "codex").map((a) =>
+          ["sub2agent " + a, {type: "custom", command: "sub", args: ["acp", a]}]))}, null, 2)),
+        h("div", {class: "sub"}, "The project is the folder the editor opens. Approvals show up in the editor; files and commands stay on your machine, as in the terminal. Claude and Codex for now. If the editor can't find sub, give the full path to it.")),
+      step(5, "Good to know",
         h("ul", {style: "margin:0;padding-left:18px;color:var(--muted)"},
           h("li", {}, "Your files never leave your machine except what the agent reads to do its work. Commands run locally, in your project folder."),
           h("li", {}, "Treat a key like a password. If one leaks, make a new key and revoke the old one in My keys."),

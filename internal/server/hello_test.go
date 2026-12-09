@@ -88,7 +88,8 @@ func TestHelloRejectsInvalidFields(t *testing.T) {
 		{"relative cwd", func(h *proto.HelloPayload) { h.Cwd = "proj" }, "bad_request"},
 		{"missing cwd", func(h *proto.HelloPayload) { h.Cwd = "" }, "bad_request"},
 		{"cwd with newline", func(h *proto.HelloPayload) { h.Cwd = "/home/a\n## injected" }, "bad_request"},
-		{"unsupported mode", func(h *proto.HelloPayload) { h.Mode = "acp" }, "bad_request"},
+		{"unknown mode", func(h *proto.HelloPayload) { h.Mode = "rpc" }, "bad_request"},
+		{"acp for an agent without an ACP server", func(h *proto.HelloPayload) { h.Mode = "acp" }, "bad_request"},
 		{"os with control chars", func(h *proto.HelloPayload) { h.OS = "linux\x1b]0;x\x07" }, "bad_request"},
 		// A client-chosen id names a session to reattach to, never a new one.
 		{"unknown session id", func(h *proto.HelloPayload) { h.SessionID = "0123456789abcdef01234567" }, "gone"},
