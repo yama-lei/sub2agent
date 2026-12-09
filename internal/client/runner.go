@@ -172,12 +172,16 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	if cfg.Token != "" {
 		hdr.Set("Authorization", "Bearer "+cfg.Token)
 	}
-	c, resp, err := websocket.DefaultDialer.DialContext(ctx, cfg.Server, hdr)
+	sessionURL, err := SessionURL(cfg.Server)
+	if err != nil {
+		return 1, err
+	}
+	c, resp, err := websocket.DefaultDialer.DialContext(ctx, sessionURL, hdr)
 	if err != nil {
 		if resp != nil {
-			return 1, fmt.Errorf("connect %s (HTTP %d): %w", cfg.Server, resp.StatusCode, err)
+			return 1, fmt.Errorf("connect %s (HTTP %d): %w", sessionURL, resp.StatusCode, err)
 		}
-		return 1, fmt.Errorf("connect %s: %w", cfg.Server, err)
+		return 1, fmt.Errorf("connect %s: %w", sessionURL, err)
 	}
 	conn = c
 	defer c.Close()
