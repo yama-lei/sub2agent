@@ -84,17 +84,45 @@ func LoadClient(path string) (ClientConfig, error) {
 	return cfg, nil
 }
 
-// WriteDefaultClient writes an initial 0600 client config.toml if it doesn't exist.
+// WriteDefaultClient writes a 0600 client config.toml, replacing any there.
 func WriteDefaultClient(path string, cfg ClientConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return toml.NewEncoder(f).Encode(cfg)
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := toml.NewEncoder(tmp).Encode(cfg); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// UpdateClient changes the client config at path with change and writes
+// it back (0600), keeping every setting change leaves alone. With no file
+// at path it starts from the defaults. SUB2AGENT_SERVER and
+// SUB2AGENT_TOKEN are not read: what is written is what the file holds.
+func UpdateClient(path string, change func(*ClientConfig)) error {
+	cfg := DefaultClient()
+	if _, err := os.Stat(path); err == nil {
+		if err := decodeStrict(path, &cfg); err != nil {
+			return fmt.Errorf("decode client config %s: %w", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	change(&cfg)
+	return WriteDefaultClient(path, cfg)
 }
 
 // DefaultServer returns a ServerConfig with safe defaults.

@@ -1,4 +1,4 @@
-.PHONY: build build-server build-client test test-live vet fmt-check cross check clean
+.PHONY: build build-server build-client clients test test-live vet fmt-check cross check clean
 
 BIN_DIR := bin
 
@@ -16,6 +16,17 @@ build-client:
 	mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 go build -o $(BIN_DIR)/sub2agent ./cmd/sub2agent
 	ln -sf sub2agent $(BIN_DIR)/sub
+
+# Client binaries for every platform, as sub2agentd's client_dir serves them
+# (sub2agent-OS-ARCH[.exe]).
+CLIENT_DIR := $(BIN_DIR)/clients
+clients:
+	mkdir -p $(CLIENT_DIR)
+	@set -e; for t in $(CLIENT_TARGETS); do \
+	  os=$${t%/*}; arch=$${t#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
+	  echo "client $$t"; \
+	  GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(CLIENT_DIR)/sub2agent-$$os-$$arch$$ext ./cmd/sub2agent; \
+	done
 
 test:
 	go test -race ./...

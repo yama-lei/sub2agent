@@ -1,9 +1,11 @@
-// Package admin is sub2agentd's admin portal: a web page, under /admin/,
-// where an admin signs vendor accounts into the pool (see package signin),
-// looks after them, and hands out user keys.
+// Package admin is sub2agentd's web portal, under /admin/. Every user
+// signs in with one of their sub2agent API keys and finds a guide to
+// installing the client and their own keys, each with a ready-made
+// command to use it. An admin (a user whose role is admin) also signs
+// vendor accounts into the pool (see package signin), looks after them,
+// and hands out user keys.
 //
-// An admin signs in with their own sub2agent API key (a user whose role
-// is admin). The page then holds an HttpOnly, SameSite=Strict session
+// The page holds an HttpOnly, SameSite=Strict session
 // cookie; every request that changes something must be JSON and, when the
 // browser says where it comes from, come from this site, so another site
 // can't make an admin's browser change anything.
@@ -40,9 +42,14 @@ type Store interface {
 	ListUsers(ctx context.Context) ([]controlplane.UserSummary, error)
 	CreateUser(ctx context.Context, name string, allowedAgents []string, dailyBudgetUSD float64) (userID, rawAPIKey string, err error)
 	SetUserRole(ctx context.Context, idOrName, role string) error
+	User(ctx context.Context, id string) (controlplane.UserSummary, error)
+	ListKeys(ctx context.Context, userID string) ([]controlplane.APIKeySummary, error)
+	CreateKey(ctx context.Context, userID, name string) (id, raw string, err error)
+	RevealKey(ctx context.Context, userID, keyID string) (string, error)
+	RevokeKey(ctx context.Context, userID, keyID string) error
 }
 
-// SessionTTL is how long an admin stays signed in to the portal.
+// SessionTTL is how long a user stays signed in to the portal.
 const SessionTTL = 12 * time.Hour
 
 const cookieName = "sub2agent_admin"
@@ -55,6 +62,14 @@ type Server struct {
 	store  Store
 	signin *signin.Manager
 
+	// Downloads, when set, serves the client installers and binaries
+	// (see package dist) beside the portal, so the commands the portal
+	// shows work from the address it was opened at.
+	Downloads http.Handler
+	// PublicURL is the server address the portal's commands name; empty:
+	// the address the portal was opened at.
+	PublicURL string
+
 	mu       sync.Mutex
 	sessions map[string]session
 	failures map[string][]time.Time // by client address: failed logins
@@ -62,6 +77,7 @@ type Server struct {
 
 type session struct {
 	userID  string
+	keyID   string // the key signed in with; revoking it ends the session
 	expires time.Time
 }
 
@@ -81,16 +97,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/login", s.login)
 	mux.HandleFunc("POST /admin/api/logout", s.logout)
 	mux.HandleFunc("GET /admin/api/me", s.authed(s.me))
-	mux.HandleFunc("GET /admin/api/accounts", s.authed(s.accounts))
-	mux.HandleFunc("PATCH /admin/api/accounts/{id}", s.authed(s.patchAccount))
-	mux.HandleFunc("DELETE /admin/api/accounts/{id}", s.authed(s.deleteAccount))
-	mux.HandleFunc("GET /admin/api/signin/methods", s.authed(s.methods))
-	mux.HandleFunc("POST /admin/api/signin", s.authed(s.startSignIn))
-	mux.HandleFunc("GET /admin/api/signin/{id}", s.authed(s.signInStatus))
-	mux.HandleFunc("POST /admin/api/signin/{id}/submit", s.authed(s.submitSignIn))
-	mux.HandleFunc("POST /admin/api/signin/{id}/cancel", s.authed(s.cancelSignIn))
-	mux.HandleFunc("GET /admin/api/users", s.authed(s.users))
-	mux.HandleFunc("POST /admin/api/users", s.authed(s.createUser))
+	mux.HandleFunc("GET /admin/api/keys", s.authed(s.keys))
+	mux.HandleFunc("POST /admin/api/keys", s.authed(s.createKey))
+	mux.HandleFunc("POST /admin/api/keys/{id}/reveal", s.authed(s.revealKey))
+	mux.HandleFunc("DELETE /admin/api/keys/{id}", s.authed(s.revokeKey))
+	mux.HandleFunc("GET /admin/api/accounts", s.adminOnly(s.accounts))
+	mux.HandleFunc("PATCH /admin/api/accounts/{id}", s.adminOnly(s.patchAccount))
+	mux.HandleFunc("DELETE /admin/api/accounts/{id}", s.adminOnly(s.deleteAccount))
+	mux.HandleFunc("GET /admin/api/signin/methods", s.adminOnly(s.methods))
+	mux.HandleFunc("POST /admin/api/signin", s.adminOnly(s.startSignIn))
+	mux.HandleFunc("GET /admin/api/signin/{id}", s.adminOnly(s.signInStatus))
+	mux.HandleFunc("POST /admin/api/signin/{id}/submit", s.adminOnly(s.submitSignIn))
+	mux.HandleFunc("POST /admin/api/signin/{id}/cancel", s.adminOnly(s.cancelSignIn))
+	mux.HandleFunc("GET /admin/api/users", s.adminOnly(s.users))
+	mux.HandleFunc("POST /admin/api/users", s.adminOnly(s.createUser))
+	if s.Downloads != nil {
+		for _, p := range []string{"GET /install.sh", "GET /install.ps1", "GET /download/{name}"} {
+			mux.Handle(p, s.Downloads)
+		}
+	}
 	return secureHeaders(sameSite(mux))
 }
 
@@ -201,15 +226,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := s.store.Authenticate(r.Context(), strings.TrimSpace(in.Key))
-	if err != nil || !p.Admin {
+	if err != nil {
 		s.mu.Lock()
 		s.failures[addr] = append(s.failures[addr], time.Now())
 		s.mu.Unlock()
-		msg := "that key isn't an admin's"
-		if err != nil {
-			msg = "that key isn't valid"
-		}
-		writeErr(w, http.StatusUnauthorized, msg)
+		writeErr(w, http.StatusUnauthorized, "that key isn't valid")
 		return
 	}
 	b := make([]byte, 32)
@@ -224,12 +245,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[tok] = session{userID: p.UserID, expires: time.Now().Add(SessionTTL)}
+	s.sessions[tok] = session{userID: p.UserID, keyID: p.KeyID, expires: time.Now().Add(SessionTTL)}
 	delete(s.failures, addr)
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/admin/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: int(SessionTTL / time.Second)})
-	log.Printf("admin: user %s signed in from %s", p.UserID, addr)
+	log.Printf("portal: user %s signed in from %s", p.UserID, addr)
 	writeJSON(w, map[string]any{"user_id": p.UserID})
 }
 
@@ -246,7 +267,14 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, userID string)
 
-func (s *Server) authed(h authedHandler) http.HandlerFunc {
+// authed lets through a signed-in user who is still active.
+func (s *Server) authed(h authedHandler) http.HandlerFunc { return s.guard(false, h) }
+
+// adminOnly lets through a signed-in user who is an admin now: a role
+// taken away takes effect on the next request.
+func (s *Server) adminOnly(h authedHandler) http.HandlerFunc { return s.guard(true, h) }
+
+func (s *Server) guard(needAdmin bool, h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
 		if err != nil {
@@ -266,23 +294,116 @@ func (s *Server) authed(h authedHandler) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "sign in")
 			return
 		}
+		u, err := s.store.User(r.Context(), found.userID)
+		if err != nil || u.Status != "active" {
+			writeErr(w, http.StatusUnauthorized, "sign in")
+			return
+		}
+		if needAdmin && u.Role != "admin" {
+			writeErr(w, http.StatusForbidden, "only an admin may do that")
+			return
+		}
 		h(w, r, found.userID)
 	}
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, userID string) {
-	users, err := s.store.ListUsers(r.Context())
+	u, err := s.store.User(r.Context(), userID)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "sign in")
+		return
+	}
+	agents := u.AllowedAgents
+	if agents == nil {
+		agents = []string{}
+	}
+	writeJSON(w, map[string]any{"user_id": u.ID, "name": u.Name, "role": u.Role, "allowed_agents": agents,
+		"daily_budget_usd": u.DailyBudgetUSD, "downloads": s.Downloads != nil, "server_url": s.PublicURL})
+}
+
+type keyView struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	Revealable bool       `json:"revealable"`
+}
+
+func (s *Server) keys(w http.ResponseWriter, r *http.Request, userID string) {
+	list, err := s.store.ListKeys(r.Context(), userID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	for _, u := range users {
-		if u.ID == userID {
-			writeJSON(w, map[string]any{"user_id": u.ID, "name": u.Name, "role": u.Role})
-			return
+	out := make([]keyView, 0, len(list))
+	for _, k := range list {
+		out = append(out, keyView{k.ID, k.Name, k.Prefix, k.CreatedAt, when(k.LastUsedAt), k.Revealable})
+	}
+	writeJSON(w, map[string]any{"keys": out})
+}
+
+func (s *Server) createKey(w http.ResponseWriter, r *http.Request, userID string) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if len(in.Name) > 64 {
+		writeErr(w, http.StatusBadRequest, "a key's name is at most 64 characters")
+		return
+	}
+	id, raw, err := s.store.CreateKey(r.Context(), userID, in.Name)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	log.Printf("portal: user %s made key %s", userID, id)
+	writeJSON(w, map[string]any{"id": id, "api_key": raw})
+}
+
+func (s *Server) revealKey(w http.ResponseWriter, r *http.Request, userID string) {
+	if !readJSON(w, r, &struct{}{}) {
+		return
+	}
+	raw, err := s.store.RevealKey(r.Context(), userID, r.PathValue("id"))
+	if !keyOK(w, err) {
+		return
+	}
+	writeJSON(w, map[string]any{"api_key": raw})
+}
+
+func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request, userID string) {
+	id := r.PathValue("id")
+	if !keyOK(w, s.store.RevokeKey(r.Context(), userID, id)) {
+		return
+	}
+	s.mu.Lock()
+	for k, v := range s.sessions {
+		if v.keyID == id {
+			delete(s.sessions, k)
 		}
 	}
-	writeErr(w, http.StatusUnauthorized, "sign in")
+	s.mu.Unlock()
+	log.Printf("portal: user %s revoked key %s", userID, id)
+	writeJSON(w, map[string]any{})
+}
+
+func keyOK(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, controlplane.ErrKeyNotFound):
+		writeErr(w, http.StatusNotFound, "no such key")
+	case errors.Is(err, controlplane.ErrKeyNotStored):
+		writeErr(w, http.StatusConflict, "this key was made before keys were kept, so it can't be shown again; make a new one")
+	case errors.Is(err, controlplane.ErrLastKey):
+		writeErr(w, http.StatusConflict, "that is your last key; make another first")
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		return true
+	}
+	return false
 }
 
 type accountView struct {

@@ -86,19 +86,37 @@ func main() {
 	os.Exit(code)
 }
 
+// runInit points the client at a server with a key, changing only what
+// it is given: run again with another key to switch keys. The key comes
+// from --token or, kept off the command line, SUB2AGENT_TOKEN.
 func runInit(prog string, args []string) {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
-	serverURL := fs.String("server", "ws://127.0.0.1:8443/v1/session", "sub2agentd WebSocket URL")
-	token := fs.String("token", "", "API key from sub2agentd user create")
-	agent := fs.String("agent", "claude", "default agent")
+	serverURL := fs.String("server", "", "sub2agentd address, e.g. https://sub2agent.example.com")
+	token := fs.String("token", "", "API key (sub_k_...); default $SUB2AGENT_TOKEN")
+	agent := fs.String("agent", "", "default agent")
 	_ = fs.Parse(args)
-
-	cfg := config.DefaultClient()
-	cfg.Server = *serverURL
-	cfg.Token = *token
-	cfg.DefaultAgent = *agent
-	if err := config.WriteDefaultClient(*cfgPath, cfg); err != nil {
+	if *token == "" {
+		*token = os.Getenv("SUB2AGENT_TOKEN")
+	}
+	if *serverURL != "" {
+		if _, err := client.SessionURL(*serverURL); err != nil {
+			fmt.Fprintf(os.Stderr, "%s init: %v\n", prog, err)
+			os.Exit(2)
+		}
+	}
+	err := config.UpdateClient(*cfgPath, func(c *config.ClientConfig) {
+		if *serverURL != "" {
+			c.Server = *serverURL
+		}
+		if *token != "" {
+			c.Token = *token
+		}
+		if *agent != "" {
+			c.DefaultAgent = *agent
+		}
+	})
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s init: %v\n", prog, err)
 		os.Exit(1)
 	}
@@ -109,7 +127,7 @@ func printUsage(prog string) {
 	fmt.Printf(`%s — sub2agent client (remote real-CLI PTY + local Reverse-MCP)
 
 Usage:
-  %s init [--server ws://...] [--token sub_k_...] [--agent claude]
+  %s init [--server https://host] [--token sub_k_...] [--agent claude]
   %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>] [--yolo]
   %s --version
 

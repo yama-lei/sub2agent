@@ -203,23 +203,10 @@ func (p *SQLiteProvider) CreateUser(ctx context.Context, name string, allowedAge
 	return uid, rawKey, nil
 }
 
-// CreateAPIKey mints a new hashed API key for userID and returns the raw key once.
+// CreateAPIKey mints a new API key for userID and returns it. See CreateKey.
 func (p *SQLiteProvider) CreateAPIKey(ctx context.Context, userID string) (string, error) {
-	kid, err := crypto.RandomHex(8)
-	if err != nil {
-		return "", err
-	}
-	raw, prefix, hash, err := crypto.GenerateAPIKey()
-	if err != nil {
-		return "", err
-	}
-	if _, err := p.db.ExecContext(ctx,
-		`INSERT INTO api_keys(id, user_id, key_prefix, key_hash, created_at) VALUES(?, ?, ?, ?, ?)`,
-		kid, userID, prefix, hash, time.Now().Unix(),
-	); err != nil {
-		return "", err
-	}
-	return raw, nil
+	_, raw, err := p.CreateKey(ctx, userID, "")
+	return raw, err
 }
 
 // ListUsers returns safe user metadata.

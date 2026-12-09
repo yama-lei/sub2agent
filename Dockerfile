@@ -1,11 +1,12 @@
-# sub2agentd: the server, bubblewrap and the vendor CLIs it runs.
+# sub2agentd: the server, bubblewrap and the vendor CLIs it runs, and the
+# client for every platform, which it hands out (/install.sh, /install.ps1).
 #
 #   docker build -t sub2agentd .
 #
 # A host too small to compile Go (the Tencent box has 2 GB of RAM shared
-# with other services) builds the binary elsewhere and passes it in:
+# with other services) builds the binaries elsewhere and passes them in:
 #
-#   CGO_ENABLED=0 go build -o bin/sub2agentd ./cmd/sub2agentd
+#   CGO_ENABLED=0 go build -o bin/sub2agentd ./cmd/sub2agentd && make clients
 #   docker build --build-arg BIN_STAGE=prebuilt -t sub2agentd .
 #
 # bwrap needs user namespaces in the container: run it with
@@ -20,9 +21,15 @@ COPY cmd ./cmd
 COPY internal ./internal
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/sub2agentd ./cmd/sub2agentd
+RUN set -e; for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
+      os=${t%/*}; arch=${t#*/}; ext=; [ "$os" = windows ] && ext=.exe; \
+      GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+        -o /out/clients/sub2agent-$os-$arch$ext ./cmd/sub2agent; \
+    done
 
 FROM scratch AS prebuilt
 COPY bin/sub2agentd /out/sub2agentd
+COPY bin/clients /out/clients
 
 FROM ${BIN_STAGE} AS bin
 
@@ -58,6 +65,7 @@ RUN curl -fsSL https://claude.ai/install.sh | HOME=/tmp/claude-install bash \
     && claude --version
 
 COPY --link --from=bin /out/sub2agentd /usr/local/bin/sub2agentd
+COPY --link --from=bin /out/clients /usr/local/share/sub2agent/clients
 COPY deploy/docker/sub2agentd.toml /etc/sub2agent/config.toml
 
 RUN mkdir -p /data /opt/agy && chown sub2agent:sub2agent /data

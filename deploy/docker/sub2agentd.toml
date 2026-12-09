@@ -4,6 +4,10 @@
 listen = "0.0.0.0:8443"
 data_dir = "/data"
 idle_hibernate = "8m"
+# The clients the portal and install scripts hand out (built into the
+# image). Behind Caddy their commands name the public address the request
+# came in at; set public_url to pin it instead.
+client_dir = "/usr/local/share/sub2agent/clients"
 spool_bytes = 16777216
 
 [database]

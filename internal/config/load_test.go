@@ -72,3 +72,15 @@ func TestUnknownConfigKeyIsRejected(t *testing.T) {
 		t.Errorf("server typo accepted: %v", err)
 	}
 }
+
+// The config baked into the Docker image loads under the strict decoder:
+// a misspelt key there would stop the container at start.
+func TestDockerImageConfigLoads(t *testing.T) {
+	cfg, err := LoadServer("../../deploy/docker/sub2agentd.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClientDir == "" || cfg.Admin.Listen == "" || cfg.Sandbox.Engine != "bwrap" {
+		t.Fatalf("image config = %+v", cfg)
+	}
+}

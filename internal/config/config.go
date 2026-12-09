@@ -55,6 +55,14 @@ type ServerConfig struct {
 	Admin         AdminConfig       `toml:"admin"`
 	Sandbox       SandboxConfig     `toml:"sandbox"`
 	Binaries      map[string]string `toml:"binaries"`
+	// ClientDir holds client binaries named sub2agent-OS-ARCH[.exe];
+	// when set they are served with install scripts (/install.sh,
+	// /install.ps1, /download/...). Empty: no downloads.
+	ClientDir string `toml:"client_dir"`
+	// PublicURL is the address clients reach this server at, e.g.
+	// https://sub2agent.example.com, for the commands the portal and
+	// install scripts give out. Empty: the address each request came in at.
+	PublicURL string `toml:"public_url"`
 }
 
 type DatabaseConfig struct {

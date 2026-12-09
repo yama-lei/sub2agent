@@ -19,6 +19,7 @@ import (
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
+	"github.com/bayma888/sub2agent/internal/dist"
 	"github.com/bayma888/sub2agent/internal/sandbox"
 	"github.com/bayma888/sub2agent/internal/server"
 	"github.com/bayma888/sub2agent/internal/shim"
@@ -158,16 +159,42 @@ func runServe(args []string) {
 	defer stopBg()
 	go m.Keepalive(bg, cp, time.Hour)
 
+	// Client downloads, on both listeners: the portal's install commands
+	// name the address the portal was opened at.
+	publicURL := ""
+	if cfg.PublicURL != "" {
+		if publicURL, err = dist.CheckPublicURL(cfg.PublicURL); err != nil {
+			log.Fatalf("%v", err)
+		}
+	}
+	var downloads *dist.Server
+	mainHandler := gw.Handler()
+	if cfg.ClientDir != "" {
+		if downloads, err = dist.Open(cfg.ClientDir); err != nil {
+			log.Fatalf("%v", err)
+		}
+		downloads.PublicURL = publicURL
+		mux := http.NewServeMux()
+		mux.Handle("/", mainHandler)
+		downloads.Register(mux)
+		mainHandler = mux
+		log.Printf("sub2agentd: serving clients %v", downloads.Names())
+	}
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           gw.Handler(),
+		Handler:           mainHandler,
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	var adminSrv *http.Server
 	if cfg.Admin.Listen != "" {
+		portal := admin.New(cp, m)
+		portal.PublicURL = publicURL
+		if downloads != nil {
+			portal.Downloads = downloads
+		}
 		adminSrv = &http.Server{
 			Addr:              cfg.Admin.Listen,
-			Handler:           admin.New(cp, m).Handler(),
+			Handler:           portal.Handler(),
 			ReadHeaderTimeout: 15 * time.Second,
 		}
 		go func() {
@@ -233,7 +260,7 @@ func runUser(args []string) {
 				log.Fatalf("make admin: %v", err)
 			}
 		}
-		fmt.Printf("Created user %s (id=%s)\nAPI Key (shown once, stored as SHA-256 hash only):\n  %s\n", *name, uid, rawKey)
+		fmt.Printf("Created user %s (id=%s)\nAPI key (the user can see it again in the portal, under My keys):\n  %s\n", *name, uid, rawKey)
 
 	case "ls":
 		fs := flag.NewFlagSet("user ls", flag.ExitOnError)
