@@ -84,3 +84,24 @@ func TestDockerImageConfigLoads(t *testing.T) {
 		t.Fatalf("image config = %+v", cfg)
 	}
 }
+
+// An old config.toml without [terminal] keeps prediction adaptive, and an
+// unknown mode fails load instead of silently picking one.
+func TestTerminalPredictDefaultsAndRejectsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.toml")
+	if err := os.WriteFile(old, []byte("default_agent = \"codex\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadClient(old)
+	if err != nil || c.Terminal.Predict != PredictAdaptive {
+		t.Fatalf("predict = %q, %v", c.Terminal.Predict, err)
+	}
+	bad := filepath.Join(dir, "bad.toml")
+	if err := os.WriteFile(bad, []byte("[terminal]\npredict = \"sometimes\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadClient(bad); err == nil || !strings.Contains(err.Error(), "terminal.predict") {
+		t.Fatalf("unknown predict mode accepted: %v", err)
+	}
+}

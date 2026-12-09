@@ -10,7 +10,9 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/tools"
 )
 
@@ -30,6 +32,9 @@ type Overlay struct {
 	prompting   bool
 	buffered    bytes.Buffer
 	keyCh       chan byte
+
+	pred  *predictor // local echo prediction; nil passes output through untouched
+	timer *time.Timer
 }
 
 // NewOverlay creates a PTY output renderer with lossless local modal support.
@@ -56,7 +61,73 @@ func (o *Overlay) WritePTY(data []byte) {
 		o.buffered.Write(data)
 		return
 	}
+	if o.pred != nil {
+		o.write(o.pred.server(data))
+		o.arm()
+		return
+	}
 	_, _ = o.out.Write(data)
+}
+
+// EnablePrediction turns on local echo prediction (spec §8.4) for a
+// terminal of cols x rows. Mode "never" leaves output untouched.
+func (o *Overlay) EnablePrediction(mode string, cols, rows int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if mode == "" || mode == config.PredictNever {
+		o.pred = nil
+		return
+	}
+	o.pred = newPredictor(mode, cols, rows)
+}
+
+// Resize tells the predictor the local terminal changed size.
+func (o *Overlay) Resize(cols, rows int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pred != nil {
+		o.pred.resize(cols, rows)
+		o.arm()
+	}
+}
+
+// KeyTyped draws the predicted echo of a chunk about to be sent as pty_in.
+func (o *Overlay) KeyTyped(chunk []byte) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pred == nil || o.prompting {
+		return
+	}
+	o.write(o.pred.key(chunk))
+	o.arm()
+}
+
+func (o *Overlay) write(b []byte) {
+	if len(b) > 0 {
+		_, _ = o.out.Write(b)
+	}
+}
+
+// arm schedules the next prediction timeout check. Caller holds mu.
+func (o *Overlay) arm() {
+	if o.timer != nil {
+		o.timer.Stop()
+		o.timer = nil
+	}
+	if o.pred == nil {
+		return
+	}
+	if at, ok := o.pred.deadline(); ok {
+		o.timer = time.AfterFunc(time.Until(at)+time.Millisecond, func() {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if o.pred == nil || o.prompting {
+				return
+			}
+			o.write(o.pred.tick())
+			o.arm()
+		})
+	}
 }
 
 // FeedKey routes a local keypress to an active modal prompt if one is open;
@@ -81,6 +152,12 @@ func (o *Overlay) FeedKey(b []byte) bool {
 // corrupting the remote TUI screen.
 func (o *Overlay) Prompt(ctx context.Context, req tools.PromptRequest) (tools.ApprovalAction, string) {
 	o.mu.Lock()
+	if o.pred != nil {
+		// Take predictions off the screen before it is saved or cleared.
+		o.write(o.pred.retract())
+		o.pred.newEpoch()
+		o.arm()
+	}
 	o.prompting = true
 	remoteAlt := o.inAltScreen
 	// Drain stale keys.
@@ -149,8 +226,19 @@ done:
 	if !remoteAlt {
 		_, _ = o.out.Write([]byte(exitAltScreen))
 	}
+	if o.pred != nil {
+		if remoteAlt {
+			// The prompt cleared the remote's screen: unknown until it repaints.
+			o.pred.scr.forget()
+		}
+		o.write([]byte(o.pred.scr.pen.sgr()))
+	}
 	if o.buffered.Len() > 0 {
-		_, _ = o.out.Write(o.buffered.Bytes())
+		if o.pred != nil {
+			o.write(o.pred.server(o.buffered.Bytes()))
+		} else {
+			_, _ = o.out.Write(o.buffered.Bytes())
+		}
 		o.buffered.Reset()
 	}
 	o.mu.Unlock()

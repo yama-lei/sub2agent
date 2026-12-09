@@ -162,6 +162,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols, "rows": rows})
 		}
 	})
+	overlay.EnablePrediction(cfg.Terminal.Predict, int(cols), int(rows))
 	prompter := opts.Prompter
 	if prompter == nil {
 		prompter = overlay.Prompt
@@ -265,6 +266,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			cols, rows = uint16(c), uint16(r)
 			resizeMu.Unlock()
 			if changed {
+				overlay.Resize(c, r)
 				_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": uint16(c), "rows": uint16(r)})
 			}
 		})
@@ -282,6 +284,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 					continue
 				}
 				chunk = RewriteBracketedPaste(chunk, stageFile)
+				overlay.KeyTyped(chunk)
 				_ = sendEnv(proto.FramePTYIn, "", map[string]string{
 					"data_b64": base64.StdEncoding.EncodeToString(chunk),
 				})

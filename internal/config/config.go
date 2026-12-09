@@ -17,6 +17,7 @@ type ClientConfig struct {
 	Tools        ToolsConfig      `toml:"tools"`
 	Project      ProjectConfig    `toml:"project"`
 	Transcript   TranscriptConfig `toml:"transcript"`
+	Terminal     TerminalConfig   `toml:"terminal"`
 }
 
 type PolicyConfig struct {
@@ -43,6 +44,22 @@ type TranscriptConfig struct {
 	MirrorLocal      bool `toml:"mirror_local"`
 	RewriteToolNames bool `toml:"rewrite_tool_names"`
 }
+
+// TerminalConfig tunes the local PTY terminal.
+type TerminalConfig struct {
+	// Predict is local echo prediction ("mosh mode"): "adaptive" draws
+	// predicted keystrokes only while the echo round trip is slow,
+	// "always" draws them from the first confirmed one, "never" passes
+	// the remote PTY through untouched.
+	Predict string `toml:"predict"`
+}
+
+// Predict modes for TerminalConfig.Predict.
+const (
+	PredictAdaptive = "adaptive"
+	PredictAlways   = "always"
+	PredictNever    = "never"
+)
 
 // ServerConfig maps sub2agentd's static config.toml.
 type ServerConfig struct {

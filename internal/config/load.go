@@ -59,6 +59,7 @@ func DefaultClient() ClientConfig {
 			MirrorLocal:      true,
 			RewriteToolNames: true,
 		},
+		Terminal: TerminalConfig{Predict: PredictAdaptive},
 	}
 }
 
@@ -80,6 +81,11 @@ func LoadClient(path string) (ClientConfig, error) {
 	}
 	if v := os.Getenv("SUB2AGENT_TOKEN"); v != "" {
 		cfg.Token = v
+	}
+	switch cfg.Terminal.Predict {
+	case PredictAdaptive, PredictAlways, PredictNever:
+	default:
+		return cfg, fmt.Errorf("client config %s: terminal.predict = %q, want \"adaptive\", \"always\" or \"never\"", path, cfg.Terminal.Predict)
 	}
 	return cfg, nil
 }
