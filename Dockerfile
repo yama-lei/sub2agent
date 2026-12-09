@@ -1,0 +1,71 @@
+# sub2agentd: the server, bubblewrap and the vendor CLIs it runs.
+#
+#   docker build -t sub2agentd .
+#
+# A host too small to compile Go (the Tencent box has 2 GB of RAM shared
+# with other services) builds the binary elsewhere and passes it in:
+#
+#   CGO_ENABLED=0 go build -o bin/sub2agentd ./cmd/sub2agentd
+#   docker build --build-arg BIN_STAGE=prebuilt -t sub2agentd .
+#
+# bwrap needs user namespaces in the container: run it with
+# seccomp/apparmor/systempaths unconfined (deploy/docker/compose.yaml).
+ARG BIN_STAGE=build
+
+FROM golang:1.24-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/sub2agentd ./cmd/sub2agentd
+
+FROM scratch AS prebuilt
+COPY bin/sub2agentd /out/sub2agentd
+
+FROM ${BIN_STAGE} AS bin
+
+# Node for the npm-shipped CLIs, taken from the official image of the same
+# Debian release as the runtime below.
+FROM node:24-trixie-slim AS node
+
+FROM debian:13-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git ripgrep procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 65532 sub2agent \
+    && useradd -u 65532 -g sub2agent -d /data -M -s /usr/sbin/nologin sub2agent
+
+COPY --link --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --link --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# The vendor CLIs. Everything under /usr and /opt is bound read-only into
+# each session's sandbox, so they are installed there, never under a HOME.
+# agy has no public Linux package: mount its binary at /opt/agy/agy.
+ARG CODEX_VERSION=latest
+ARG PI_VERSION=latest
+RUN npm install -g --no-fund --no-audit \
+      "@openai/codex@${CODEX_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+    && npm cache clean --force
+# Claude Code's official installer puts a native binary under the
+# installing user's HOME; copy the binary itself into /usr/local/bin.
+RUN curl -fsSL https://claude.ai/install.sh | HOME=/tmp/claude-install bash \
+    && install -m 0755 "$(readlink -f /tmp/claude-install/.local/bin/claude)" /usr/local/bin/claude \
+    && rm -rf /tmp/claude-install \
+    && claude --version
+
+COPY --link --from=bin /out/sub2agentd /usr/local/bin/sub2agentd
+COPY deploy/docker/sub2agentd.toml /etc/sub2agent/config.toml
+
+RUN mkdir -p /data /opt/agy && chown sub2agent:sub2agent /data
+USER sub2agent
+ENV HOME=/data DISABLE_AUTOUPDATER=1 NPM_CONFIG_UPDATE_NOTIFIER=false
+VOLUME /data
+EXPOSE 8443 8444
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8443/healthz"]
+ENTRYPOINT ["sub2agentd"]
+CMD ["serve", "--config", "/etc/sub2agent/config.toml"]

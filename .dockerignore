@@ -1,0 +1,7 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!deploy/docker/sub2agentd.toml
+!bin/sub2agentd

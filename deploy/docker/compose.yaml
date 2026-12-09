@@ -1,0 +1,50 @@
+# sub2agentd behind Caddy, reaching vendors through a mihomo sidecar.
+#
+#   cd deploy/docker
+#   ./mihomo-config.sh subscription.yaml > proxy/config.yaml
+#   docker compose up -d
+#
+# Nothing is published beyond the host's loopback.
+name: sub2agent
+
+services:
+  mihomo:
+    image: metacubex/mihomo:latest
+    restart: unless-stopped
+    volumes:
+      - ./proxy:/root/.config/mihomo
+    # Also the host's own proxy (image builds, CLI installs), loopback only.
+    ports:
+      - "127.0.0.1:7890:7890"
+    networks: [egress]
+    mem_limit: 256m
+
+  sub2agentd:
+    image: ${SUB2AGENTD_IMAGE:-sub2agentd:latest}
+    restart: unless-stopped
+    depends_on: [mihomo]
+    environment:
+      # The host proxy for sign-ins, renewals and every session's egress
+      # proxy (an account's own proxy takes precedence).
+      HTTPS_PROXY: http://mihomo:7890
+    ports:
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:8444:8444"
+    volumes:
+      - data:/data
+      # agy has no public Linux package; put its binary here.
+      - ${AGY_DIR:-./agy}:/opt/agy:ro
+    # bwrap creates user, mount and pid namespaces and mounts a new /proc.
+    # TODO: a narrowed seccomp profile instead of unconfined.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    networks: [egress]
+    mem_limit: 1g
+
+networks:
+  egress: {}
+
+volumes:
+  data: {}
