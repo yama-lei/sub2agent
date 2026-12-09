@@ -46,7 +46,7 @@ services:
       - apparmor=unconfined
       - systempaths=unconfined
     networks: [egress]
-    mem_limit: 1g
+    mem_limit: ${SUB2AGENTD_MEM:-1g}
 
 networks:
   egress: {}

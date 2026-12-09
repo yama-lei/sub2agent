@@ -1,0 +1,38 @@
+# For a host reached through a Cloudflare tunnel (or another front that
+# terminates TLS elsewhere) rather than through Caddy on the host itself:
+#
+#   cp sub2agentd.toml config.toml   # then set public_url = "https://<tunnel host>"
+#   docker compose -f compose.yaml -f compose.tunnel.yaml up -d
+#
+# (or put COMPOSE_FILE=compose.yaml:compose.tunnel.yaml in .env, so a plain
+# `docker compose` uses both; SUB2AGENTD_MEM there raises the 1g limit)
+#
+# and point the tunnel at http://localhost:${TUNNEL_PORT:-8317}.
+#
+# That one loopback port is all the stack publishes: a Caddy here routes
+# /admin* to the portal and the rest to the gateway, as sub2agent.caddy
+# does on a host with TLS. The base file's 7890/8443/8444 are dropped, so
+# a shared host's own proxies and services on those ports are left alone.
+# On a host in mainland China, copy mihomo's geo files (ASN.mmdb,
+# geoip.metadb, GeoSite.dat) into ./proxy from a host that has them:
+# mihomo downloads them at first start and stalls there otherwise.
+services:
+  mihomo:
+    ports: !reset []
+
+  sub2agentd:
+    ports: !reset []
+    volumes:
+      # public_url pins the address the portal and /install.sh hand out.
+      - ./config.toml:/etc/sub2agent/config.toml:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [sub2agentd]
+    volumes:
+      - ./tunnel.caddy:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:${TUNNEL_PORT:-8317}:8317"
+    networks: [egress]
+    mem_limit: 256m
