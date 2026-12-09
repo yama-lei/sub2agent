@@ -232,8 +232,23 @@ func codexInput(blocks []json.RawMessage) []map[string]any {
 }
 
 // FromAgent handles one app-server message.
+// parseAppServer reads one app-server message. app-server leaves out the
+// "jsonrpc" member that ACP requires; everything else is checked as usual.
+func parseAppServer(raw []byte) (*Msg, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	if _, ok := obj["jsonrpc"]; !ok {
+		obj["jsonrpc"] = json.RawMessage(`"2.0"`)
+		raw, _ = json.Marshal(obj)
+	}
+	return Parse(raw)
+}
+
+// FromAgent handles one message from app-server.
 func (b *CodexBridge) FromAgent(raw []byte) {
-	m, err := Parse(raw)
+	m, err := parseAppServer(raw)
 	if err != nil {
 		return
 	}

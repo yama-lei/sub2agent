@@ -126,3 +126,19 @@ func TestCodexAppServerRequestsAreDeclined(t *testing.T) {
 		t.Fatal("app-server requests reached the editor")
 	}
 }
+
+// codex app-server speaks JSON-RPC without the "jsonrpc" member; found live
+// against codex-cli 0.174.0, where initialize was never answered.
+func TestCodexAppServerRepliesWithoutJSONRPCField(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`))
+	req := r.lastAgent(t)
+	r.b.FromAgent([]byte(`{"id":` + string(req.ID) + `,"result":{"userAgent":"codex"}}`))
+	if len(r.toClient) != 1 || r.lastClient(t).Result == nil {
+		t.Fatal("initialize not answered")
+	}
+	r.b.FromAgent([]byte(`{"id":51,"method":"item/fileChange/requestApproval","params":{}}`))
+	if m := r.lastAgent(t); !strings.Contains(string(m.Result), "decline") {
+		t.Fatalf("approval request not declined: %v", m)
+	}
+}
