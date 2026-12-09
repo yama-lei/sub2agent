@@ -18,16 +18,31 @@ import (
 // MaxCredentialBytes caps one credential file read back from a session.
 const MaxCredentialBytes = 1 << 20
 
+// Credential files, relative to the account HOME.
+const (
+	ClaudeCredentialsFile = ".claude/.credentials.json"
+	// ClaudeAccountFile is not Claude Code's: it carries the account's
+	// oauthAccount profile from its sign-in into the seeded .claude.json.
+	ClaudeAccountFile = ".claude/oauth-account.json"
+	CodexAuthFile     = ".codex/auth.json"
+	PiAuthFile        = ".pi/agent/auth.json"
+	// AgyTokenFile is where agy keeps its login when it has no keyring to
+	// use (no D-Bus session), as in the sandbox.
+	AgyTokenFile = ".gemini/antigravity-cli/antigravity-oauth-token"
+)
+
 // CredentialFiles lists, relative to the account HOME, the files an agent
 // CLI rewrites when it refreshes its login.
 func CredentialFiles(agent string) []string {
 	switch agent {
 	case "claude":
-		return []string{".claude/.credentials.json"}
+		return []string{ClaudeCredentialsFile}
 	case "codex":
-		return []string{".codex/auth.json"}
+		return []string{CodexAuthFile}
 	case "pi":
-		return []string{".pi/agent/auth.json"}
+		return []string{PiAuthFile}
+	case "agy":
+		return []string{AgyTokenFile}
 	}
 	return nil
 }

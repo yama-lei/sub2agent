@@ -232,7 +232,7 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 		if srcConfigDir != "" {
 			copyIfExists(filepath.Join(srcConfigDir, ".credentials.json"), filepath.Join(dst, ".credentials.json"))
 		}
-		seedClaudeJSON(accountHome, dst, shadowDir, srcConfigDir)
+		seedClaudeJSON(accountHome, dst, shadowDir, srcConfigDir, creds[ClaudeAccountFile])
 
 	case "codex":
 		dst := filepath.Join(accountHome, ".codex")
@@ -241,9 +241,13 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 			copyIfExists(filepath.Join(srcConfigDir, "auth.json"), filepath.Join(dst, "auth.json"))
 			copyIfExists(filepath.Join(srcConfigDir, "models_cache.json"), filepath.Join(dst, "models_cache.json"))
 			copyIfExists(filepath.Join(srcConfigDir, "installation_id"), filepath.Join(dst, "installation_id"))
-			if err := seedCodexConfig(filepath.Join(srcConfigDir, "config.toml"), filepath.Join(dst, "config.toml"), shadowDir); err != nil {
-				return err
-			}
+		}
+		srcCfg := ""
+		if srcConfigDir != "" {
+			srcCfg = filepath.Join(srcConfigDir, "config.toml")
+		}
+		if err := seedCodexConfig(srcCfg, filepath.Join(dst, "config.toml"), shadowDir); err != nil {
+			return err
 		}
 
 	case "pi":
@@ -271,6 +275,17 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 			copyIfExists(filepath.Join(srcConfigDir, "cache", "onboarding.json"),
 				filepath.Join(dst, "cache", "onboarding.json"))
 		}
+		// An account signed in from the web has no config dir to copy it
+		// from; it only says the first-run wizard is done.
+		marker := filepath.Join(dst, "cache", "onboarding.json")
+		if _, err := os.Stat(marker); os.IsNotExist(err) {
+			if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(marker, []byte(agyOnboarded), 0o600); err != nil {
+				return err
+			}
+		}
 
 	default:
 		if srcConfigDir != "" {
@@ -294,7 +309,7 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 // seedClaudeJSON extracts oauthAccount from the host's .claude.json (if any),
 // sets hasCompletedOnboarding=true, and pre-trusts shadowDir so Claude Code
 // starts straight into the interactive prompt without dialogs.
-func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string) {
+func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string, signedInAccount []byte) {
 	out := map[string]any{
 		"hasCompletedOnboarding":        true,
 		"lastOnboardingVersion":         "2.1.339",
@@ -328,6 +343,11 @@ func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string
 			}
 			break
 		}
+	}
+	// the profile a web sign-in kept wins over the host's
+	var acct map[string]any
+	if len(signedInAccount) > 0 && json.Unmarshal(signedInAccount, &acct) == nil && acct != nil {
+		out["oauthAccount"] = acct
 	}
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
@@ -370,6 +390,9 @@ var codexAccountConfigKeys = map[string]bool{
 func seedCodexConfig(srcPath, dstPath, shadowDir string) error {
 	kept := map[string]any{}
 	raw, err := os.ReadFile(srcPath)
+	if srcPath == "" {
+		err = os.ErrNotExist
+	}
 	switch {
 	case err == nil:
 		var all map[string]any
@@ -387,6 +410,9 @@ func seedCodexConfig(srcPath, dstPath, shadowDir string) error {
 	if shadowDir != "" {
 		kept["projects"] = map[string]any{shadowDir: map[string]any{"trust_level": "trusted"}}
 	}
+	// The login lives in auth.json, where it is seeded and read back from;
+	// a keyring (the account's config may ask for one) is neither.
+	kept["cli_auth_credentials_store"] = "file"
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(kept); err != nil {
 		return err
@@ -697,6 +723,14 @@ var agyAccountSettingsKeys = map[string]bool{
 	"model":              true,
 	"showFeedbackSurvey": true,
 }
+
+// agyOnboarded is agy's first-run marker (cache/onboarding.json).
+const agyOnboarded = `{
+  "consumerOnboardingComplete": true,
+  "enterpriseOnboardingComplete": false,
+  "onboardingComplete": true
+}
+`
 
 func seedAgySettings(srcPath, dstPath string) error {
 	raw, err := os.ReadFile(srcPath)

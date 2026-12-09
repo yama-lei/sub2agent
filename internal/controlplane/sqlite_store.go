@@ -79,6 +79,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_user_created ON usage_logs(user_id, created
 type UserSummary struct {
 	ID             string
 	Name           string
+	Role           string
 	Status         string
 	AllowedAgents  []string
 	DailyBudgetUSD float64
@@ -96,6 +97,12 @@ type AccountSummary struct {
 	Priority       int
 	CooldownUntil  time.Time
 	LastError      string
+	Method         string // how it was signed in: device, browser, google, cli, setup-token, import, dir
+	Email          string
+	Plan           string
+	HasCredentials bool
+	RenewedAt      time.Time
+	ActiveLeases   int
 }
 
 type activeLease struct {
@@ -114,8 +121,9 @@ type SQLiteProvider struct {
 
 	mu            sync.Mutex
 	activeByLease map[string]*activeLease
-	activeCount   map[string]int    // accountID -> concurrent active leases
-	sticky        map[string]string // stickySession -> accountID
+	activeCount   map[string]int         // accountID -> concurrent active leases
+	renewing      map[string]*sync.Mutex // accountID -> held while its sign-in is renewed
+	sticky        map[string]string      // stickySession -> accountID
 	cooldownDur   time.Duration
 	leaseTTL      time.Duration
 }
@@ -149,6 +157,10 @@ func OpenSQLite(dsn string, box *crypto.Box) (*SQLiteProvider, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
+	if err := migrateColumns(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	if dsn != ":memory:" {
 		_ = os.Chmod(dsn, 0o600)
 	}
@@ -158,6 +170,7 @@ func OpenSQLite(dsn string, box *crypto.Box) (*SQLiteProvider, error) {
 		activeByLease: map[string]*activeLease{},
 		activeCount:   map[string]int{},
 		sticky:        map[string]string{},
+		renewing:      map[string]*sync.Mutex{},
 		cooldownDur:   5 * time.Minute,
 		leaseTTL:      15 * time.Minute,
 	}, nil
@@ -211,7 +224,7 @@ func (p *SQLiteProvider) CreateAPIKey(ctx context.Context, userID string) (strin
 
 // ListUsers returns safe user metadata.
 func (p *SQLiteProvider) ListUsers(ctx context.Context) ([]UserSummary, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, name, status, allowed_agents, daily_budget_usd FROM users ORDER BY created_at`)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, name, role, status, allowed_agents, daily_budget_usd FROM users ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +233,7 @@ func (p *SQLiteProvider) ListUsers(ctx context.Context) ([]UserSummary, error) {
 	for rows.Next() {
 		var u UserSummary
 		var agentsRaw string
-		if err := rows.Scan(&u.ID, &u.Name, &u.Status, &agentsRaw, &u.DailyBudgetUSD); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Role, &u.Status, &agentsRaw, &u.DailyBudgetUSD); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(agentsRaw), &u.AllowedAgents)
@@ -296,7 +309,8 @@ func (p *SQLiteProvider) SetAccountStatus(ctx context.Context, idOrName, status 
 func (p *SQLiteProvider) ListAccounts(ctx context.Context) ([]AccountSummary, error) {
 	rows, err := p.db.QueryContext(ctx,
 		`SELECT id, agent, name, status, config_dir, LENGTH(COALESCE(proxy_url_enc, X'')) > 0,
-		        max_concurrency, priority, cooldown_until, last_error
+		        max_concurrency, priority, cooldown_until, last_error, method, email, plan,
+		        LENGTH(COALESCE(creds_enc, X'')) + LENGTH(COALESCE(env_enc, X'')) > 0, renewed_at
 		 FROM accounts ORDER BY agent, priority DESC, name`)
 	if err != nil {
 		return nil, err
@@ -305,14 +319,21 @@ func (p *SQLiteProvider) ListAccounts(ctx context.Context) ([]AccountSummary, er
 	var out []AccountSummary
 	for rows.Next() {
 		var a AccountSummary
-		var cd int64
+		var cd, renewed int64
 		if err := rows.Scan(&a.ID, &a.Agent, &a.Name, &a.Status, &a.ConfigDir, &a.HasProxy,
-			&a.MaxConcurrency, &a.Priority, &cd, &a.LastError); err != nil {
+			&a.MaxConcurrency, &a.Priority, &cd, &a.LastError, &a.Method, &a.Email, &a.Plan,
+			&a.HasCredentials, &renewed); err != nil {
 			return nil, err
 		}
 		if cd > 0 {
 			a.CooldownUntil = time.Unix(cd, 0)
 		}
+		if renewed > 0 {
+			a.RenewedAt = time.Unix(renewed, 0)
+		}
+		p.mu.Lock()
+		a.ActiveLeases = p.activeCount[a.ID]
+		p.mu.Unlock()
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -324,14 +345,14 @@ func (p *SQLiteProvider) Authenticate(ctx context.Context, bearerToken string) (
 		return nil, ErrUnauthorized
 	}
 	hash := crypto.HashAPIKey(bearerToken)
-	var keyID, userID, userStatus, agentsRaw string
+	var keyID, userID, userStatus, agentsRaw, role string
 	var dailyBudget float64
 	err := p.db.QueryRowContext(ctx, `
-		SELECT k.id, u.id, u.status, u.allowed_agents, u.daily_budget_usd
+		SELECT k.id, u.id, u.status, u.allowed_agents, u.daily_budget_usd, u.role
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
 		WHERE k.key_hash = ? AND k.revoked_at IS NULL
-	`, hash).Scan(&keyID, &userID, &userStatus, &agentsRaw, &dailyBudget)
+	`, hash).Scan(&keyID, &userID, &userStatus, &agentsRaw, &dailyBudget, &role)
 	if err != nil || userStatus != "active" {
 		return nil, ErrUnauthorized
 	}
@@ -344,6 +365,7 @@ func (p *SQLiteProvider) Authenticate(ctx context.Context, bearerToken string) (
 		KeyID:         keyID,
 		AllowedAgents: agents,
 		DailyBudget:   dailyBudget,
+		Admin:         role == "admin",
 	}, nil
 }
 
@@ -370,6 +392,7 @@ type accountRow struct {
 	agent          string
 	configDir      string
 	credsEnc       []byte
+	envEnc         []byte
 	proxyEnc       []byte
 	maxConcurrency int
 	priority       int
@@ -389,7 +412,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 
 	now := time.Now()
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, agent, config_dir, creds_enc, proxy_url_enc, max_concurrency, priority
+		SELECT id, agent, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
 		FROM accounts
 		WHERE agent = ? AND status = 'active' AND cooldown_until <= ?
 		ORDER BY priority DESC, id ASC
@@ -402,7 +425,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 	var candidates []accountRow
 	for rows.Next() {
 		var r accountRow
-		if err := rows.Scan(&r.id, &r.agent, &r.configDir, &r.credsEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority); err != nil {
+		if err := rows.Scan(&r.id, &r.agent, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority); err != nil {
 			return nil, err
 		}
 		if slices.Contains(req.ExcludeIDs, r.id) {
@@ -477,6 +500,17 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 			return nil, err
 		}
 	}
+	var env map[string]string
+	if len(chosen.envEnc) > 0 {
+		plain, err := p.box.Open(chosen.envEnc)
+		if err == nil {
+			err = json.Unmarshal(plain, &env)
+		}
+		if err != nil {
+			_ = p.ReleaseLease(ctx, leaseID, ReleaseError)
+			return nil, fmt.Errorf("decrypt env: %w", err)
+		}
+	}
 	var proxyURL string
 	if len(chosen.proxyEnc) > 0 {
 		plain, err := p.box.Open(chosen.proxyEnc)
@@ -493,6 +527,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 		Agent:       chosen.agent,
 		ConfigDir:   chosen.configDir,
 		Credentials: creds,
+		Env:         env,
 		ProxyURL:    proxyURL,
 		ExpiresAt:   exp,
 	}, nil

@@ -9,8 +9,12 @@ from the following open-source projects:
    Patterns referenced/adapted: interactive PTY driving (tuidrive), passive Bun
    FetchSession stream/rate-limit tapping (tap.js), hidden stdio MCP helper with
    0600 callback token file and direct Proxy=nil transport (tuitools), official
-   Claude Code release auto-downloader (claudecode), and loopback HTTP-to-SOCKS5
-   proxy bridging (netproxy).
+   Claude Code release auto-downloader (claudecode), an HTTP proxy front for
+   CLIs whose upstream is a SOCKS5 proxy (netproxy), and the account sign-in
+   flows (signin): ChatGPT device-code and PKCE sign-in for Codex with
+   serialised refresh-token rotation, Google PKCE sign-in under the
+   Antigravity client with its token-file and keyring-import formats, and
+   driving `claude auth login` with a captured $BROWSER link.
 
 2. cc-remote (https://github.com/AkaraChen/cc-remote)
    Patterns referenced: NDJSON bidirectional sequence-numbered reconnect spool,

@@ -14,6 +14,7 @@ type Principal struct {
 	KeyID         string
 	AllowedAgents []string
 	DailyBudget   float64
+	Admin         bool // may use the admin portal
 }
 
 // LeaseRequest asks the ControlPlane for an upstream account bound to an agent.

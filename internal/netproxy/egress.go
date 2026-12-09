@@ -41,6 +41,53 @@ type Egress struct {
 // http(s):// or socks5(h)://. allowPrivate turns the address policy off
 // (sandbox.block_private_net = false).
 func StartEgress(socketPath, upstream string, allowPrivate bool) (*Egress, error) {
+	e, err := newEgress(upstream, allowPrivate)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Remove(socketPath)
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(socketPath, 0o600)
+	tr := &http.Transport{DialContext: e.Dial, Proxy: nil, ForceAttemptHTTP2: false}
+	e.srv = &http.Server{
+		ReadHeaderTimeout: 15 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodConnect {
+				handleConnect(w, r, e.Dial)
+				return
+			}
+			if !r.URL.IsAbs() {
+				http.Error(w, "proxy requests only", http.StatusBadRequest)
+				return
+			}
+			r.Header.Del("Proxy-Authorization")
+			r.Header.Del("Proxy-Connection")
+			handleHTTP(w, r, tr)
+		}),
+	}
+	e.serve(ln)
+	return e, nil
+}
+
+// Client is an HTTP client whose connections leave the way a session's do:
+// through upstream (the account's proxy) when one is set, and, unless
+// allowPrivate, never to a non-public address. The server's own requests
+// for an account (sign-in, token renewal) go through it, so the vendor
+// sees them come from the address the account's sessions use.
+func Client(upstream string, allowPrivate bool, timeout time.Duration) (*http.Client, error) {
+	e, err := newEgress(upstream, allowPrivate)
+	if err != nil {
+		return nil, err
+	}
+	tr := &http.Transport{DialContext: e.Dial, Proxy: nil, ForceAttemptHTTP2: true,
+		TLSHandshakeTimeout: 15 * time.Second, IdleConnTimeout: 30 * time.Second}
+	return &http.Client{Transport: tr, Timeout: timeout}, nil
+}
+
+func newEgress(upstream string, allowPrivate bool) (*Egress, error) {
 	e := &Egress{allowPrivate: allowPrivate, lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	}}
@@ -71,30 +118,6 @@ func StartEgress(socketPath, upstream string, allowPrivate bool) (*Egress, error
 			return nil, fmt.Errorf("unsupported upstream proxy scheme %q", u.Scheme)
 		}
 	}
-	_ = os.Remove(socketPath)
-	ln, err := net.Listen("unix", socketPath)
-	if err != nil {
-		return nil, err
-	}
-	_ = os.Chmod(socketPath, 0o600)
-	tr := &http.Transport{DialContext: e.Dial, Proxy: nil, ForceAttemptHTTP2: false}
-	e.srv = &http.Server{
-		ReadHeaderTimeout: 15 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodConnect {
-				handleConnect(w, r, e.Dial)
-				return
-			}
-			if !r.URL.IsAbs() {
-				http.Error(w, "proxy requests only", http.StatusBadRequest)
-				return
-			}
-			r.Header.Del("Proxy-Authorization")
-			r.Header.Del("Proxy-Connection")
-			handleHTTP(w, r, tr)
-		}),
-	}
-	e.serve(ln)
 	return e, nil
 }
 

@@ -39,8 +39,54 @@ type Gateway struct {
 	selfExe  string
 	upgrader websocket.Upgrader
 
+	// renew, when set, renews a leased account's stored sign-in before a
+	// session is seeded with it (see SetRenewer).
+	renew controlplane.RenewFunc
+
 	mu       sync.Mutex
 	sessions map[string]*Session
+}
+
+// SignInRenewer is a control plane that renews stored sign-ins under a
+// per-account lock; controlplane's SQLiteProvider is one.
+type SignInRenewer interface {
+	RenewSignIn(ctx context.Context, accountID string, renew controlplane.RenewFunc) (map[string][]byte, error)
+}
+
+// SetRenewer has the gateway renew a leased account's stored sign-in with
+// fn before seeding a session with it, when the control plane can.
+func (g *Gateway) SetRenewer(fn controlplane.RenewFunc) { g.renew = fn }
+
+// acquire leases an account for req and, when it can, renews the
+// account's stored sign-in first. An account whose vendor no longer takes
+// its sign-in is disabled by the renewal and another one is leased; a
+// renewal that merely failed (the vendor unreachable) leaves the session
+// with the stored sign-in, which its CLI may still renew itself.
+func (g *Gateway) acquire(ctx context.Context, req controlplane.LeaseRequest) (*controlplane.AccountLease, error) {
+	rn, ok := g.cp.(SignInRenewer)
+	for tries := 0; ; tries++ {
+		lease, err := g.cp.AcquireLease(ctx, req)
+		if err != nil || g.renew == nil || !ok || len(lease.Credentials) == 0 {
+			return lease, err
+		}
+		creds, err := rn.RenewSignIn(ctx, lease.AccountID, g.renew)
+		var refused *controlplane.Refused
+		switch {
+		case errors.As(err, &refused):
+			log.Printf("sub2agentd: account %s is signed out (%s); leasing another", lease.AccountID, refused.Msg)
+			_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseAuthFailed)
+			if tries >= 4 {
+				return nil, fmt.Errorf("no signed-in %s account is left: %s", req.Agent, refused.Msg)
+			}
+			req.ExcludeIDs = append(req.ExcludeIDs, lease.AccountID)
+			continue
+		case err != nil:
+			log.Printf("sub2agentd: renewing account %s: %v (going on with its stored sign-in)", lease.AccountID, err)
+		default:
+			lease.Credentials = creds
+		}
+		return lease, nil
+	}
 }
 
 // NewGateway creates a sub2agentd WSS gateway backed by cp.
@@ -174,7 +220,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	_ = os.MkdirAll(shadowDir, 0o700)
 	_ = os.MkdirAll(stageDir, 0o700)
 
-	lease, err := g.cp.AcquireLease(r.Context(), controlplane.LeaseRequest{
+	lease, err := g.acquire(r.Context(), controlplane.LeaseRequest{
 		Principal:     principal,
 		Agent:         hello.Agent,
 		Model:         hello.Model,
@@ -383,7 +429,7 @@ func (g *Gateway) startSession(
 	// The session's only route out: the account's proxy, else the host's.
 	upstream := lease.ProxyURL
 	if upstream == "" {
-		upstream = hostProxyURL()
+		upstream = HostProxyURL()
 	}
 	egressSock := filepath.Join(br.Dir(), "egress.sock")
 	egress, err := netproxy.StartEgress(egressSock, upstream, !g.cfg.Sandbox.BlockPrivateNet)
@@ -1034,9 +1080,9 @@ func mcpToolNames(defs []proto.MCPToolDef) []string {
 	return names
 }
 
-// hostProxyURL is the proxy the server host itself uses, if any; sessions
+// HostProxyURL is the proxy the server host itself uses, if any; sessions
 // whose account has no proxy leave through it.
-func hostProxyURL() string {
+func HostProxyURL() string {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			return v

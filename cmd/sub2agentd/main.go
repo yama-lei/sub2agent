@@ -15,17 +15,24 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/bayma888/sub2agent/internal/admin"
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
 	"github.com/bayma888/sub2agent/internal/sandbox"
 	"github.com/bayma888/sub2agent/internal/server"
 	"github.com/bayma888/sub2agent/internal/shim"
+	"github.com/bayma888/sub2agent/internal/signin"
 )
 
 const version = "0.1.0-dev"
 
 func main() {
+	// Run as the BROWSER of a `claude auth login` the admin portal started:
+	// write the sign-in page down for the portal and open nothing.
+	if signin.TookOpenedURL(os.Args[1:]) {
+		return
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		// Hidden shims run BEFORE loading any server config or touching disk.
@@ -76,7 +83,7 @@ func printUsage() {
 Usage:
   sub2agentd init    [--config config.toml]
   sub2agentd serve   [--config config.toml]
-  sub2agentd user    <create|ls> [flags]
+  sub2agentd user    <create|ls|role> [flags]
   sub2agentd account <add|ls|enable|disable> [flags]
   sub2agentd --version
 `)
@@ -132,10 +139,43 @@ func runServe(args []string) {
 	}
 	defer gw.Close()
 
+	// Web sign-in: the admin portal adds accounts; their stored sign-ins
+	// are renewed before a session uses them and kept alive when idle.
+	m := signin.New(cp)
+	m.DefaultProxy = server.HostProxyURL()
+	m.AllowPrivate = !cfg.Sandbox.BlockPrivateNet
+	if b := cfg.Binaries["claude"]; b != "" {
+		m.ClaudeBin = b
+	}
+	if exe, err := os.Executable(); err == nil {
+		m.Browser = exe
+	}
+	if cfg.DataDir != "" {
+		m.ScratchDir = filepath.Join(cfg.DataDir, "signin")
+	}
+	gw.SetRenewer(m.Renewer(false))
+	bg, stopBg := context.WithCancel(context.Background())
+	defer stopBg()
+	go m.Keepalive(bg, cp, time.Hour)
+
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           gw.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
+	}
+	var adminSrv *http.Server
+	if cfg.Admin.Listen != "" {
+		adminSrv = &http.Server{
+			Addr:              cfg.Admin.Listen,
+			Handler:           admin.New(cp, m).Handler(),
+			ReadHeaderTimeout: 15 * time.Second,
+		}
+		go func() {
+			log.Printf("sub2agentd: admin portal on http://%s/admin/", cfg.Admin.Listen)
+			if err := adminSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("admin listen: %v", err)
+			}
+		}()
 	}
 
 	sigCh := make(chan os.Signal, 2)
@@ -143,8 +183,12 @@ func runServe(args []string) {
 	go func() {
 		<-sigCh
 		log.Printf("sub2agentd: shutting down...")
+		stopBg()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if adminSrv != nil {
+			_ = adminSrv.Shutdown(ctx)
+		}
 		_ = httpSrv.Shutdown(ctx)
 		gw.Close()
 	}()
@@ -157,7 +201,7 @@ func runServe(args []string) {
 
 func runUser(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: sub2agentd user <create|ls> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: sub2agentd user <create|ls|role> [flags]")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -167,6 +211,7 @@ func runUser(args []string) {
 		name := fs.String("name", "", "username (required)")
 		agents := fs.String("agents", "claude,codex", "comma-separated allowed agents")
 		budget := fs.Float64("budget", 0, "daily budget USD (0 = unlimited)")
+		isAdmin := fs.Bool("admin", false, "may use the admin portal")
 		_ = fs.Parse(args[1:])
 		if *name == "" {
 			log.Fatal("--name is required")
@@ -183,6 +228,11 @@ func runUser(args []string) {
 		if err != nil {
 			log.Fatalf("create user: %v", err)
 		}
+		if *isAdmin {
+			if err := cp.SetUserRole(context.Background(), uid, "admin"); err != nil {
+				log.Fatalf("make admin: %v", err)
+			}
+		}
 		fmt.Printf("Created user %s (id=%s)\nAPI Key (shown once, stored as SHA-256 hash only):\n  %s\n", *name, uid, rawKey)
 
 	case "ls":
@@ -196,11 +246,25 @@ func runUser(args []string) {
 			log.Fatalf("list users: %v", err)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tSTATUS\tAGENTS\tDAILY_BUDGET")
+		fmt.Fprintln(w, "ID\tNAME\tROLE\tSTATUS\tAGENTS\tDAILY_BUDGET")
 		for _, u := range users {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%.2f\n", u.ID, u.Name, u.Status, strings.Join(u.AllowedAgents, ","), u.DailyBudgetUSD)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\n", u.ID, u.Name, u.Role, u.Status, strings.Join(u.AllowedAgents, ","), u.DailyBudgetUSD)
 		}
 		_ = w.Flush()
+
+	case "role":
+		fs := flag.NewFlagSet("user role", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 2 || (fs.Arg(1) != "admin" && fs.Arg(1) != "user") {
+			log.Fatal("usage: sub2agentd user role [--config config.toml] <id|name> <admin|user>")
+		}
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		if err := cp.SetUserRole(context.Background(), fs.Arg(0), fs.Arg(1)); err != nil {
+			log.Fatalf("set role: %v", err)
+		}
+		fmt.Printf("%s is now %s\n", fs.Arg(0), fs.Arg(1))
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown user subcommand %q\n", args[0])
