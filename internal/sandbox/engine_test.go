@@ -140,3 +140,69 @@ func testNetwork(t *testing.T, dir string) Network {
 	t.Cleanup(e.Close)
 	return Network{SelfExe: self, EgressSocket: sock}
 }
+
+// TestBwrapRunsCLIBehindSymlinkedDir pins a live failure: codex installed
+// under ~/.nvm, itself a symlink to another disk, made bwrap abort with
+// "Can't create file at …/bin/codex": a bind target cannot go through a
+// symlink the sandbox does not have.
+func TestBwrapRunsCLIBehindSymlinkedDir(t *testing.T) {
+	if err := ProbeBwrap(""); err != nil {
+		t.Skipf("bwrap unavailable: %v", err)
+	}
+	base := t.TempDir()
+	real := filepath.Join(base, "disk", "nvm")
+	if err := os.MkdirAll(filepath.Join(real, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(real, "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// bin/tool -> ../lib/tool.sh, reached through home/.nvm -> disk/nvm.
+	if err := os.WriteFile(filepath.Join(real, "lib", "tool.sh"), []byte("#!/bin/sh\necho TOOL-RAN\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../lib/tool.sh", filepath.Join(real, "bin", "tool")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(base, "home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "home", ".nvm")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(base, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spec := &drivers.LaunchSpec{Binary: filepath.Join(link, "bin", "tool"), WorkDir: work, Env: map[string]string{}}
+	cmd, err := BuildCommand(config.SandboxConfig{Engine: "bwrap"}, spec, []string{work}, []string{filepath.Join(link, "bin")}, testNetwork(t, work))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	if !strings.Contains(string(out), "TOOL-RAN") {
+		t.Errorf("CLI behind a symlinked dir did not run (%v):\n%s", err, out)
+	}
+}
+
+// TestBwrapNestedWritableBindStaysWritable: a read-only bind of a parent
+// directory must not cover a writable bind inside it, whatever their order.
+func TestBwrapNestedWritableBindStaysWritable(t *testing.T) {
+	if err := ProbeBwrap(""); err != nil {
+		t.Skipf("bwrap unavailable: %v", err)
+	}
+	parent := t.TempDir()
+	work := filepath.Join(parent, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spec := &drivers.LaunchSpec{Binary: "/bin/sh", Args: []string{"-c", "echo x > out && echo WROTE"}, WorkDir: work, Env: map[string]string{}}
+	cmd, err := BuildCommand(config.SandboxConfig{Engine: "bwrap"}, spec, []string{work}, []string{parent}, testNetwork(t, work))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); !strings.Contains(string(out), "WROTE") {
+		t.Errorf("writable bind covered by its read-only parent (%v):\n%s", err, out)
+	}
+}

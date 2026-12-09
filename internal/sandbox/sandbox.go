@@ -472,6 +472,99 @@ func underSystemDir(p string) bool {
 	return false
 }
 
+type bind struct{ flag, path string }
+
+// bindArgs binds each path at its real location and then recreates, inside
+// the sandbox, the symlinks on the way to it (for example ~/.nvm pointing at
+// another disk), so the path resolves there as on the host: bwrap cannot
+// create a mount point through a symlink the sandbox lacks. Paths under the
+// system directories are already visible; read-only binds never shadow a
+// read-write one.
+func bindArgs(binds []bind) []string {
+	type link struct{ path, target string }
+	var links []link
+	seenLink := map[string]bool{}
+	flagOf := map[string]string{}
+	var order []string
+	for _, b := range binds {
+		real, chain := resolveChain(b.path)
+		for _, l := range chain {
+			if !seenLink[l[0]] {
+				seenLink[l[0]] = true
+				links = append(links, link{l[0], l[1]})
+			}
+		}
+		if real == "" || underSystemDir(real) {
+			continue
+		}
+		if f, ok := flagOf[real]; !ok {
+			order = append(order, real)
+			flagOf[real] = b.flag
+		} else if f == "--ro-bind" && b.flag == "--bind" {
+			flagOf[real] = b.flag
+		}
+	}
+	// Parents first, so a bind inside another one stays on top of it.
+	sort.SliceStable(order, func(i, j int) bool {
+		return strings.Count(order[i], "/") < strings.Count(order[j], "/")
+	})
+	var args []string
+	for _, r := range order {
+		args = append(args, flagOf[r], r, r)
+	}
+	for _, l := range links {
+		visible := underSystemDir(l.path)
+		for _, r := range order {
+			if l.path == r || strings.HasPrefix(l.path, r+"/") {
+				visible = true
+			}
+		}
+		if !visible {
+			args = append(args, "--symlink", l.target, l.path)
+		}
+	}
+	return args
+}
+
+// resolveChain resolves p one component at a time and returns its real
+// path and every symlink met as (link path, link text). It gives "" when
+// p cannot be resolved within 40 links.
+func resolveChain(p string) (string, [][2]string) {
+	var chain [][2]string
+	cur := "/"
+	rest := strings.Split(strings.TrimPrefix(filepath.Clean(p), "/"), "/")
+	for hops := 0; len(rest) > 0; {
+		c := rest[0]
+		rest = rest[1:]
+		if c == "" || c == "." {
+			continue
+		}
+		next := filepath.Join(cur, c)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			return "", chain
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		if hops++; hops > 40 {
+			return "", chain
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", chain
+		}
+		chain = append(chain, [2]string{next, target})
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cur, target)
+		}
+		rest = append(strings.Split(strings.TrimPrefix(filepath.Clean(target), "/"), "/"), rest...)
+		cur = "/"
+	}
+	return cur, chain
+}
+
 // bwrapArgs builds the bwrap argument list for spec: the base isolation,
 // the CLI's own install directory and the session's binds.
 func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string, netw Network) ([]string, error) {
@@ -488,24 +581,23 @@ func bwrapArgs(spec *drivers.LaunchSpec, rwPaths, roPaths []string, netw Network
 			roPaths = append(roPaths, filepath.Dir(realBin))
 		}
 	}
-	seenRO := map[string]bool{}
-	for _, p := range roPaths {
-		if p == "" || seenRO[p] || underSystemDir(p) {
-			continue
-		}
-		seenRO[p] = true
-		if _, err := os.Stat(p); err == nil {
-			args = append(args, "--ro-bind", p, p)
-		}
-	}
+	var binds []bind
 	for _, p := range rwPaths {
 		if p != "" {
 			if err := os.MkdirAll(p, 0o700); err != nil {
 				return nil, err
 			}
-			args = append(args, "--bind", p, p)
+			binds = append(binds, bind{"--bind", p})
 		}
 	}
+	for _, p := range roPaths {
+		if p != "" {
+			if _, err := os.Stat(p); err == nil {
+				binds = append(binds, bind{"--ro-bind", p})
+			}
+		}
+	}
+	args = append(args, bindArgs(binds)...)
 	args = append(args, "--bind", netw.EgressSocket, netw.EgressSocket)
 	args = append(args, "--chdir", spec.WorkDir, "--", netw.SelfExe, NetFwdCommand, netw.EgressSocket, SandboxProxyAddr, "--", spec.Binary)
 	return append(args, spec.Args...), nil

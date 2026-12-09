@@ -60,8 +60,10 @@ func TestSandboxCannotReachHostLoopback(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer e.Close()
+		// NO_PROXY lists loopback (the sandbox's own); GNU wget honours it,
+		// BusyBox wget does not, so the proxied try clears it.
 		script := "env -u http_proxy -u HTTP_PROXY " + wget + " -q -T 3 -O- " + host.URL + "; echo direct=$?; " +
-			wget + " -q -T 3 -O- " + host.URL + "; echo proxied=$?"
+			"env -u no_proxy -u NO_PROXY " + wget + " -q -T 3 -O- " + host.URL + "; echo proxied=$?"
 		spec := &drivers.LaunchSpec{Binary: "sh", Args: []string{"-c", script}, WorkDir: dir, Env: map[string]string{"HOME": dir, "PATH": "/usr/bin:/bin"}}
 		cmd, err := BuildCommand(config.SandboxConfig{Engine: "bwrap"}, spec, []string{dir}, nil, Network{SelfExe: self, EgressSocket: sock})
 		if err != nil {
