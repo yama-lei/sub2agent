@@ -83,6 +83,12 @@ type UserSummary struct {
 	Status         string
 	AllowedAgents  []string
 	DailyBudgetUSD float64
+	Email          string // "" until set; the portal sign-in name
+	HasPassword    bool   // may sign in to the portal
+	// MustChangePassword: the password is a one-time one (generated, or
+	// set by an admin); the user sets their own before doing anything else.
+	MustChangePassword bool
+	CreatedAt          time.Time
 }
 
 // AccountSummary is a safe read view of an upstream account (never exposes secrets).
@@ -161,6 +167,10 @@ func OpenSQLite(dsn string, box *crypto.Box) (*SQLiteProvider, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
+	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email != ''`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	if dsn != ":memory:" {
 		_ = os.Chmod(dsn, 0o600)
 	}
@@ -181,19 +191,8 @@ func (p *SQLiteProvider) Close() error { return p.db.Close() }
 
 // CreateUser creates a new user and issues its first API key (returned ONCE in plaintext).
 func (p *SQLiteProvider) CreateUser(ctx context.Context, name string, allowedAgents []string, dailyBudgetUSD float64) (userID, rawAPIKey string, err error) {
-	uid, err := crypto.RandomHex(8)
+	uid, err := p.NewUser(ctx, NewUserParams{Name: name, AllowedAgents: allowedAgents, DailyBudgetUSD: dailyBudgetUSD})
 	if err != nil {
-		return "", "", err
-	}
-	agentsJSON, err := json.Marshal(allowedAgents)
-	if err != nil {
-		return "", "", err
-	}
-	now := time.Now().Unix()
-	if _, err := p.db.ExecContext(ctx,
-		`INSERT INTO users(id, name, status, allowed_agents, daily_budget_usd, created_at) VALUES(?, ?, 'active', ?, ?, ?)`,
-		uid, name, string(agentsJSON), dailyBudgetUSD, now,
-	); err != nil {
 		return "", "", err
 	}
 	rawKey, err := p.CreateAPIKey(ctx, uid)
@@ -211,7 +210,7 @@ func (p *SQLiteProvider) CreateAPIKey(ctx context.Context, userID string) (strin
 
 // ListUsers returns safe user metadata.
 func (p *SQLiteProvider) ListUsers(ctx context.Context) ([]UserSummary, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, name, role, status, allowed_agents, daily_budget_usd FROM users ORDER BY created_at`)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, name, role, status, allowed_agents, daily_budget_usd, email, password_hash != '', must_change_password != 0, created_at FROM users ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,10 +219,12 @@ func (p *SQLiteProvider) ListUsers(ctx context.Context) ([]UserSummary, error) {
 	for rows.Next() {
 		var u UserSummary
 		var agentsRaw string
-		if err := rows.Scan(&u.ID, &u.Name, &u.Role, &u.Status, &agentsRaw, &u.DailyBudgetUSD); err != nil {
+		var created int64
+		if err := rows.Scan(&u.ID, &u.Name, &u.Role, &u.Status, &agentsRaw, &u.DailyBudgetUSD, &u.Email, &u.HasPassword, &u.MustChangePassword, &created); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(agentsRaw), &u.AllowedAgents)
+		u.CreatedAt = time.Unix(created, 0)
 		out = append(out, u)
 	}
 	return out, rows.Err()

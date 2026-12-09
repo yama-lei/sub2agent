@@ -27,6 +27,11 @@ services:
       # The host proxy for sign-ins, renewals and every session's egress
       # proxy (an account's own proxy takes precedence).
       HTTPS_PROXY: http://mihomo:7890
+      # First start only (no users yet): the admin's email and password.
+      # Without a password, a one-time one is printed in the log
+      # (docker compose logs sub2agentd) and must be changed at sign-in.
+      SUB2AGENTD_ADMIN_EMAIL: ${SUB2AGENTD_ADMIN_EMAIL:-}
+      SUB2AGENTD_ADMIN_PASSWORD: ${SUB2AGENTD_ADMIN_PASSWORD:-}
     ports:
       - "127.0.0.1:8443:8443"
       - "127.0.0.1:8444:8444"

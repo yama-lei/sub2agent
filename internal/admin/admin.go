@@ -1,9 +1,11 @@
 // Package admin is sub2agentd's web portal, under /admin/. Every user
-// signs in with one of their sub2agent API keys and finds a guide to
-// installing the client and their own keys, each with a ready-made
-// command to use it. An admin (a user whose role is admin) also signs
-// vendor accounts into the pool (see package signin), looks after them,
-// and hands out user keys.
+// signs in with their email (or user name) and password, and finds a
+// guide to installing the client and their own API keys, each with a
+// ready-made command to use it. A password the user didn't choose
+// (generated at first start, or set by an admin) is a one-time one: the
+// user sets their own before anything else. An admin (a user whose role
+// is admin) also signs vendor accounts into the pool (see package
+// signin), looks after them, and manages users.
 //
 // The page holds an HttpOnly, SameSite=Strict session
 // cookie; every request that changes something must be JSON and, when the
@@ -29,19 +31,22 @@ import (
 	"time"
 
 	"github.com/bayma888/sub2agent/internal/controlplane"
+	"github.com/bayma888/sub2agent/internal/password"
 	"github.com/bayma888/sub2agent/internal/signin"
 )
 
 // Store is what the portal keeps its accounts and users in;
 // controlplane's SQLiteProvider is one.
 type Store interface {
-	Authenticate(ctx context.Context, bearerToken string) (*controlplane.Principal, error)
 	ListAccounts(ctx context.Context) ([]controlplane.AccountSummary, error)
 	UpdateAccount(ctx context.Context, id string, in controlplane.UpdateAccountParams) error
 	DeleteAccount(ctx context.Context, id string) error
 	ListUsers(ctx context.Context) ([]controlplane.UserSummary, error)
-	CreateUser(ctx context.Context, name string, allowedAgents []string, dailyBudgetUSD float64) (userID, rawAPIKey string, err error)
-	SetUserRole(ctx context.Context, idOrName, role string) error
+	NewUser(ctx context.Context, in controlplane.NewUserParams) (string, error)
+	UpdateUser(ctx context.Context, userID string, in controlplane.UpdateUserParams) error
+	UserLogin(ctx context.Context, login string) (id, status, hash string, err error)
+	PasswordHash(ctx context.Context, userID string) (string, error)
+	SetPasswordHash(ctx context.Context, userID, hash string, oneTime bool) error
 	User(ctx context.Context, id string) (controlplane.UserSummary, error)
 	ListKeys(ctx context.Context, userID string) ([]controlplane.APIKeySummary, error)
 	CreateKey(ctx context.Context, userID, name string) (id, raw string, err error)
@@ -77,7 +82,6 @@ type Server struct {
 
 type session struct {
 	userID  string
-	keyID   string // the key signed in with; revoking it ends the session
 	expires time.Time
 }
 
@@ -96,7 +100,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("POST /admin/api/login", s.login)
 	mux.HandleFunc("POST /admin/api/logout", s.logout)
-	mux.HandleFunc("GET /admin/api/me", s.authed(s.me))
+	mux.HandleFunc("GET /admin/api/me", s.guard(anyone, s.me))
+	mux.HandleFunc("POST /admin/api/account/password", s.guard(anyone, s.changePassword))
+	mux.HandleFunc("POST /admin/api/account/email", s.authed(s.changeEmail))
 	mux.HandleFunc("GET /admin/api/keys", s.authed(s.keys))
 	mux.HandleFunc("POST /admin/api/keys", s.authed(s.createKey))
 	mux.HandleFunc("POST /admin/api/keys/{id}/reveal", s.authed(s.revealKey))
@@ -111,6 +117,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/signin/{id}/cancel", s.adminOnly(s.cancelSignIn))
 	mux.HandleFunc("GET /admin/api/users", s.adminOnly(s.users))
 	mux.HandleFunc("POST /admin/api/users", s.adminOnly(s.createUser))
+	mux.HandleFunc("PATCH /admin/api/users/{id}", s.adminOnly(s.patchUser))
+	mux.HandleFunc("POST /admin/api/users/{id}/password", s.adminOnly(s.resetPassword))
 	if s.Downloads != nil {
 		for _, p := range []string{"GET /install.sh", "GET /install.ps1", "GET /download/{name}"} {
 			mux.Handle(p, s.Downloads)
@@ -205,7 +213,8 @@ const (
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Key string `json:"key"`
+		Login    string `json:"login"`
+		Password string `json:"password"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -225,33 +234,70 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "too many failed sign-ins; wait a few minutes")
 		return
 	}
-	p, err := s.store.Authenticate(r.Context(), strings.TrimSpace(in.Key))
+	id, status, hash, err := s.store.UserLogin(r.Context(), in.Login)
+	if err == nil && hash != "" {
+		err = password.Verify(in.Password, hash)
+	} else {
+		password.Waste(in.Password) // a wrong email takes as long as a wrong password
+		if err == nil {
+			err = password.ErrMismatch
+		}
+	}
 	if err != nil {
+		if !errors.Is(err, controlplane.ErrUserNotFound) && !errors.Is(err, password.ErrMismatch) {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		s.mu.Lock()
 		s.failures[addr] = append(s.failures[addr], time.Now())
 		s.mu.Unlock()
-		writeErr(w, http.StatusUnauthorized, "that key isn't valid")
+		writeErr(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	if status != "active" {
+		writeErr(w, http.StatusForbidden, "this account is disabled; ask your admin")
+		return
+	}
+	tok, err := s.newSession(id)
+	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.mu.Lock()
+	delete(s.failures, addr)
+	s.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/admin/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: int(SessionTTL / time.Second)})
+	log.Printf("portal: user %s signed in from %s", id, addr)
+	writeJSON(w, map[string]any{"user_id": id})
+}
+
+func (s *Server) newSession(userID string) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
 	tok := hex.EncodeToString(b)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for k, v := range s.sessions {
 		if time.Now().After(v.expires) {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[tok] = session{userID: p.UserID, keyID: p.KeyID, expires: time.Now().Add(SessionTTL)}
-	delete(s.failures, addr)
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/admin/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: int(SessionTTL / time.Second)})
-	log.Printf("portal: user %s signed in from %s", p.UserID, addr)
-	writeJSON(w, map[string]any{"user_id": p.UserID})
+	s.sessions[tok] = session{userID: userID, expires: time.Now().Add(SessionTTL)}
+	return tok, nil
+}
+
+// endSessions signs userID out everywhere but the session keep.
+func (s *Server) endSessions(userID, keep string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.sessions {
+		if v.userID == userID && k != keep {
+			delete(s.sessions, k)
+		}
+	}
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -267,44 +313,171 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, userID string)
 
-// authed lets through a signed-in user who is still active.
-func (s *Server) authed(h authedHandler) http.HandlerFunc { return s.guard(false, h) }
+// Who a route lets through.
+const (
+	anyone    = iota // any signed-in active user, even one who must still set a password
+	users            // a user who has set their own password
+	adminRole        // an admin who has set their own password
+)
+
+// authed lets through a signed-in user who is still active and has set
+// their own password.
+func (s *Server) authed(h authedHandler) http.HandlerFunc { return s.guard(users, h) }
 
 // adminOnly lets through a signed-in user who is an admin now: a role
 // taken away takes effect on the next request.
-func (s *Server) adminOnly(h authedHandler) http.HandlerFunc { return s.guard(true, h) }
+func (s *Server) adminOnly(h authedHandler) http.HandlerFunc { return s.guard(adminRole, h) }
 
-func (s *Server) guard(needAdmin bool, h authedHandler) http.HandlerFunc {
+// sessionToken is the request's session cookie when it names a live
+// session, and that session.
+func (s *Server) sessionToken(r *http.Request) (string, session, bool) {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return "", session{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var tok string
+	var found session
+	ok := false
+	for k, v := range s.sessions {
+		if subtle.ConstantTimeCompare([]byte(k), []byte(c.Value)) == 1 {
+			tok, found, ok = k, v, true
+		}
+	}
+	if !ok || time.Now().After(found.expires) {
+		return "", session{}, false
+	}
+	return tok, found, true
+}
+
+func (s *Server) guard(who int, h authedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil {
-			writeErr(w, http.StatusUnauthorized, "sign in")
-			return
-		}
-		s.mu.Lock()
-		var found session
-		ok := false
-		for k, v := range s.sessions {
-			if subtle.ConstantTimeCompare([]byte(k), []byte(c.Value)) == 1 {
-				found, ok = v, true
-			}
-		}
-		s.mu.Unlock()
-		if !ok || time.Now().After(found.expires) {
+		_, found, ok := s.sessionToken(r)
+		if !ok {
 			writeErr(w, http.StatusUnauthorized, "sign in")
 			return
 		}
 		u, err := s.store.User(r.Context(), found.userID)
-		if err != nil || u.Status != "active" {
+		if err != nil || u.Status != "active" || !u.HasPassword {
 			writeErr(w, http.StatusUnauthorized, "sign in")
 			return
 		}
-		if needAdmin && u.Role != "admin" {
+		if who != anyone && u.MustChangePassword {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "set your own password first", "code": "password_change"})
+			return
+		}
+		if who == adminRole && u.Role != "admin" {
 			writeErr(w, http.StatusForbidden, "only an admin may do that")
 			return
 		}
 		h(w, r, found.userID)
 	}
+}
+
+// changePassword sets the user's own password. It asks for the current
+// one (for a one-time password, the one just signed in with) and signs
+// the user's other sessions out.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, userID string) {
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !s.checkCurrent(w, r, userID, in.Current) {
+		return
+	}
+	if in.New == in.Current {
+		writeErr(w, http.StatusBadRequest, "choose a password other than the current one")
+		return
+	}
+	hash, err := password.Hash(in.New)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !userOK(w, s.store.SetPasswordHash(r.Context(), userID, hash, false)) {
+		return
+	}
+	tok, _, _ := s.sessionToken(r)
+	s.endSessions(userID, tok)
+	log.Printf("portal: user %s set their password", userID)
+	writeJSON(w, map[string]any{})
+}
+
+// changeEmail sets the email the user signs in with.
+func (s *Server) changeEmail(w http.ResponseWriter, r *http.Request, userID string) {
+	var in struct {
+		Current string `json:"current_password"`
+		Email   string `json:"email"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !s.checkCurrent(w, r, userID, in.Current) {
+		return
+	}
+	email := strings.TrimSpace(in.Email)
+	if email == "" {
+		writeErr(w, http.StatusBadRequest, "enter an email")
+		return
+	}
+	if !userOK(w, s.store.UpdateUser(r.Context(), userID, controlplane.UpdateUserParams{Email: &email})) {
+		return
+	}
+	log.Printf("portal: user %s changed their email", userID)
+	writeJSON(w, map[string]any{})
+}
+
+// checkCurrent: pw is the user's password. A wrong one counts as a failed
+// sign-in, so it can't be guessed here instead.
+func (s *Server) checkCurrent(w http.ResponseWriter, r *http.Request, userID, pw string) bool {
+	addr := clientAddr(r)
+	s.mu.Lock()
+	n := 0
+	for _, t := range s.failures[addr] {
+		if time.Since(t) < loginWindow {
+			n++
+		}
+	}
+	s.mu.Unlock()
+	if n >= loginTries {
+		writeErr(w, http.StatusTooManyRequests, "too many wrong passwords; wait a few minutes")
+		return false
+	}
+	hash, err := s.store.PasswordHash(r.Context(), userID)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "sign in")
+		return false
+	}
+	if password.Verify(pw, hash) != nil {
+		s.mu.Lock()
+		s.failures[addr] = append(s.failures[addr], time.Now())
+		s.mu.Unlock()
+		writeErr(w, http.StatusForbidden, "your current password is wrong")
+		return false
+	}
+	return true
+}
+
+func userOK(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, controlplane.ErrUserNotFound):
+		writeErr(w, http.StatusNotFound, "no such user")
+	case errors.Is(err, controlplane.ErrEmailTaken):
+		writeErr(w, http.StatusConflict, "another user has that email")
+	case errors.Is(err, controlplane.ErrNameTaken):
+		writeErr(w, http.StatusConflict, "another user has that name")
+	case err != nil:
+		writeErr(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), "controlplane: "))
+	default:
+		return true
+	}
+	return false
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, userID string) {
@@ -317,8 +490,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, userID string) {
 	if agents == nil {
 		agents = []string{}
 	}
-	writeJSON(w, map[string]any{"user_id": u.ID, "name": u.Name, "role": u.Role, "allowed_agents": agents,
-		"daily_budget_usd": u.DailyBudgetUSD, "downloads": s.Downloads != nil, "server_url": s.PublicURL})
+	writeJSON(w, map[string]any{"user_id": u.ID, "name": u.Name, "email": u.Email, "role": u.Role, "allowed_agents": agents,
+		"daily_budget_usd": u.DailyBudgetUSD, "must_change_password": u.MustChangePassword,
+		"downloads": s.Downloads != nil, "server_url": s.PublicURL})
 }
 
 type keyView struct {
@@ -379,13 +553,6 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request, userID string
 	if !keyOK(w, s.store.RevokeKey(r.Context(), userID, id)) {
 		return
 	}
-	s.mu.Lock()
-	for k, v := range s.sessions {
-		if v.keyID == id {
-			delete(s.sessions, k)
-		}
-	}
-	s.mu.Unlock()
 	log.Printf("portal: user %s revoked key %s", userID, id)
 	writeJSON(w, map[string]any{})
 }
@@ -396,8 +563,6 @@ func keyOK(w http.ResponseWriter, err error) bool {
 		writeErr(w, http.StatusNotFound, "no such key")
 	case errors.Is(err, controlplane.ErrKeyNotStored):
 		writeErr(w, http.StatusConflict, "this key was made before keys were kept, so it can't be shown again; make a new one")
-	case errors.Is(err, controlplane.ErrLastKey):
-		writeErr(w, http.StatusConflict, "that is your last key; make another first")
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -589,30 +754,57 @@ func (s *Server) cancelSignIn(w http.ResponseWriter, r *http.Request, _ string) 
 	writeJSON(w, map[string]any{})
 }
 
+type userView struct {
+	ID                 string    `json:"id"`
+	Name               string    `json:"name"`
+	Email              string    `json:"email"`
+	Role               string    `json:"role"`
+	Status             string    `json:"status"`
+	AllowedAgents      []string  `json:"allowed_agents"`
+	DailyBudgetUSD     float64   `json:"daily_budget_usd"`
+	HasPassword        bool      `json:"has_password"`
+	MustChangePassword bool      `json:"must_change_password"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
 func (s *Server) users(w http.ResponseWriter, r *http.Request, _ string) {
 	list, err := s.store.ListUsers(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	type view struct {
-		ID             string   `json:"id"`
-		Name           string   `json:"name"`
-		Role           string   `json:"role"`
-		Status         string   `json:"status"`
-		AllowedAgents  []string `json:"allowed_agents"`
-		DailyBudgetUSD float64  `json:"daily_budget_usd"`
-	}
-	out := make([]view, 0, len(list))
+	out := make([]userView, 0, len(list))
 	for _, u := range list {
-		out = append(out, view{u.ID, u.Name, u.Role, u.Status, u.AllowedAgents, u.DailyBudgetUSD})
+		agents := u.AllowedAgents
+		if agents == nil {
+			agents = []string{}
+		}
+		out = append(out, userView{u.ID, u.Name, u.Email, u.Role, u.Status, agents, u.DailyBudgetUSD,
+			u.HasPassword, u.MustChangePassword, u.CreatedAt})
 	}
 	writeJSON(w, map[string]any{"users": out})
 }
 
-func (s *Server) createUser(w http.ResponseWriter, r *http.Request, userID string) {
+// oneTime returns the hash of pw, or of a generated password when pw is
+// empty, and the generated password ("" when pw was given).
+func oneTime(pw string) (hash, generated string, err error) {
+	if pw == "" {
+		if generated, err = password.Generate(); err != nil {
+			return "", "", err
+		}
+		pw = generated
+	}
+	hash, err = password.Hash(pw)
+	return hash, generated, err
+}
+
+// createUser makes a user who signs in with email and a one-time
+// password: the one given, or a generated one returned here once.
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request, adminID string) {
 	var in struct {
 		Name           string   `json:"name"`
+		Email          string   `json:"email"`
+		Password       string   `json:"password"`
 		AllowedAgents  []string `json:"allowed_agents"`
 		DailyBudgetUSD float64  `json:"daily_budget_usd"`
 		Admin          bool     `json:"admin"`
@@ -620,28 +812,93 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, userID strin
 	if !readJSON(w, r, &in) {
 		return
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		writeErr(w, http.StatusBadRequest, "a user needs a name")
+	email, err := controlplane.CheckEmail(in.Email)
+	if err != nil || email == "" {
+		writeErr(w, http.StatusBadRequest, "a user needs an email to sign in with")
 		return
 	}
-	if in.DailyBudgetUSD < 0 {
-		writeErr(w, http.StatusBadRequest, "the daily budget can't be negative")
-		return
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = email[:strings.Index(email, "@")]
 	}
-	id, key, err := s.store.CreateUser(r.Context(), in.Name, in.AllowedAgents, in.DailyBudgetUSD)
+	hash, generated, err := oneTime(in.Password)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	role := "user"
 	if in.Admin {
-		if err := s.store.SetUserRole(r.Context(), id, "admin"); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
+		role = "admin"
 	}
-	log.Printf("admin: user %s created user %s (admin=%v)", userID, id, in.Admin)
-	writeJSON(w, map[string]any{"id": id, "api_key": key})
+	id, err := s.store.NewUser(r.Context(), controlplane.NewUserParams{Name: name, Email: email, PasswordHash: hash,
+		MustChangePassword: true, Role: role, AllowedAgents: in.AllowedAgents, DailyBudgetUSD: in.DailyBudgetUSD})
+	if !userOK(w, err) {
+		return
+	}
+	log.Printf("admin: user %s created user %s (%s)", adminID, id, role)
+	out := map[string]any{"id": id, "name": name, "email": email}
+	if generated != "" {
+		out["password"] = generated
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) patchUser(w http.ResponseWriter, r *http.Request, adminID string) {
+	var in struct {
+		Email          *string   `json:"email"`
+		Role           *string   `json:"role"`
+		Status         *string   `json:"status"`
+		AllowedAgents  *[]string `json:"allowed_agents"`
+		DailyBudgetUSD *float64  `json:"daily_budget_usd"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	if id == adminID && ((in.Role != nil && *in.Role != "admin") || (in.Status != nil && *in.Status != "active")) {
+		writeErr(w, http.StatusBadRequest, "you can't take away your own admin role or disable yourself")
+		return
+	}
+	if !userOK(w, s.store.UpdateUser(r.Context(), id, controlplane.UpdateUserParams{Email: in.Email, Role: in.Role,
+		Status: in.Status, AllowedAgents: in.AllowedAgents, DailyBudgetUSD: in.DailyBudgetUSD})) {
+		return
+	}
+	if in.Status != nil && *in.Status != "active" {
+		s.endSessions(id, "")
+	}
+	log.Printf("admin: user %s changed user %s", adminID, id)
+	writeJSON(w, map[string]any{})
+}
+
+// resetPassword gives a user a one-time password (the one given, or a
+// generated one returned once) and signs them out everywhere.
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, adminID string) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	if id == adminID {
+		writeErr(w, http.StatusBadRequest, "change your own password under Account")
+		return
+	}
+	hash, generated, err := oneTime(in.Password)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !userOK(w, s.store.SetPasswordHash(r.Context(), id, hash, true)) {
+		return
+	}
+	s.endSessions(id, "")
+	log.Printf("admin: user %s reset the password of user %s", adminID, id)
+	out := map[string]any{}
+	if generated != "" {
+		out["password"] = generated
+	}
+	writeJSON(w, out)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {

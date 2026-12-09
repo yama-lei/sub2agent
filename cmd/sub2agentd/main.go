@@ -20,6 +20,7 @@ import (
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
 	"github.com/bayma888/sub2agent/internal/dist"
+	"github.com/bayma888/sub2agent/internal/password"
 	"github.com/bayma888/sub2agent/internal/sandbox"
 	"github.com/bayma888/sub2agent/internal/server"
 	"github.com/bayma888/sub2agent/internal/shim"
@@ -84,7 +85,7 @@ func printUsage() {
 Usage:
   sub2agentd init    [--config config.toml]
   sub2agentd serve   [--config config.toml]
-  sub2agentd user    <create|ls|role> [flags]
+  sub2agentd user    <create|ls|role|password> [flags]
   sub2agentd account <add|ls|enable|disable> [flags]
   sub2agentd --version
 `)
@@ -133,6 +134,7 @@ func runServe(args []string) {
 
 	cfg, cp := openStore(*cfgPath)
 	defer cp.Close()
+	firstAdmin(cp)
 
 	gw, err := server.NewGateway(cfg, cp)
 	if err != nil {
@@ -226,9 +228,52 @@ func runServe(args []string) {
 	}
 }
 
+// firstAdmin makes the admin on a fresh database, as sub2api does: the
+// password is SUB2AGENTD_ADMIN_PASSWORD, or one generated and logged
+// here once, which the admin must replace at their first sign-in. The
+// email (optional; the user name "admin" signs in too) is
+// SUB2AGENTD_ADMIN_EMAIL.
+func firstAdmin(cp *controlplane.SQLiteProvider) {
+	ctx := context.Background()
+	if n, err := cp.UserCount(ctx); err != nil {
+		log.Fatalf("count users: %v", err)
+	} else if n > 0 {
+		return
+	}
+	pw, oneTime := os.Getenv("SUB2AGENTD_ADMIN_PASSWORD"), false
+	if pw == "" {
+		var err error
+		if pw, err = password.Generate(); err != nil {
+			log.Fatalf("admin password: %v", err)
+		}
+		oneTime = true
+	}
+	hash, err := password.Hash(pw)
+	if err != nil {
+		log.Fatalf("SUB2AGENTD_ADMIN_PASSWORD: %v", err)
+	}
+	email := os.Getenv("SUB2AGENTD_ADMIN_EMAIL")
+	made, err := cp.FirstAdmin(ctx, email, hash, oneTime)
+	if err != nil {
+		log.Fatalf("first admin: %v", err)
+	}
+	if !made {
+		return
+	}
+	login := "admin"
+	if email != "" {
+		login = strings.ToLower(strings.TrimSpace(email))
+	}
+	if oneTime {
+		log.Printf("sub2agentd: first start: made the admin. Sign in to the portal (/admin/) as %q with the one-time password %s ; you'll set your own then.", login, pw)
+	} else {
+		log.Printf("sub2agentd: first start: made the admin %q with the password from SUB2AGENTD_ADMIN_PASSWORD.", login)
+	}
+}
+
 func runUser(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: sub2agentd user <create|ls|role> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: sub2agentd user <create|ls|role|password> [flags]")
 		os.Exit(2)
 	}
 	switch args[0] {
@@ -236,6 +281,7 @@ func runUser(args []string) {
 		fs := flag.NewFlagSet("user create", flag.ExitOnError)
 		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
 		name := fs.String("name", "", "username (required)")
+		email := fs.String("email", "", "email to sign in to the portal with (gets a one-time password)")
 		agents := fs.String("agents", "claude,codex", "comma-separated allowed agents")
 		budget := fs.Float64("budget", 0, "daily budget USD (0 = unlimited)")
 		isAdmin := fs.Bool("admin", false, "may use the admin portal")
@@ -251,6 +297,11 @@ func runUser(args []string) {
 				list = append(list, a)
 			}
 		}
+		if *email != "" {
+			if _, err := controlplane.CheckEmail(*email); err != nil {
+				log.Fatal(err)
+			}
+		}
 		uid, rawKey, err := cp.CreateUser(context.Background(), *name, list, *budget)
 		if err != nil {
 			log.Fatalf("create user: %v", err)
@@ -261,6 +312,12 @@ func runUser(args []string) {
 			}
 		}
 		fmt.Printf("Created user %s (id=%s)\nAPI key (the user can see it again in the portal, under My keys):\n  %s\n", *name, uid, rawKey)
+		if *email != "" {
+			pw := setOneTimePassword(cp, uid, *email)
+			fmt.Printf("Portal sign-in: %s with the one-time password %s (they set their own at first sign-in)\n", strings.ToLower(*email), pw)
+		} else {
+			fmt.Printf("No portal sign-in yet; give one with: sub2agentd user password --email EMAIL %s\n", *name)
+		}
 
 	case "ls":
 		fs := flag.NewFlagSet("user ls", flag.ExitOnError)
@@ -273,9 +330,15 @@ func runUser(args []string) {
 			log.Fatalf("list users: %v", err)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tROLE\tSTATUS\tAGENTS\tDAILY_BUDGET")
+		fmt.Fprintln(w, "ID\tNAME\tEMAIL\tROLE\tSTATUS\tPASSWORD\tAGENTS\tDAILY_BUDGET")
 		for _, u := range users {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\n", u.ID, u.Name, u.Role, u.Status, strings.Join(u.AllowedAgents, ","), u.DailyBudgetUSD)
+			pw := "-"
+			if u.MustChangePassword {
+				pw = "one-time"
+			} else if u.HasPassword {
+				pw = "set"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.2f\n", u.ID, u.Name, u.Email, u.Role, u.Status, pw, strings.Join(u.AllowedAgents, ","), u.DailyBudgetUSD)
 		}
 		_ = w.Flush()
 
@@ -292,6 +355,28 @@ func runUser(args []string) {
 			log.Fatalf("set role: %v", err)
 		}
 		fmt.Printf("%s is now %s\n", fs.Arg(0), fs.Arg(1))
+
+	case "password":
+		fs := flag.NewFlagSet("user password", flag.ExitOnError)
+		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
+		email := fs.String("email", "", "also set the email they sign in with")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 1 {
+			log.Fatal("usage: sub2agentd user password [--config config.toml] [--email EMAIL] <id|name|email>")
+		}
+		_, cp := openStore(*cfgPath)
+		defer cp.Close()
+		uid, err := cp.FindUser(context.Background(), fs.Arg(0))
+		if err != nil {
+			log.Fatalf("%s: %v", fs.Arg(0), err)
+		}
+		pw := setOneTimePassword(cp, uid, *email)
+		u, _ := cp.User(context.Background(), uid)
+		login := u.Email
+		if login == "" {
+			login = u.Name
+		}
+		fmt.Printf("Sign in to the portal as %s with the one-time password %s (they set their own at first sign-in)\n", login, pw)
 
 	default:
 		fmt.Fprintf(os.Stderr, "unknown user subcommand %q\n", args[0])
@@ -376,4 +461,27 @@ func runAccount(args []string) {
 		fmt.Fprintf(os.Stderr, "unknown account subcommand %q\n", args[0])
 		os.Exit(2)
 	}
+}
+
+// setOneTimePassword gives a user a generated one-time password (and the
+// email, when one is given) and returns the password.
+func setOneTimePassword(cp *controlplane.SQLiteProvider, uid, email string) string {
+	ctx := context.Background()
+	if email != "" {
+		if err := cp.UpdateUser(ctx, uid, controlplane.UpdateUserParams{Email: &email}); err != nil {
+			log.Fatalf("set email: %v", err)
+		}
+	}
+	pw, err := password.Generate()
+	if err != nil {
+		log.Fatal(err)
+	}
+	hash, err := password.Hash(pw)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := cp.SetPasswordHash(ctx, uid, hash, true); err != nil {
+		log.Fatalf("set password: %v", err)
+	}
+	return pw
 }

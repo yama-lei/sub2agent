@@ -16,6 +16,7 @@ import (
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
 	"github.com/bayma888/sub2agent/internal/dist"
+	"github.com/bayma888/sub2agent/internal/password"
 	"github.com/bayma888/sub2agent/internal/signin"
 )
 
@@ -38,11 +39,37 @@ func newPortal(t *testing.T) (*portal, string, string) {
 	if err := store.SetUserRole(ctx, adminID, "admin"); err != nil {
 		t.Fatal(err)
 	}
-	_, userKey, _ := store.CreateUser(ctx, "alice", []string{"claude"}, 0)
+	setLogin(t, store, adminID, "root@example.com", rootPW, false)
+	aliceID, userKey, _ := store.CreateUser(ctx, "alice", []string{"claude"}, 0)
+	setLogin(t, store, aliceID, "alice@example.com", alicePW, false)
 	srv := httptest.NewServer(New(store, signin.New(store)).Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
 	return &portal{t: t, srv: srv, store: store, c: &http.Client{Jar: jar}}, adminKey, userKey
+}
+
+const (
+	rootPW  = "root-password-1"
+	alicePW = "alice-password-1"
+)
+
+var (
+	asRoot  = map[string]string{"login": "root@example.com", "password": rootPW}
+	asAlice = map[string]string{"login": "alice@example.com", "password": alicePW}
+)
+
+func setLogin(t *testing.T, store *controlplane.SQLiteProvider, id, email, pw string, oneTime bool) {
+	t.Helper()
+	h, err := password.Hash(pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateUser(context.Background(), id, controlplane.UpdateUserParams{Email: &email}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPasswordHash(context.Background(), id, h, oneTime); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (p *portal) do(method, path string, body any, hdr ...string) (int, map[string]any) {
@@ -70,13 +97,12 @@ func (p *portal) do(method, path string, body any, hdr ...string) (int, map[stri
 }
 
 func TestAdminPortalSignsInAndManagesAccounts(t *testing.T) {
-	p, adminKey, userKey := newPortal(t)
+	p, _, _ := newPortal(t)
 
 	if code, _ := p.do("GET", "/admin/api/accounts", nil); code != http.StatusUnauthorized {
 		t.Fatalf("accounts without signing in = %d", code)
 	}
-	_ = userKey
-	if code, out := p.do("POST", "/admin/api/login", map[string]string{"key": adminKey}); code != 200 {
+	if code, out := p.do("POST", "/admin/api/login", asRoot); code != 200 {
 		t.Fatalf("login = %d %v", code, out)
 	}
 	u, _ := http.NewRequest("GET", p.srv.URL+"/admin/", nil)
@@ -131,14 +157,15 @@ func TestAdminPortalSignsInAndManagesAccounts(t *testing.T) {
 		t.Fatalf("after delete = %v", out)
 	}
 
-	// a user made in the portal gets a key that works
-	code, out = p.do("POST", "/admin/api/users", map[string]any{"name": "bob", "allowed_agents": []string{"codex"}, "daily_budget_usd": 5})
-	if code != 200 || !strings.HasPrefix(out["api_key"].(string), "sub_k_") {
+	// a user made in the portal signs in with email and a one-time password
+	code, out = p.do("POST", "/admin/api/users", map[string]any{"name": "bob", "email": "bob@example.com", "password": "bob-first-pass",
+		"allowed_agents": []string{"codex"}, "daily_budget_usd": 5})
+	if code != 200 || out["password"] != nil {
 		t.Fatalf("create user = %d %v", code, out)
 	}
-	pr, err := p.store.Authenticate(context.Background(), out["api_key"].(string))
-	if err != nil || pr.Admin || len(pr.AllowedAgents) != 1 {
-		t.Fatalf("new user = %+v, %v", pr, err)
+	bob, err := p.store.User(context.Background(), out["id"].(string))
+	if err != nil || bob.Role != "user" || len(bob.AllowedAgents) != 1 || bob.DailyBudgetUSD != 5 || !bob.MustChangePassword {
+		t.Fatalf("new user = %+v, %v", bob, err)
 	}
 
 	if code, _ := p.do("POST", "/admin/api/logout", map[string]any{}); code != 200 {
@@ -152,8 +179,8 @@ func TestAdminPortalSignsInAndManagesAccounts(t *testing.T) {
 // Another site can't drive a signed-in admin's browser: no form posts,
 // no cross-origin JSON.
 func TestAdminPortalRefusesCrossSiteRequests(t *testing.T) {
-	p, adminKey, _ := newPortal(t)
-	p.do("POST", "/admin/api/login", map[string]string{"key": adminKey})
+	p, _, _ := newPortal(t)
+	p.do("POST", "/admin/api/login", asRoot)
 	req, _ := http.NewRequest("POST", p.srv.URL+"/admin/api/users", strings.NewReader("name=evil"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res, err := p.c.Do(req)
@@ -167,7 +194,7 @@ func TestAdminPortalRefusesCrossSiteRequests(t *testing.T) {
 	if code, _ := p.do("POST", "/admin/api/users", map[string]any{"name": "evil"}, "Origin", "https://evil.example"); code != http.StatusForbidden {
 		t.Fatalf("cross-origin JSON = %d", code)
 	}
-	if code, _ := p.do("POST", "/admin/api/users", map[string]any{"name": "ok"}, "Origin", p.srv.URL); code != 200 {
+	if code, _ := p.do("POST", "/admin/api/users", map[string]any{"name": "ok", "email": "ok@example.com"}, "Origin", p.srv.URL); code != 200 {
 		t.Fatalf("same-origin JSON = %d", code)
 	}
 	users, _ := p.store.ListUsers(context.Background())
@@ -179,13 +206,13 @@ func TestAdminPortalRefusesCrossSiteRequests(t *testing.T) {
 }
 
 func TestAdminLoginIsRateLimited(t *testing.T) {
-	p, adminKey, _ := newPortal(t)
+	p, _, _ := newPortal(t)
 	for i := 0; i < loginTries; i++ {
-		if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": "sub_k_wrong"}); code != http.StatusUnauthorized {
+		if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": "root@example.com", "password": "wrong-password"}); code != http.StatusUnauthorized {
 			t.Fatalf("try %d = %d", i, code)
 		}
 	}
-	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": adminKey}); code != http.StatusTooManyRequests {
+	if code, _ := p.do("POST", "/admin/api/login", asRoot); code != http.StatusTooManyRequests {
 		t.Fatalf("after %d failures = %d", loginTries, code)
 	}
 }
@@ -208,8 +235,8 @@ func TestAdminPageIsServed(t *testing.T) {
 // of which they can see again to set up a machine, but none of the
 // admin's pages.
 func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
-	p, adminKey, userKey := newPortal(t)
-	if code, out := p.do("POST", "/admin/api/login", map[string]string{"key": userKey}); code != 200 {
+	p, _, userKey := newPortal(t)
+	if code, out := p.do("POST", "/admin/api/login", asAlice); code != 200 {
 		t.Fatalf("user login = %d %v", code, out)
 	}
 	if code, out := p.do("GET", "/admin/api/me", nil); code != 200 || out["role"] != "user" || out["name"] != "alice" || out["downloads"] != false {
@@ -241,10 +268,6 @@ func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
 	if code, out := p.do("POST", "/admin/api/keys/"+firstID+"/reveal", map[string]any{}); code != 200 || out["api_key"] != userKey {
 		t.Fatalf("reveal = %d", code)
 	}
-	if code, out := p.do("DELETE", "/admin/api/keys/"+firstID, map[string]any{}); code != http.StatusConflict {
-		t.Fatalf("revoking the last key = %d %v", code, out)
-	}
-
 	code, out := p.do("POST", "/admin/api/keys", map[string]any{"name": "laptop"})
 	second, _ := out["api_key"].(string)
 	if code != 200 || !strings.HasPrefix(second, "sub_k_") {
@@ -257,7 +280,7 @@ func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
 
 	// another user's key is not to be seen or revoked
 	a := &portal{t: t, srv: p.srv, store: p.store, c: &http.Client{Jar: newJar()}}
-	if code, _ := a.do("POST", "/admin/api/login", map[string]string{"key": adminKey}); code != 200 {
+	if code, _ := a.do("POST", "/admin/api/login", asRoot); code != 200 {
 		t.Fatal("admin login")
 	}
 	if code, _ := a.do("POST", "/admin/api/keys/"+secondID+"/reveal", map[string]any{}); code != 404 {
@@ -267,18 +290,12 @@ func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
 		t.Fatalf("admin revoked alice's key: %d", code)
 	}
 
-	// revoking the key signed in with ends the session, and the key
+	// a revoked key stops working; the portal session (a password one) stays
 	if code, _ := p.do("DELETE", "/admin/api/keys/"+firstID, map[string]any{}); code != 200 {
 		t.Fatalf("revoke = %d", code)
 	}
 	if _, err := p.store.Authenticate(context.Background(), userKey); err == nil {
 		t.Fatal("a revoked key still works")
-	}
-	if code, _ := p.do("GET", "/admin/api/keys", nil); code != http.StatusUnauthorized {
-		t.Fatalf("still signed in with a revoked key: %d", code)
-	}
-	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": second}); code != 200 {
-		t.Fatal("login with the new key")
 	}
 	_, out = p.do("GET", "/admin/api/keys", nil)
 	if ks := out["keys"].([]any); len(ks) != 1 || ks[0].(map[string]any)["name"] != "laptop" {
@@ -289,8 +306,8 @@ func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
 // Taking an admin's role away shuts the admin pages to a session already
 // open.
 func TestAdminRoleRemovedTakesEffectAtOnce(t *testing.T) {
-	p, adminKey, _ := newPortal(t)
-	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": adminKey}); code != 200 {
+	p, _, _ := newPortal(t)
+	if code, _ := p.do("POST", "/admin/api/login", asRoot); code != 200 {
 		t.Fatal("login")
 	}
 	if code, _ := p.do("GET", "/admin/api/accounts", nil); code != 200 {
@@ -326,7 +343,8 @@ func TestPortalServesInstallerWhenDownloadsAreOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	_, key, _ := store.CreateUser(context.Background(), "carol", nil, 0)
+	carol, _, _ := store.CreateUser(context.Background(), "carol", nil, 0)
+	setLogin(t, store, carol, "carol@example.com", "carol-password-1", false)
 	s := New(store, signin.New(store))
 	s.Downloads = d
 	s.PublicURL = "https://pub.example.com"
@@ -334,7 +352,7 @@ func TestPortalServesInstallerWhenDownloadsAreOn(t *testing.T) {
 	srv := httptest.NewServer(s.Handler())
 	defer srv.Close()
 	p := &portal{t: t, srv: srv, store: store, c: &http.Client{Jar: newJar()}}
-	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": key}); code != 200 {
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": "carol", "password": "carol-password-1"}); code != 200 {
 		t.Fatal("login")
 	}
 	if _, out := p.do("GET", "/admin/api/me", nil); out["downloads"] != true || out["server_url"] != "https://pub.example.com" {
@@ -354,4 +372,169 @@ func TestPortalServesInstallerWhenDownloadsAreOn(t *testing.T) {
 		t.Fatalf("sums = %v", err)
 	}
 	res.Body.Close()
+}
+
+// The portal signs in with email (or user name) and password, never an
+// API key; a wrong email and a wrong password look the same.
+func TestPortalSignsInWithEmailAndPasswordNotKey(t *testing.T) {
+	p, adminKey, _ := newPortal(t)
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"key": adminKey}); code != http.StatusBadRequest {
+		t.Fatalf("key login = %d", code)
+	}
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": adminKey, "password": adminKey}); code != http.StatusUnauthorized {
+		t.Fatalf("key as login = %d", code)
+	}
+	_, wrongPW := p.do("POST", "/admin/api/login", map[string]string{"login": "root@example.com", "password": "nope-nope-nope"})
+	_, wrongUser := p.do("POST", "/admin/api/login", map[string]string{"login": "nobody@example.com", "password": "nope-nope-nope"})
+	if wrongPW["error"] != wrongUser["error"] || wrongPW["error"] == nil {
+		t.Fatalf("wrong password %v vs wrong email %v", wrongPW, wrongUser)
+	}
+	// a user from before passwords (no password yet) can't sign in at all
+	if _, _, err := p.store.CreateUser(context.Background(), "legacy", nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": "legacy", "password": ""}); code != http.StatusUnauthorized {
+		t.Fatalf("passwordless login = %d", code)
+	}
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": "ROOT@example.com", "password": rootPW}); code != 200 {
+		t.Fatalf("email in capitals = %d", code)
+	}
+	if code, _ := p.do("POST", "/admin/api/login", map[string]string{"login": "root", "password": rootPW}); code != 200 {
+		t.Fatalf("user name = %d", code)
+	}
+}
+
+// A password the user didn't choose (generated, or set by an admin) only
+// lets them set their own; doing so signs out their other sessions.
+func TestOneTimePasswordMustBeReplacedFirst(t *testing.T) {
+	a, _, _ := newPortal(t)
+	if code, _ := a.do("POST", "/admin/api/login", asRoot); code != 200 {
+		t.Fatal("admin login")
+	}
+	code, out := a.do("POST", "/admin/api/users", map[string]any{"email": "Dana@Example.com", "allowed_agents": []string{"claude"}})
+	otp, _ := out["password"].(string)
+	if code != 200 || len(otp) != 16 || out["name"] != "dana" || out["email"] != "dana@example.com" {
+		t.Fatalf("create = %d %v", code, out)
+	}
+	if code, _ := a.do("POST", "/admin/api/users", map[string]any{"name": "eve"}); code != http.StatusBadRequest {
+		t.Fatalf("user without email = %d", code)
+	}
+	if code, _ := a.do("POST", "/admin/api/users", map[string]any{"email": "dana@example.com", "name": "dana2"}); code != http.StatusConflict {
+		t.Fatalf("same email = %d", code)
+	}
+
+	u := &portal{t: t, srv: a.srv, store: a.store, c: &http.Client{Jar: newJar()}}
+	other := &portal{t: t, srv: a.srv, store: a.store, c: &http.Client{Jar: newJar()}}
+	for _, q := range []*portal{u, other} {
+		if code, _ := q.do("POST", "/admin/api/login", map[string]string{"login": "dana@example.com", "password": otp}); code != 200 {
+			t.Fatalf("one-time login = %d", code)
+		}
+	}
+	if code, out := u.do("GET", "/admin/api/me", nil); code != 200 || out["must_change_password"] != true {
+		t.Fatalf("me = %d %v", code, out)
+	}
+	for _, r := range []string{"/admin/api/keys"} {
+		if code, out := u.do("GET", r, nil); code != http.StatusForbidden || out["code"] != "password_change" {
+			t.Fatalf("%s before setting a password = %d %v", r, code, out)
+		}
+	}
+	if code, _ := u.do("POST", "/admin/api/account/password", map[string]string{"current_password": "wrong-wrong", "new_password": "dana-own-pass"}); code != http.StatusForbidden {
+		t.Fatalf("wrong current = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/account/password", map[string]string{"current_password": otp, "new_password": otp}); code != http.StatusBadRequest {
+		t.Fatalf("same password = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/account/password", map[string]string{"current_password": otp, "new_password": "short"}); code != http.StatusBadRequest {
+		t.Fatalf("short password = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/account/password", map[string]string{"current_password": otp, "new_password": "dana-own-pass"}); code != 200 {
+		t.Fatalf("set password = %d", code)
+	}
+	if code, _ := u.do("GET", "/admin/api/keys", nil); code != 200 {
+		t.Fatalf("keys after setting a password = %d", code)
+	}
+	if code, _ := other.do("GET", "/admin/api/me", nil); code != http.StatusUnauthorized {
+		t.Fatalf("the other session survived = %d", code)
+	}
+	if code, _ := other.do("POST", "/admin/api/login", map[string]string{"login": "dana", "password": otp}); code != http.StatusUnauthorized {
+		t.Fatalf("the one-time password still works = %d", code)
+	}
+	if code, _ := other.do("POST", "/admin/api/login", map[string]string{"login": "dana", "password": "dana-own-pass"}); code != 200 {
+		t.Fatalf("own password = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/account/email", map[string]string{"current_password": "dana-own-pass", "email": "root@example.com"}); code != http.StatusConflict {
+		t.Fatalf("taking another's email = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/account/email", map[string]string{"current_password": "dana-own-pass", "email": "d@example.net"}); code != 200 {
+		t.Fatalf("change email = %d", code)
+	}
+}
+
+// An admin resets a password (one-time, signs the user out), disables a
+// user (portal and keys stop at once), and can't lock themselves out.
+func TestAdminManagesUsers(t *testing.T) {
+	a, _, userKey := newPortal(t)
+	u := &portal{t: t, srv: a.srv, store: a.store, c: &http.Client{Jar: newJar()}}
+	if code, _ := a.do("POST", "/admin/api/login", asRoot); code != 200 {
+		t.Fatal("admin login")
+	}
+	if code, _ := u.do("POST", "/admin/api/login", asAlice); code != 200 {
+		t.Fatal("alice login")
+	}
+	_, out := a.do("GET", "/admin/api/users", nil)
+	ids := map[string]string{}
+	for _, x := range out["users"].([]any) {
+		m := x.(map[string]any)
+		ids[m["name"].(string)] = m["id"].(string)
+		if _, has := m["password_hash"]; has {
+			t.Fatal("the user list shows password hashes")
+		}
+	}
+	root, alice := ids["root"], ids["alice"]
+	if code, _ := a.do("PATCH", "/admin/api/users/"+root, map[string]any{"role": "user"}); code != http.StatusBadRequest {
+		t.Fatalf("self-demotion = %d", code)
+	}
+	if code, _ := a.do("PATCH", "/admin/api/users/"+root, map[string]any{"status": "disabled"}); code != http.StatusBadRequest {
+		t.Fatalf("self-disable = %d", code)
+	}
+	if code, _ := a.do("PATCH", "/admin/api/users/nobody", map[string]any{"daily_budget_usd": 5}); code != http.StatusNotFound {
+		t.Fatalf("patch nobody = %d", code)
+	}
+	if code, _ := a.do("PATCH", "/admin/api/users/"+alice, map[string]any{"daily_budget_usd": 5, "allowed_agents": []string{"claude", "codex"}}); code != 200 {
+		t.Fatalf("patch = %d", code)
+	}
+	if usr, _ := a.store.User(context.Background(), alice); usr.DailyBudgetUSD != 5 || len(usr.AllowedAgents) != 2 {
+		t.Fatalf("alice = %+v", usr)
+	}
+
+	code, out := a.do("POST", "/admin/api/users/"+alice+"/password", map[string]any{})
+	otp, _ := out["password"].(string)
+	if code != 200 || otp == "" {
+		t.Fatalf("reset = %d %v", code, out)
+	}
+	if code, _ := u.do("GET", "/admin/api/me", nil); code != http.StatusUnauthorized {
+		t.Fatalf("alice still signed in after a reset = %d", code)
+	}
+	if code, _ := u.do("POST", "/admin/api/login", map[string]string{"login": "alice", "password": otp}); code != 200 {
+		t.Fatal("login with the reset password")
+	}
+	if code, _ := u.do("GET", "/admin/api/keys", nil); code != http.StatusForbidden {
+		t.Fatalf("a reset password isn't one-time: %d", code)
+	}
+	if code, _ := a.do("POST", "/admin/api/users/"+root+"/password", map[string]any{}); code != http.StatusBadRequest {
+		t.Fatalf("own reset = %d", code)
+	}
+
+	if code, _ := a.do("PATCH", "/admin/api/users/"+alice, map[string]any{"status": "disabled"}); code != 200 {
+		t.Fatalf("disable = %d", code)
+	}
+	if code, _ := u.do("GET", "/admin/api/me", nil); code != http.StatusUnauthorized {
+		t.Fatalf("disabled user still signed in = %d", code)
+	}
+	if code, out := u.do("POST", "/admin/api/login", map[string]string{"login": "alice", "password": otp}); code != http.StatusForbidden {
+		t.Fatalf("disabled login = %d %v", code, out)
+	}
+	if _, err := a.store.Authenticate(context.Background(), userKey); err == nil {
+		t.Fatal("a disabled user's key still works")
+	}
 }

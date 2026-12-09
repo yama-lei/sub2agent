@@ -15,8 +15,6 @@ var (
 	ErrKeyNotFound = errors.New("controlplane: key not found")
 	// ErrKeyNotStored: the key predates stored keys; only its hash is kept.
 	ErrKeyNotStored = errors.New("controlplane: this key was made before keys were kept; make a new one")
-	// ErrLastKey: a user keeps at least one working key.
-	ErrLastKey = errors.New("controlplane: that is your last key; make another first")
 )
 
 // APIKeySummary is what a user sees of one of their keys.
@@ -109,34 +107,17 @@ func (p *SQLiteProvider) RevealKey(ctx context.Context, userID, keyID string) (s
 }
 
 // RevokeKey revokes userID's own key keyID and forgets its sealed copy.
-// It refuses the user's last working key.
 func (p *SQLiteProvider) RevokeKey(ctx context.Context, userID, keyID string) error {
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL`, userID).Scan(&n); err != nil {
-		return err
-	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE api_keys SET revoked_at = ?, key_enc = NULL WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND ? > 1`,
-		time.Now().Unix(), keyID, userID, n)
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE api_keys SET revoked_at = ?, key_enc = NULL WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+		time.Now().Unix(), keyID, userID)
 	if err != nil {
 		return err
 	}
 	if c, _ := res.RowsAffected(); c == 0 {
-		var mine int
-		_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
-			keyID, userID).Scan(&mine)
-		if mine == 1 {
-			return ErrLastKey
-		}
 		return ErrKeyNotFound
 	}
-	return tx.Commit()
+	return nil
 }
 
 // User returns one user's metadata.
