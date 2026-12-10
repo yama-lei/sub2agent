@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +83,42 @@ func TestDockerImageConfigLoads(t *testing.T) {
 	}
 	if cfg.ClientDir == "" || cfg.Admin.Listen == "" || cfg.Sandbox.Engine != "bwrap" {
 		t.Fatalf("image config = %+v", cfg)
+	}
+}
+
+// Config files written while the client still asked before every write or
+// command carry the retired [policy] keys; they must keep loading, and
+// must not be written back.
+func TestRetiredPolicyKeysStillLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.toml")
+	raw := "[policy]\nmode = \"local-single\"\naccept_edits_in_cwd = true\nallow_prefixes = [\"go test\"]\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadClient(path)
+	if err != nil {
+		t.Fatalf("LoadClient: %v", err)
+	}
+	if cfg.Policy.Shell != ShellAllow {
+		t.Fatalf("shell = %q, want the default %q", cfg.Policy.Shell, ShellAllow)
+	}
+	if err := UpdateClient(path, func(c *ClientConfig) { c.Server = "wss://example.test" }); err != nil {
+		t.Fatalf("UpdateClient: %v", err)
+	}
+	out, _ := os.ReadFile(path)
+	for _, k := range []string{"mode", "accept_edits_in_cwd", "allow_prefixes"} {
+		if regexp.MustCompile(`(?m)^\s*` + k + ` =`).Match(out) {
+			t.Errorf("retired key %s was written back:\n%s", k, out)
+		}
+	}
+}
+
+func TestUnknownShellPolicyIsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.toml")
+	if err := os.WriteFile(path, []byte("[policy]\nshell = \"ask\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadClient(path); err == nil || !strings.Contains(err.Error(), "shell") {
+		t.Fatalf("want a shell policy error, got %v", err)
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/bayma888/sub2agent/internal/tools"
 )
 
 func TestClaudeAndCodexDriversPrepare(t *testing.T) {
@@ -117,10 +119,10 @@ func TestCodexDriverRefusesHarnessExec(t *testing.T) {
 		t.Errorf("codex runs without --sandbox read-only: %q", args)
 	}
 	for _, c := range []string{
-		`approval_policy="never"`,
+		codexApprovalPolicy,
 		"allow_login_shell=false",
 		"notify=[]",
-		`mcp_servers.remote.default_tools_approval_mode="approve"`,
+		`mcp_servers.remote.default_tools_approval_mode="writes"`,
 		`model_reasoning_effort="high"`,
 		"project_doc_max_bytes=65536",
 	} {
@@ -265,8 +267,8 @@ func TestClaudeDriverKeepsWebAndSubagentTools(t *testing.T) {
 			t.Errorf("claude runs without %s", flag)
 		}
 	}
-	if !hasPair(spec.Args, "--allowedTools", "mcp__remote") {
-		t.Errorf("remote tools are not pre-approved: %q", spec.Args)
+	if !hasPair(spec.Args, "--allowedTools", strings.Join(claudeAllowedTools(), ",")) {
+		t.Errorf("read-only remote tools are not pre-approved: %q", spec.Args)
 	}
 	if spec.Env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" || spec.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
 		t.Errorf("claude env = %v", spec.Env)
@@ -372,6 +374,34 @@ func TestAgyDriverRefusesHarnessWorkflows(t *testing.T) {
 	for _, tool := range []string{`"Read"`, `"Bash"`} {
 		if !strings.Contains(string(raw), tool) || !strings.Contains(string(raw), `"eager": true`) {
 			t.Errorf("remote tool %s is not declared eagerly: %s", tool, raw)
+		}
+	}
+}
+
+// The harnesses run RemoteReadOnlyTools without asking. A tool the client
+// does not mark read-only must never be on that list, or the harness would
+// run a write or a command without asking anyone.
+func TestRemoteReadOnlyToolsMatchTheClientsHints(t *testing.T) {
+	listed := map[string]bool{}
+	for _, n := range RemoteReadOnlyTools {
+		listed[n] = true
+	}
+	seen := map[string]bool{}
+	for _, profile := range []string{"claude", "codex", "pi"} {
+		for _, d := range tools.NewRuntime(t.TempDir(), profile, profile, config.PolicyConfig{}).ToolDefs() {
+			ro, _ := d.Annotations["readOnlyHint"].(bool)
+			if listed[d.Name] && !ro {
+				t.Errorf("%s (%s profile) runs without asking but is not read-only", d.Name, profile)
+			}
+			if ro && !listed[d.Name] {
+				t.Errorf("%s (%s profile) is read-only but every harness asks before it", d.Name, profile)
+			}
+			seen[d.Name] = true
+		}
+	}
+	for n := range listed {
+		if !seen[n] {
+			t.Errorf("%s is pre-approved but no profile offers it", n)
 		}
 	}
 }

@@ -37,7 +37,7 @@ func DefaultClient() ClientConfig {
 		DefaultAgent: "claude",
 		DefaultMode:  "pty",
 		Policy: PolicyConfig{
-			Mode: "local-single",
+			Shell: ShellAllow,
 			DenyPaths: []string{
 				"~/.ssh",
 				"~/.aws",
@@ -68,8 +68,8 @@ func LoadClient(path string) (ClientConfig, error) {
 	cfg := DefaultClient()
 	if path != "" {
 		if _, err := os.Stat(path); err == nil {
-			if err := decodeStrict(path, &cfg); err != nil {
-				return cfg, fmt.Errorf("decode client config %s: %w", path, err)
+			if err := decodeClient(path, &cfg); err != nil {
+				return cfg, err
 			}
 		} else if !os.IsNotExist(err) {
 			return cfg, err
@@ -115,14 +115,30 @@ func WriteDefaultClient(path string, cfg ClientConfig) error {
 func UpdateClient(path string, change func(*ClientConfig)) error {
 	cfg := DefaultClient()
 	if _, err := os.Stat(path); err == nil {
-		if err := decodeStrict(path, &cfg); err != nil {
-			return fmt.Errorf("decode client config %s: %w", path, err)
+		if err := decodeClient(path, &cfg); err != nil {
+			return err
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
 	change(&cfg)
 	return WriteDefaultClient(path, cfg)
+}
+
+// decodeClient reads a client config file over cfg and checks the policy:
+// an unknown shell setting is an error, never a silent default. The keys of
+// the retired approval prompt are dropped, so they are not written back.
+func decodeClient(path string, cfg *ClientConfig) error {
+	if err := decodeStrict(path, cfg); err != nil {
+		return fmt.Errorf("decode client config %s: %w", path, err)
+	}
+	switch cfg.Policy.Shell {
+	case ShellAllow, ShellDeny:
+	default:
+		return fmt.Errorf("client config %s: [policy] shell = %q: want %q or %q", path, cfg.Policy.Shell, ShellAllow, ShellDeny)
+	}
+	cfg.Policy.Mode, cfg.Policy.AcceptEditsInCwd, cfg.Policy.AllowPrefixes = "", false, nil
+	return nil
 }
 
 // DefaultServer returns a ServerConfig with safe defaults.

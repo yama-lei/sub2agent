@@ -17,7 +17,6 @@ import (
 	"github.com/bayma888/sub2agent/internal/controlplane"
 	"github.com/bayma888/sub2agent/internal/crypto"
 	"github.com/bayma888/sub2agent/internal/server"
-	"github.com/bayma888/sub2agent/internal/tools"
 )
 
 // TestEndToEndWSSPTYAndReverseMCP builds the real sub2agentd binary, starts a
@@ -115,7 +114,6 @@ print("MCP_RESULT=" + r3["result"]["content"][0]["text"], flush=True)
 	cliCfg := config.DefaultClient()
 	cliCfg.Server = wsURL
 	cliCfg.Token = rawKey
-	cliCfg.Policy.Mode = "local-single"
 
 	var out bytes.Buffer
 	pr, pw, err := os.Pipe()
@@ -130,9 +128,6 @@ print("MCP_RESULT=" + r3["result"]["content"][0]["text"], flush=True)
 		Cwd:   localWS,
 		In:    pr,
 		Out:   &out,
-		Prompter: func(ctx context.Context, req tools.PromptRequest) (tools.ApprovalAction, string) {
-			return tools.ApproveOnce, ""
-		},
 	})
 	if err != nil {
 		t.Fatalf("client.Run error: %v (output=%q)", err, out.String())

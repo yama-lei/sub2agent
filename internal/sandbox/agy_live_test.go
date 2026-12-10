@@ -128,7 +128,7 @@ func runAgyAgainstMock(t *testing.T, first func(home string) []any) *agyRun {
 		ShadowDir:   shadow,
 		AccountHome: home,
 		MCPCommand:  []string{os.Args[0], fakeMCPArg},
-		RemoteTools: []string{"read_file"},
+		RemoteTools: []string{"read_file", "exec_command"},
 		Model:       agyModel,
 		Mode:        proto.ModePTY,
 	})
@@ -342,5 +342,47 @@ func TestAgyHarnessToolsCannotReachAccountHome(t *testing.T) {
 	}
 	if !strings.Contains(responses[remoteName], remoteMarker) {
 		t.Errorf("the remote tool call did not reach the client MCP server: %.2000s\nagy output:\n%.3000s", responses[remoteName], run.output)
+	}
+}
+
+// TestAgyRemoteShellToolWaitsForApproval: the client no longer asks before
+// it writes or runs anything (dev-docs/spec.md §8.1), so agy must. Print mode
+// cannot ask, so the shell tool must be refused for that reason only (an
+// interactive tenant gets the prompt), while the read-only tool runs.
+func TestAgyRemoteShellToolWaitsForApproval(t *testing.T) {
+	surface := runAgyAgainstMock(t, nil)
+	if len(surface.bodies) == 0 {
+		t.Fatalf("agy sent no request:\n%s", surface.output)
+	}
+	names := map[string]string{}
+	for _, name := range agyOfferedTools(t, surface.bodies[0]) {
+		for _, tool := range []string{"read_file", "exec_command"} {
+			if agyRemoteTool(name) && strings.HasSuffix(name, tool) {
+				names[tool] = name
+			}
+		}
+	}
+	if len(names) != 2 {
+		t.Fatalf("remote tools offered: %v", names)
+	}
+	call := func(name string, args map[string]any) func(string) []any {
+		args["toolSummary"] = "probe"
+		return func(string) []any {
+			return []any{map[string]any{"functionCall": map[string]any{"name": name, "args": args}}}
+		}
+	}
+
+	read := runAgyAgainstMock(t, call(names["read_file"], map[string]any{"path": "README.md"}))
+	if resp := agyFunctionResponses(read.bodies)[names["read_file"]]; !strings.Contains(resp, remoteMarker+":read_file") {
+		t.Errorf("the read-only remote tool did not run without approval: %.400s\nagy output:\n%.2000s", resp, read.output)
+	}
+
+	// Print mode stops the turn at a tool that needs the tenant's approval.
+	shell := runAgyAgainstMock(t, call(names["exec_command"], map[string]any{"cmd": "echo hi"}))
+	if strings.Contains(strings.Join(shell.bodies, "\n"), remoteMarker) {
+		t.Errorf("the remote shell tool ran without anyone approving it")
+	}
+	if !strings.Contains(shell.output, `"mcp" permission that headless mode cannot prompt for`) {
+		t.Errorf("the remote shell tool was not held for approval; agy output:\n%.2000s", shell.output)
 	}
 }

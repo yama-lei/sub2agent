@@ -22,13 +22,27 @@ type ClientConfig struct {
 	Keepalive string `toml:"keepalive"`
 }
 
+// PolicyConfig is the client's local gate (dev-docs/spec.md §8.1). It asks
+// nobody: the harness asks before a tool writes or runs anything, and these
+// rules hold whatever the server sends.
 type PolicyConfig struct {
-	Mode             string   `toml:"mode"` // "local-single" | "strict-guard" | "yolo"
-	AcceptEditsInCwd bool     `toml:"accept_edits_in_cwd"`
-	AllowPrefixes    []string `toml:"allow_prefixes"`
-	DenyPaths        []string `toml:"deny_paths"`
-	AddDirs          []string `toml:"add_dirs"`
+	// Shell is ShellAllow (default) or ShellDeny, which refuses every
+	// shell command the agent sends.
+	Shell     string   `toml:"shell"`
+	DenyPaths []string `toml:"deny_paths"`
+	AddDirs   []string `toml:"add_dirs"`
+
+	// Deprecated: ignored. Accepted so config files written before the
+	// harness took over approvals still load; never written back.
+	Mode             string   `toml:"mode,omitempty"`
+	AcceptEditsInCwd bool     `toml:"accept_edits_in_cwd,omitempty"`
+	AllowPrefixes    []string `toml:"allow_prefixes,omitempty"`
 }
+
+const (
+	ShellAllow = "allow"
+	ShellDeny  = "deny"
+)
 
 type ToolsConfig struct {
 	Profile        string `toml:"profile"` // "auto"|"claude"|"codex"|"gemini"|"pi"|"generic"

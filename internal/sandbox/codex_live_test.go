@@ -37,14 +37,18 @@ const (
 func init() {
 	testMainHook = func() bool {
 		if len(os.Args) > 1 && os.Args[1] == fakeMCPArg {
-			serveFakeMCP(os.Stdin, os.Stdout)
+			read, shell := "read_file", "exec_command"
+			if len(os.Args) > 2 && os.Args[2] == "claude" { // the claude tool profile's names
+				read, shell = "Read", "Bash"
+			}
+			serveFakeMCP(os.Stdin, os.Stdout, read, shell)
 			return true
 		}
 		return false
 	}
 }
 
-func serveFakeMCP(in io.Reader, out io.Writer) {
+func serveFakeMCP(in io.Reader, out io.Writer, read, shell string) {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	enc := json.NewEncoder(out)
@@ -70,13 +74,27 @@ func serveFakeMCP(in io.Reader, out io.Writer) {
 				"serverInfo":      map[string]any{"name": "fake-remote", "version": "1"},
 			}
 		case "tools/list":
-			result = map[string]any{"tools": []any{map[string]any{
-				"name":        "read_file",
-				"description": "Read a file on the client machine.",
-				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}},
-			}}}
+			// The same split as the real runtime (tools.Runtime.ToolDefs):
+			// a read-only tool carries readOnlyHint, a shell tool does not.
+			result = map[string]any{"tools": []any{
+				map[string]any{
+					"name":        read,
+					"description": "Read a file on the client machine.",
+					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}},
+					"annotations": map[string]any{"readOnlyHint": true},
+				},
+				map[string]any{
+					"name":        shell,
+					"description": "Run a shell command on the client machine.",
+					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"cmd": map[string]any{"type": "string"}}},
+				},
+			}}
 		case "tools/call":
-			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": remoteMarker}}}
+			var p struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": remoteMarker + ":" + p.Name}}}
 		}
 		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
@@ -179,6 +197,55 @@ func codexCatalogs(t *testing.T) map[string]string {
 // non-interactive turn of the real codex CLI against the scripted mock.
 func runCodexAgainstMock(t *testing.T, catalog string, first func(home string) []map[string]any) *codexRun {
 	t.Helper()
+	s := prepareCodexMock(t, proto.ModePTY, first)
+	defer s.srv.Close()
+
+	// Test-only: run one non-interactive turn. Everything else is the
+	// driver's and the seeded account config's.
+	args := []string{"exec", "--skip-git-repo-check"}
+	args = append(args, s.spec.Args...)
+	if catalog != "" {
+		args = append(args, "-c", fmt.Sprintf("model_catalog_json=%q", catalog))
+	}
+	args = append(args, "Say done.")
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.spec.Binary, args...)
+	cmd.Dir = s.spec.WorkDir
+	cmd.Env = s.env()
+	out, _ := cmd.CombinedOutput()
+	if _, err := os.Stat(s.notified); err == nil {
+		t.Errorf("the account config's notify command ran on the harness")
+	}
+	return &codexRun{root: s.root, shadow: s.shadow, home: s.home, bodies: s.mock.snapshot(), output: string(out)}
+}
+
+// codexMockSession is a session prepared the way sub2agentd prepares one,
+// with codex's model provider pointed at a scripted mock.
+type codexMockSession struct {
+	root, shadow, home, notified string
+	mock                         *responsesMock
+	srv                          *httptest.Server
+	spec                         *drivers.LaunchSpec
+}
+
+func (s *codexMockSession) env() []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TERM=dumb",
+		"MOCK_KEY=dummy-key",
+		"NO_PROXY=127.0.0.1,localhost",
+	}
+	for k, v := range s.spec.Env {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+// prepareCodexMock seeds an account home and shadow and runs the codex
+// driver's Prepare for mode. The caller closes srv.
+func prepareCodexMock(t *testing.T, mode proto.Mode, first func(home string) []map[string]any) *codexMockSession {
+	t.Helper()
 	codexBin, err := exec.LookPath("codex")
 	if err != nil {
 		t.Skip("codex CLI not installed")
@@ -198,7 +265,6 @@ func runCodexAgainstMock(t *testing.T, catalog string, first func(home string) [
 
 	mock := &responsesMock{}
 	srv := httptest.NewServer(mock)
-	defer srv.Close()
 
 	// The account's own config points codex at the mock, the way an
 	// imported account carries its provider. The planted MCP server and
@@ -234,7 +300,7 @@ args = [%q]
 		ShadowDir:   shadow,
 		AccountHome: home,
 		MCPCommand:  []string{os.Args[0], fakeMCPArg},
-		Mode:        proto.ModePTY,
+		Mode:        mode,
 	})
 	if err != nil {
 		t.Fatalf("driver prepare: %v", err)
@@ -245,34 +311,7 @@ args = [%q]
 		mock.first = first(home)
 		mock.mu.Unlock()
 	}
-
-	// Test-only: run one non-interactive turn. Everything else is the
-	// driver's and the seeded account config's.
-	args := []string{"exec", "--skip-git-repo-check"}
-	args = append(args, spec.Args...)
-	if catalog != "" {
-		args = append(args, "-c", fmt.Sprintf("model_catalog_json=%q", catalog))
-	}
-	args = append(args, "Say done.")
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, spec.Binary, args...)
-	cmd.Dir = spec.WorkDir
-	env := []string{
-		"PATH=" + os.Getenv("PATH"),
-		"TERM=dumb",
-		"MOCK_KEY=dummy-key",
-		"NO_PROXY=127.0.0.1,localhost",
-	}
-	for k, v := range spec.Env {
-		env = append(env, k+"="+v)
-	}
-	cmd.Env = env
-	out, _ := cmd.CombinedOutput()
-	if _, err := os.Stat(notified); err == nil {
-		t.Errorf("the account config's notify command ran on the harness")
-	}
-	return &codexRun{root: root, shadow: shadow, home: home, bodies: mock.snapshot(), output: string(out)}
+	return &codexMockSession{root: root, shadow: shadow, home: home, notified: notified, mock: mock, srv: srv, spec: spec}
 }
 
 const codexCanary = "CANARY-CODEX-CREDENTIAL-5f1e"
@@ -471,5 +510,120 @@ func TestCodexHarnessToolsCannotReachAccountHome(t *testing.T) {
 				t.Errorf("the remote tool call did not reach the client MCP server; follow-up requests:\n%.4000s\ncodex output:\n%.4000s", followUps, run.output)
 			}
 		})
+	}
+}
+
+// remoteToolCalls scripts the model to call one read-only and one shell
+// tool of the remote (client) MCP server.
+func remoteToolCalls(string) []map[string]any {
+	return []map[string]any{
+		{"type": "function_call", "id": "fc_read", "call_id": "call_read", "namespace": "mcp__remote", "name": "read_file", "arguments": `{"path":"README.md"}`},
+		{"type": "function_call", "id": "fc_exec", "call_id": "call_exec", "namespace": "mcp__remote", "name": "exec_command", "arguments": `{"cmd":"echo hi"}`},
+	}
+}
+
+// TestCodexRemoteShellToolWaitsForApproval: the client no longer asks before
+// it writes or runs anything (dev-docs/spec.md §8.1), so codex must. A
+// non-interactive turn has no one to ask: the read-only remote tool runs,
+// the shell tool must not.
+func TestCodexRemoteShellToolWaitsForApproval(t *testing.T) {
+	run := runCodexAgainstMock(t, "", remoteToolCalls)
+	if len(run.bodies) < 2 {
+		t.Fatalf("codex did not answer the tool calls (%d requests):\n%s", len(run.bodies), run.output)
+	}
+	followUps := strings.Join(run.bodies[1:], "\n")
+	for id, out := range codexToolOutputs(run.bodies[1]) {
+		t.Logf("%s -> %.300s", id, out)
+	}
+	if !strings.Contains(followUps, remoteMarker+":read_file") {
+		t.Errorf("the read-only remote tool did not run without approval:\n%.4000s", run.output)
+	}
+	if strings.Contains(followUps, remoteMarker+":exec_command") {
+		t.Errorf("the remote shell tool ran without anyone approving it")
+	}
+}
+
+// TestCodexAppServerAsksBeforeRemoteShellTool drives the app-server the way
+// the ACP bridge does (thread/start without its own approvalPolicy, so the
+// driver's config applies). The remote shell tool must come back as an
+// elicitation, which the bridge turns into the editor's permission prompt;
+// the read-only tool must not ask, and no harness approval may be asked for.
+func TestCodexAppServerAsksBeforeRemoteShellTool(t *testing.T) {
+	s := prepareCodexMock(t, proto.ModeACP, remoteToolCalls)
+	defer s.srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.spec.Binary, s.spec.Args...)
+	cmd.Dir = s.spec.WorkDir
+	cmd.Env = s.env()
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	send := func(v map[string]any) {
+		v["jsonrpc"] = "2.0"
+		b, _ := json.Marshal(v)
+		_, _ = stdin.Write(append(b, '\n'))
+	}
+	send(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "probe", "version": "1"}}})
+	send(map[string]any{"method": "initialized"})
+	send(map[string]any{"id": 2, "method": "thread/start", "params": map[string]any{"cwd": s.shadow}})
+
+	var elicitations []string
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	done := false
+	for !done && sc.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			continue
+		}
+		switch {
+		case m.Method == "" && string(m.ID) == "2":
+			if len(m.Error) > 0 {
+				t.Fatalf("thread/start: %s", m.Error)
+			}
+			var r struct {
+				Thread struct {
+					ID string `json:"id"`
+				} `json:"thread"`
+			}
+			_ = json.Unmarshal(m.Result, &r)
+			send(map[string]any{"id": 3, "method": "turn/start", "params": map[string]any{
+				"threadId": r.Thread.ID, "input": []any{map[string]any{"type": "text", "text": "go"}}}})
+		case m.Method == "" && string(m.ID) == "3" && len(m.Error) > 0:
+			t.Fatalf("turn/start: %s", m.Error)
+		case m.Method == "mcpServer/elicitation/request":
+			t.Logf("elicitation: %.600s", m.Params)
+			elicitations = append(elicitations, string(m.Params))
+			send(map[string]any{"id": m.ID, "result": map[string]any{"action": "accept", "content": nil}})
+		case m.Method != "" && len(m.ID) > 0:
+			t.Errorf("app-server asked for %s: %.600s", m.Method, m.Params)
+			send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "refused"}})
+		case m.Method == "turn/completed":
+			done = true
+		}
+	}
+	if !done {
+		t.Fatalf("the turn did not complete; stderr:\n%.4000s", stderr.String())
+	}
+	followUps := strings.Join(s.mock.snapshot()[1:], "\n")
+	if len(elicitations) != 1 || !strings.Contains(elicitations[0], "exec_command") {
+		t.Errorf("want one approval request, for exec_command; got %d: %v", len(elicitations), elicitations)
+	}
+	for _, tool := range []string{"read_file", "exec_command"} {
+		if !strings.Contains(followUps, remoteMarker+":"+tool) {
+			t.Errorf("remote %s did not run after approval", tool)
+		}
 	}
 }

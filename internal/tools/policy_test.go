@@ -5,28 +5,6 @@ import (
 	"testing"
 )
 
-func TestCommandPrefix(t *testing.T) {
-	cases := []struct {
-		cmd  string
-		want string
-	}{
-		{"go test ./...", "go test"},
-		{"ls -la", "ls"},
-		{"npm run build", "npm run"},
-		{"go test && rm -rf /", ""},
-		{"cat a | sh", ""},
-		{"echo $(whoami)", ""},
-		{"echo `id`", ""},
-		{"echo hi > /etc/passwd", ""},
-		{"", ""},
-	}
-	for _, tc := range cases {
-		if got := CommandPrefix(tc.cmd); got != tc.want {
-			t.Errorf("CommandPrefix(%q) = %q, want %q", tc.cmd, got, tc.want)
-		}
-	}
-}
-
 func TestInsideDirAndSensitivePath(t *testing.T) {
 	root := t.TempDir()
 	if !InsideDir(root, "src/main.go") {

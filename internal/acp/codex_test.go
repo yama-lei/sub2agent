@@ -55,7 +55,7 @@ func TestCodexBridgePromptRoundTrip(t *testing.T) {
 	start := r.lastAgent(t)
 	var sp map[string]any
 	_ = json.Unmarshal(start.Params, &sp)
-	if start.Method != "thread/start" || sp["cwd"] != "/shadow" || sp["sandbox"] != "read-only" || sp["approvalPolicy"] != "never" || sp["model"] != "gpt-x" {
+	if start.Method != "thread/start" || sp["cwd"] != "/shadow" || sp["sandbox"] != "read-only" || sp["approvalPolicy"] != nil || sp["model"] != "gpt-x" {
 		t.Fatalf("thread/start = %s", start.Params)
 	}
 	r.answer(start, `{"thread":{"id":"th1"}}`)
@@ -140,5 +140,88 @@ func TestCodexAppServerRepliesWithoutJSONRPCField(t *testing.T) {
 	r.b.FromAgent([]byte(`{"id":51,"method":"item/fileChange/requestApproval","params":{}}`))
 	if m := r.lastAgent(t); !strings.Contains(string(m.Result), "decline") {
 		t.Fatalf("approval request not declined: %v", m)
+	}
+}
+
+func remoteApproval(id, thread, tool string) []byte {
+	return []byte(`{"id":` + id + `,"method":"mcpServer/elicitation/request","params":{"threadId":"` + thread + `","turnId":"u1","serverName":"remote","mode":"form",` +
+		`"_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"` + tool + `","tool_params":{"cmd":"echo hi"}},` +
+		`"message":"Allow the remote MCP server to run tool \"` + tool + `\"?","requestedSchema":{"type":"object","properties":{}}}}`)
+}
+
+// The client no longer asks before a remote tool runs (dev-docs/spec.md
+// §8.1): codex's own approval for it must reach the editor as a permission
+// prompt, and the editor's answer must decide the call.
+func TestCodexRemoteToolApprovalAsksTheEditor(t *testing.T) {
+	for option, want := range map[string]string{"allow_once": "accept", "reject": "decline"} {
+		r := newCodexRig()
+		r.b.FromAgent(remoteApproval("50", "th1", "exec_command"))
+		ask := r.lastClient(t)
+		if ask.Method != "session/request_permission" {
+			t.Fatalf("editor got %s %s", ask.Method, ask.Params)
+		}
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ToolCall  struct {
+				Title    string         `json:"title"`
+				Kind     string         `json:"kind"`
+				RawInput map[string]any `json:"rawInput"`
+			} `json:"toolCall"`
+			Options []struct {
+				OptionID string `json:"optionId"`
+			} `json:"options"`
+		}
+		_ = json.Unmarshal(ask.Params, &p)
+		if p.SessionID != "th1" || !strings.Contains(p.ToolCall.Title, "exec_command") || p.ToolCall.Kind != "execute" || p.ToolCall.RawInput["cmd"] != "echo hi" || len(p.Options) != 3 {
+			t.Fatalf("permission request %s", ask.Params)
+		}
+		if len(r.toAgent) != 0 {
+			t.Fatal("answered app-server before the editor did")
+		}
+		r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"outcome":{"outcome":"selected","optionId":"` + option + `"}}}`))
+		ans := r.lastAgent(t)
+		if string(ans.ID) != "50" || !strings.Contains(string(ans.Result), `"`+want+`"`) {
+			t.Fatalf("%s: app-server got %s %s", option, ans.ID, ans.Result)
+		}
+	}
+}
+
+func TestCodexRemoteToolAllowAlwaysIsPerThreadAndTool(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromAgent(remoteApproval("50", "th1", "exec_command"))
+	ask := r.lastClient(t)
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"outcome":{"outcome":"selected","optionId":"allow_always"}}}`))
+	asked := len(r.toClient)
+
+	r.b.FromAgent(remoteApproval("51", "th1", "exec_command"))
+	if len(r.toClient) != asked || !strings.Contains(string(r.lastAgent(t).Result), `"accept"`) {
+		t.Fatal("an always-allowed tool was asked for again")
+	}
+	r.b.FromAgent(remoteApproval("52", "th1", "apply_patch"))
+	r.b.FromAgent(remoteApproval("53", "th2", "exec_command"))
+	if len(r.toClient) != asked+2 {
+		t.Fatalf("another tool or thread was not asked for: %d requests", len(r.toClient)-asked)
+	}
+}
+
+// A cancelled or unparsable editor answer, and an elicitation that is not a
+// remote tool approval, are declined.
+func TestCodexOtherElicitationsAreDeclined(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromAgent(remoteApproval("50", "th1", "exec_command"))
+	ask := r.lastClient(t)
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"outcome":{"outcome":"cancelled"}}}`))
+	if !strings.Contains(string(r.lastAgent(t).Result), `"decline"`) {
+		t.Fatalf("cancelled: %s", r.lastAgent(t).Result)
+	}
+	for _, raw := range []string{
+		`{"id":60,"method":"mcpServer/elicitation/request","params":{"threadId":"th1","serverName":"other","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"x"}}}`,
+		`{"id":61,"method":"mcpServer/elicitation/request","params":{"threadId":"th1","serverName":"remote","message":"your password?"}}`,
+	} {
+		n := len(r.toClient)
+		r.b.FromAgent([]byte(raw))
+		if len(r.toClient) != n || !strings.Contains(string(r.lastAgent(t).Result), `"decline"`) {
+			t.Errorf("%s: not declined", raw)
+		}
 	}
 }

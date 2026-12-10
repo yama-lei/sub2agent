@@ -16,7 +16,6 @@ import (
 	"github.com/bayma888/sub2agent/internal/client"
 	"github.com/bayma888/sub2agent/internal/config"
 	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/tools"
 	"github.com/creack/pty"
 )
 
@@ -145,7 +144,6 @@ sys.exit(7)
 	cfg := config.DefaultClient()
 	cfg.Server = proxy.URL()
 	cfg.Token = srv.Key
-	cfg.Policy.Mode = "local-single"
 	cfg.Keepalive = "100ms"
 
 	pr, pw, err := os.Pipe()
@@ -165,9 +163,6 @@ sys.exit(7)
 	go func() {
 		code, err := client.Run(ctx, cfg, client.RunOptions{
 			Agent: "fakeagent", Cwd: tmp, In: pr, Out: out, Notices: io.Discard,
-			Prompter: func(context.Context, tools.PromptRequest) (tools.ApprovalAction, string) {
-				return tools.ApproveOnce, ""
-			},
 		})
 		done <- result{code, err}
 	}()
@@ -264,7 +259,6 @@ func TestExitResetsTerminalModes(t *testing.T) {
 	cfg := config.DefaultClient()
 	cfg.Server = srv.URL
 	cfg.Token = srv.Key
-	cfg.Policy.Mode = "local-single"
 	out := &syncBuffer{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -307,7 +301,6 @@ func TestResetLeavesAltScreenOnlyIfAgentEnteredIt(t *testing.T) {
 	cfg := config.DefaultClient()
 	cfg.Server = srv.URL
 	cfg.Token = srv.Key
-	cfg.Policy.Mode = "local-single"
 	out := &syncBuffer{}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

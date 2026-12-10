@@ -28,16 +28,15 @@ func symlinkFixture(t *testing.T) (*Runtime, string, string) {
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rt := NewRuntime(ws, "claude", "claude", config.PolicyConfig{Mode: "local-single", AcceptEditsInCwd: true})
+	rt := NewRuntime(ws, "claude", "claude", config.PolicyConfig{Shell: config.ShellAllow})
 	rt.Home = home
-	rt.acceptEdits = true
 	return rt, ws, home
 }
 
 func execTool(t *testing.T, rt *Runtime, name string, args map[string]any) proto.MCPResultPayload {
 	t.Helper()
 	raw, _ := json.Marshal(args)
-	return rt.Execute(context.Background(), proto.MCPCallPayload{CallID: "1", Name: name, Arguments: raw}, nil)
+	return rt.Execute(context.Background(), proto.MCPCallPayload{CallID: "1", Name: name, Arguments: raw})
 }
 
 // TestReadThroughSymlinkToSSHIsDenied pins a gate bypass: path checks were

@@ -22,6 +22,8 @@ type CodexBridge struct {
 	nextID  int64
 	pending map[int64]func(*Msg)  // app-server request id -> handler of its response
 	turns   map[string]*codexTurn // thread id -> running turn
+	asks    map[string]func(*Msg) // our editor request id -> handler of its answer
+	always  map[string]bool       // thread id + "\x00" + tool: allowed for the thread
 }
 
 type codexTurn struct {
@@ -34,6 +36,8 @@ func (b *CodexBridge) init() {
 	if b.pending == nil {
 		b.pending = map[int64]func(*Msg){}
 		b.turns = map[string]*codexTurn{}
+		b.asks = map[string]func(*Msg){}
+		b.always = map[string]bool{}
 	}
 }
 
@@ -60,7 +64,16 @@ func (b *CodexBridge) FromClient(raw []byte) {
 		return
 	}
 	if m.IsResponse() {
-		return // the bridge never asks the editor anything
+		key := IDKey(m.ID)
+		b.mu.Lock()
+		b.init()
+		h := b.asks[key]
+		delete(b.asks, key)
+		b.mu.Unlock()
+		if h != nil {
+			h(m)
+		}
+		return
 	}
 	var p struct {
 		SessionID string            `json:"sessionId"`
@@ -90,7 +103,7 @@ func (b *CodexBridge) FromClient(raw []byte) {
 			}))
 		})
 	case "session/new":
-		params := map[string]any{"cwd": b.ShadowDir, "approvalPolicy": "never", "sandbox": "read-only"}
+		params := map[string]any{"cwd": b.ShadowDir, "sandbox": "read-only"}
 		if b.Model != "" {
 			params["model"] = b.Model
 		}
@@ -115,7 +128,7 @@ func (b *CodexBridge) FromClient(raw []byte) {
 			fail(&RPCError{Code: CodeInvalidParams, Message: "sessionId is required"})
 			return
 		}
-		params := map[string]any{"threadId": p.SessionID, "cwd": b.ShadowDir, "approvalPolicy": "never", "sandbox": "read-only"}
+		params := map[string]any{"threadId": p.SessionID, "cwd": b.ShadowDir, "sandbox": "read-only"}
 		if b.Model != "" {
 			params["model"] = b.Model
 		}
@@ -267,10 +280,94 @@ func (b *CodexBridge) FromAgent(raw []byte) {
 			h(m)
 		}
 	case m.IsRequest():
+		if m.Method == "mcpServer/elicitation/request" && b.askRemoteApproval(m) {
+			return
+		}
 		b.ToAgent(Encode(codexRefusal(m)))
 	default:
 		b.notification(m)
 	}
+}
+
+// codexApprovalID marks the bridge's own requests to the editor.
+const codexApprovalID = "codex-approval-"
+
+// askRemoteApproval turns codex's approval for a remote (client-side) MCP
+// tool into the editor's permission prompt and answers codex with the
+// editor's choice. The driver's approval policy makes this the only question
+// codex asks (dev-docs/spec.md §8.1). It reports false for any other
+// elicitation, which is then declined.
+func (b *CodexBridge) askRemoteApproval(m *Msg) bool {
+	var p struct {
+		ThreadID   string `json:"threadId"`
+		ServerName string `json:"serverName"`
+		Meta       struct {
+			Kind       string          `json:"codex_approval_kind"`
+			ToolName   string          `json:"tool_name"`
+			ToolParams json.RawMessage `json:"tool_params"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(m.Params, &p) != nil || p.ServerName != "remote" || p.Meta.Kind != "mcp_tool_call" || p.Meta.ToolName == "" || p.ThreadID == "" {
+		return false
+	}
+	answer := func(action string) {
+		b.ToAgent(Encode(Response(m.ID, map[string]any{"action": action, "content": nil})))
+	}
+	always := p.ThreadID + "\x00" + p.Meta.ToolName
+	b.mu.Lock()
+	b.init()
+	if b.always[always] {
+		b.mu.Unlock()
+		answer("accept")
+		return true
+	}
+	b.nextID++
+	id := codexApprovalID + strconv.FormatInt(b.nextID, 10)
+	b.asks["s:"+id] = func(r *Msg) {
+		var res struct {
+			Outcome struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		}
+		if r.Error != nil || json.Unmarshal(r.Result, &res) != nil || res.Outcome.Outcome != "selected" {
+			answer("decline")
+			return
+		}
+		switch res.Outcome.OptionID {
+		case "allow_always":
+			b.mu.Lock()
+			b.always[always] = true
+			b.mu.Unlock()
+			answer("accept")
+		case "allow_once":
+			answer("accept")
+		default:
+			answer("decline")
+		}
+	}
+	b.mu.Unlock()
+
+	var input any = map[string]any{}
+	if len(p.Meta.ToolParams) > 0 {
+		input = p.Meta.ToolParams
+	}
+	b.reply(Request(json.RawMessage(strconv.Quote(id)), "session/request_permission", map[string]any{
+		"sessionId": p.ThreadID,
+		"toolCall": map[string]any{
+			"toolCallId": id,
+			"title":      "Run " + p.Meta.ToolName + " on your machine",
+			"kind":       toolKind(p.Meta.ToolName),
+			"status":     "pending",
+			"rawInput":   input,
+		},
+		"options": []map[string]string{
+			{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+			{"optionId": "allow_always", "name": "Always allow " + p.Meta.ToolName + " in this session", "kind": "allow_always"},
+			{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+		},
+	}))
+	return true
 }
 
 // codexRefusal answers an app-server request: harness-side actions, user

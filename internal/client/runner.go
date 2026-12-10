@@ -1,3 +1,6 @@
+// Package client implements the sub / sub2agent local runtime: WSS framing,
+// raw TTY passthrough, bracketed-paste attachment staging, local clipboard
+// responder, and Reverse-MCP execution behind the local policy gate.
 package client
 
 import (
@@ -33,8 +36,7 @@ type RunOptions struct {
 	Steal    bool
 	In       io.Reader
 	Out      io.Writer
-	Notices  io.Writer      // where session notices go once the terminal is restored; nil means stderr
-	Prompter tools.Prompter // optional override (tests); nil uses Overlay.Prompt
+	Notices  io.Writer // where session notices go once the terminal is restored; nil means stderr
 	// ConfigPath names the config file in setup and connection hints.
 	ConfigPath string
 }
@@ -178,11 +180,6 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols - 1, "rows": rows})
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols, "rows": rows})
 		}
-	}
-	overlay := NewOverlay(opts.Out, bounce)
-	prompter := opts.Prompter
-	if prompter == nil {
-		prompter = overlay.Prompt
 	}
 
 	// Dial server WSS with Bearer token.
@@ -401,7 +398,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	var reconnecting atomic.Bool
 	giveUp := make(chan struct{}, 1)
 
-	// Forward stdin -> overlay or pty_in (with bracketed-paste attachment staging).
+	// Forward stdin -> pty_in (with bracketed-paste attachment staging).
 	go func() {
 		buf := make([]byte, 8192)
 		for {
@@ -416,9 +413,6 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 						default:
 						}
 					}
-					continue
-				}
-				if overlay.FeedKey(chunk) {
 					continue
 				}
 				chunk = RewriteBracketedPaste(chunk, stageFile)
@@ -442,7 +436,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if json.Unmarshal(env.Payload, &p) == nil {
 				if data, err := base64.StdEncoding.DecodeString(p.DataB64); err == nil {
 					modes.observe(data)
-					overlay.WritePTY(data)
+					_, _ = opts.Out.Write(data)
 				}
 			}
 
@@ -450,7 +444,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			var call proto.MCPCallPayload
 			if json.Unmarshal(env.Payload, &call) == nil {
 				go func(call proto.MCPCallPayload) {
-					res := rt.Execute(runCtx, call, prompter)
+					res := rt.Execute(runCtx, call)
 					sendReply(proto.FrameMCPResult, call.CallID, res)
 				}(call)
 			}

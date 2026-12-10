@@ -88,7 +88,6 @@ func TestACPSessionRunsToolsLocallyAndLocksEditorAccess(t *testing.T) {
 	cfg := config.DefaultClient()
 	cfg.Server = ts.URL
 	cfg.Token = ts.Key
-	cfg.Policy.Mode = "local-single"
 
 	edIn, toAgent := io.Pipe()
 	fromAgent, edOut := io.Pipe()

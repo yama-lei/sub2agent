@@ -50,7 +50,6 @@ func main() {
 	model := fs.String("model", "", "model override")
 	resumeID := fs.String("resume", "", "resume session ID")
 	cwd := fs.String("cwd", "", "local workspace directory (default: current dir)")
-	yolo := fs.Bool("yolo", false, "auto-approve local tool calls (hard-deny on sensitive paths still applies)")
 	steal := fs.Bool("steal", false, "take over an already-attached remote session")
 	_ = fs.Parse(args)
 
@@ -68,9 +67,6 @@ func main() {
 	}
 	if *token != "" {
 		cfg.Token = *token
-	}
-	if *yolo {
-		cfg.Policy.Mode = "yolo"
 	}
 
 	code, err := client.Run(context.Background(), cfg, client.RunOptions{
@@ -170,7 +166,7 @@ func printUsage(prog string) {
 
 Usage:
   %s init [--server https://host] [--token sub_k_...] [--agent claude]
-  %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>] [--yolo]
+  %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>]
   %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
   %s --version
 

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -35,7 +34,8 @@ type ACPOptions struct {
 
 // RunACP tunnels the editor's ACP messages to a remote agent, applies the
 // client's own allowlist to the agent's messages, and runs the agent's tool
-// calls locally, asking the editor when the local policy wants approval.
+// calls locally behind the local policy gate. Approvals are the harness's:
+// it asks the editor itself (dev-docs/spec.md §8.1).
 func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error {
 	if err := checkConfigured(cfg, opts.ConfigPath); err != nil {
 		return err
@@ -150,7 +150,7 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 		RewriteToolNames: cfg.Transcript.RewriteToolNames,
 	}
 
-	ed := &editor{out: opts.Out, waiters: map[string]chan *acp.Msg{}, prompts: map[string]string{}, news: map[string]bool{}}
+	ed := &editor{out: opts.Out}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -176,7 +176,6 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 		_ = conn.Close()
 	}()
 
-	prompter := ed.prompter(runCtx)
 	mirrorRefused := 0
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -207,7 +206,7 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 			var call proto.MCPCallPayload
 			if json.Unmarshal(env.Payload, &call) == nil {
 				go func(call proto.MCPCallPayload) {
-					res := rt.Execute(runCtx, call, prompter)
+					res := rt.Execute(runCtx, call)
 					_ = sendEnv(proto.FrameMCPResult, call.CallID, res)
 				}(call)
 			}
@@ -247,13 +246,6 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 type editor struct {
 	outMu sync.Mutex
 	out   io.Writer
-
-	mu      sync.Mutex
-	next    int
-	waiters map[string]chan *acp.Msg // our permission requests awaiting the editor
-	prompts map[string]string        // editor's session/prompt id -> session id, while running
-	news    map[string]bool          // editor's session/new ids awaiting the agent
-	last    string                   // newest session id seen
 }
 
 func (e *editor) write(raw []byte) {
@@ -262,175 +254,16 @@ func (e *editor) write(raw []byte) {
 	_, _ = e.out.Write(append(append([]byte{}, raw...), '\n'))
 }
 
-// ownID marks ids of requests the client itself sends to the editor.
-const ownIDPrefix = "s2a-"
-
-// fromEditor tracks sessions and prompts, answers our own requests, and
-// locks the editor's capabilities before the message leaves the machine.
+// fromEditor locks the editor's capabilities before the message leaves the
+// machine.
 func (e *editor) fromEditor(raw []byte) []byte {
-	m, err := acp.Parse(raw)
-	if err != nil {
-		return raw // the server answers malformed input
-	}
-	key := acp.IDKey(m.ID)
-	if m.IsResponse() && strings.HasPrefix(key, "s:"+ownIDPrefix) {
-		e.mu.Lock()
-		ch := e.waiters[key]
-		delete(e.waiters, key)
-		e.mu.Unlock()
-		if ch != nil {
-			ch <- m
-		}
-		return nil
-	}
-	if m.IsRequest() {
-		var p struct {
-			SessionID string `json:"sessionId"`
-		}
-		_ = json.Unmarshal(m.Params, &p)
-		e.mu.Lock()
-		switch m.Method {
-		case "session/prompt":
-			e.prompts[key] = p.SessionID
-			e.last = p.SessionID
-		case "session/load", "session/resume":
-			e.last = p.SessionID
-		case "session/new", "session/fork":
-			e.news[key] = true
-		}
-		e.mu.Unlock()
-	}
 	return acp.LockInitialize(raw)
 }
 
-// fromAgent applies the client's allowlist and tracks session ids from
-// responses.
+// fromAgent applies the client's allowlist to the agent's messages.
 func (e *editor) fromAgent(raw []byte) (fwd, reply []byte) {
-	m, err := acp.Parse(raw)
-	if err != nil {
+	if _, err := acp.Parse(raw); err != nil {
 		return nil, nil
 	}
-	if m.IsRequest() && strings.HasPrefix(acp.IDKey(m.ID), "s:"+ownIDPrefix) {
-		// The editor's answer would come back to us, not to the agent.
-		return nil, acp.Encode(acp.ErrorResponse(m.ID, acp.CodeInvalidRequest, "sub2agent: request ids starting with "+ownIDPrefix+" are reserved"))
-	}
-	if m.IsResponse() {
-		key := acp.IDKey(m.ID)
-		e.mu.Lock()
-		delete(e.prompts, key)
-		if e.news[key] {
-			delete(e.news, key)
-			var r struct {
-				SessionID string `json:"sessionId"`
-			}
-			if json.Unmarshal(m.Result, &r) == nil && r.SessionID != "" {
-				e.last = r.SessionID
-			}
-		}
-		e.mu.Unlock()
-	}
 	return acp.FilterAgent(raw)
-}
-
-// session is the session a local approval belongs to: the one with a prompt
-// running, else the newest.
-func (e *editor) session() string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, sid := range e.prompts {
-		if sid == e.last {
-			return sid
-		}
-	}
-	for _, sid := range e.prompts {
-		return sid
-	}
-	return e.last
-}
-
-// prompter asks the editor through session/request_permission. Anything
-// but an explicit allow denies the call.
-func (e *editor) prompter(ctx context.Context) tools.Prompter {
-	return func(callCtx context.Context, req tools.PromptRequest) (tools.ApprovalAction, string) {
-		sid := e.session()
-		if sid == "" {
-			return tools.ApproveDeny, "no ACP session to ask in"
-		}
-		e.mu.Lock()
-		e.next++
-		n := e.next
-		id := ownIDPrefix + strconv.Itoa(n)
-		ch := make(chan *acp.Msg, 1)
-		e.waiters["s:"+id] = ch
-		e.mu.Unlock()
-		defer func() {
-			e.mu.Lock()
-			delete(e.waiters, "s:"+id)
-			e.mu.Unlock()
-		}()
-
-		kind := "other"
-		input := map[string]string{}
-		switch {
-		case req.Command != "":
-			kind, input["command"] = "execute", req.Command
-		case req.IsEdit:
-			kind, input["path"] = "edit", req.Path
-		case req.Path != "":
-			kind, input["path"] = "read", req.Path
-		}
-		options := []map[string]string{{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"}}
-		switch {
-		case req.CommandPrefix != "":
-			options = append(options, map[string]string{"optionId": "allow_always", "name": "Always allow `" + req.CommandPrefix + "`", "kind": "allow_always"})
-		case req.IsEdit:
-			options = append(options, map[string]string{"optionId": "allow_always", "name": "Allow edits in this project", "kind": "allow_always"})
-		}
-		options = append(options, map[string]string{"optionId": "reject", "name": "Reject", "kind": "reject_once"})
-		toolCall := map[string]any{
-			"toolCallId": ownIDPrefix + "perm-" + strconv.Itoa(n),
-			"title":      "sub2agent: " + req.Summary,
-			"kind":       kind,
-			"status":     "pending",
-			"rawInput":   input,
-		}
-		e.write(acp.Encode(acp.Request(json.RawMessage(strconv.Quote(id)), "session/request_permission", map[string]any{
-			"sessionId": sid,
-			"toolCall":  toolCall,
-			"options":   options,
-		})))
-		var resp *acp.Msg
-		select {
-		case resp = <-ch:
-		case <-callCtx.Done():
-			return tools.ApproveDeny, "cancelled"
-		case <-ctx.Done():
-			return tools.ApproveDeny, "cancelled"
-		}
-		if resp.Error != nil {
-			return tools.ApproveDeny, "editor: " + resp.Error.Message
-		}
-		var r struct {
-			Outcome struct {
-				Outcome  string `json:"outcome"`
-				OptionID string `json:"optionId"`
-			} `json:"outcome"`
-		}
-		if err := json.Unmarshal(resp.Result, &r); err != nil || r.Outcome.Outcome != "selected" {
-			return tools.ApproveDeny, "not approved in the editor"
-		}
-		switch r.Outcome.OptionID {
-		case "allow_once":
-			return tools.ApproveOnce, ""
-		case "allow_always":
-			if req.CommandPrefix != "" {
-				return tools.ApprovePrefix, ""
-			}
-			if req.IsEdit {
-				return tools.ApproveAcceptEdits, ""
-			}
-			return tools.ApproveOnce, ""
-		}
-		return tools.ApproveDeny, "rejected in the editor"
-	}
 }

@@ -81,7 +81,7 @@ func (r *credRig) run(t *testing.T) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cfg := config.DefaultClient()
-	cfg.Server, cfg.Token, cfg.Policy.Mode = r.wsURL, r.key, "local-single"
+	cfg.Server, cfg.Token = r.wsURL, r.key
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

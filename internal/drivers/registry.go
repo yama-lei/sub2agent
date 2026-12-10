@@ -25,6 +25,24 @@ const (
 	claudeDisallowedTools = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,NotebookEdit,BashOutput,KillShell,Monitor,LSP,EnterWorktree,ExitWorktree,ListAgents,SendMessage,Workflow,RemoteTrigger,REPL"
 )
 
+// RemoteReadOnlyTools are the client's Reverse-MCP tools that only read
+// (readOnlyHint in tools.Runtime.ToolDefs, for every tool profile). Each
+// harness runs them without asking; every other remote tool writes or runs
+// something on the tenant's machine, and the harness asks the tenant first
+// with its own permission prompt, because the client does not
+// (dev-docs/spec.md §8.1).
+var RemoteReadOnlyTools = []string{"Read", "Glob", "Grep", "BashOutput", "read_file", "grep_files", "list_dir"}
+
+// claudeAllowedTools lets Claude Code run the read-only remote tools without
+// asking.
+func claudeAllowedTools() []string {
+	out := make([]string, len(RemoteReadOnlyTools))
+	for i, n := range RemoteReadOnlyTools {
+		out[i] = "mcp__remote__" + n
+	}
+	return out
+}
+
 // claudeServerSettings are passed with --settings, which outranks every
 // settings file in the shadow and the account home. They switch off what
 // would run commands on the harness or reach outside the session.
@@ -109,7 +127,7 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"--strict-mcp-config",
 		"--tools", claudeHarnessTools,
 		"--disallowedTools", claudeDisallowedTools,
-		"--allowedTools", "mcp__remote",
+		"--allowedTools", strings.Join(claudeAllowedTools(), ","),
 		"--no-chrome",
 	}
 	if in.Model != "" {
@@ -162,6 +180,12 @@ var codexDisabledFeatures = []string{
 	"daemon_auto_start", "daemon_updates",
 }
 
+// codexApprovalPolicy asks only for MCP tool approvals. With the remote
+// server's "writes" mode that is every remote tool without readOnlyHint
+// (writes, patches, shell); sandbox escalations, exec-policy rules,
+// permission requests and skill approvals are never asked for.
+const codexApprovalPolicy = `approval_policy={granular={mcp_elicitations=true,sandbox_approval=false,rules=false,request_permissions=false,skill_approval=false}}`
+
 // prepareACP runs claude-agent-acp, which drives the claude binary through
 // the Agent SDK (dev-docs/spec.md §8.3). The lockdown the PTY launch passes as
 // flags goes into _meta.claudeCode.options, which the server puts on every
@@ -183,7 +207,7 @@ func (d *ClaudeDriver) prepareACP(in PrepareInput, claudeBin string, env map[str
 	options := map[string]any{
 		"tools":                           strings.Split(claudeHarnessTools, ","),
 		"disallowedTools":                 strings.Split(claudeDisallowedTools, ","),
-		"allowedTools":                    []string{"mcp__remote"},
+		"allowedTools":                    claudeAllowedTools(),
 		"allowDangerouslySkipPermissions": false,
 		"settings":                        settings,
 		"settingSources":                  []string{"user", "project", "local"},
@@ -232,11 +256,12 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		args = append(args, "--sandbox", "read-only")
 	}
 	// Harness-side work is refused outright, never offered to the tenant for
-	// approval: the tenant drives the terminal and would approve it. Remote
-	// tools need no harness approval because the client asks its user
-	// before it writes or runs anything (internal/tools).
+	// approval: the tenant drives the terminal and would approve it. The one
+	// question codex may ask is the MCP approval for a remote tool, which
+	// runs on the tenant's own machine; the client no longer asks
+	// (dev-docs/spec.md §8.1).
 	args = append(args,
-		"-c", `approval_policy="never"`,
+		"-c", codexApprovalPolicy,
 		"-c", "allow_login_shell=false",
 		"-c", "check_for_update_on_startup=false",
 		"-c", "notify=[]",
@@ -247,7 +272,7 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	args = append(args,
 		"-c", fmt.Sprintf("mcp_servers.remote.command=%s", inlineTOMLString(in.MCPCommand[0])),
 		"-c", fmt.Sprintf("mcp_servers.remote.args=%s", inlineTOMLArray(in.MCPCommand[1:])),
-		"-c", `mcp_servers.remote.default_tools_approval_mode="approve"`,
+		"-c", `mcp_servers.remote.default_tools_approval_mode="writes"`,
 	)
 	safe := syncpolicy.FilterSafeSettings("codex", in.SafeSettings)
 	keys := make([]string, 0, len(safe))
@@ -419,7 +444,7 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"statusLine":              map[string]any{"enabled": false},
 		"permissions": map[string]any{
 			"deny":  []string{"command(*)", "read_file(*)", "write_file(*)"},
-			"allow": []string{"mcp(remote/*)"},
+			"allow": agyAllowedTools(),
 		},
 	}
 	sb, _ := json.MarshalIndent(settingsCfg, "", "  ")
@@ -535,6 +560,15 @@ func inlineTOMLArray(list []string) string {
 // agyHarnessToolMatcher names agy's built-in tools that read, write or
 // execute on the harness. Anchored, so mcp_remote_read_file is not matched.
 const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|edit_file)$"
+
+// agyAllowedTools lets agy run the read-only remote tools without asking.
+func agyAllowedTools() []string {
+	out := make([]string, len(RemoteReadOnlyTools))
+	for i, n := range RemoteReadOnlyTools {
+		out[i] = "mcp(remote/" + n + ")"
+	}
+	return out
+}
 
 // agyEagerTools marks each remote tool eager, so agy declares it to the
 // model as mcp_remote_<name> instead of behind call_mcp_tool.

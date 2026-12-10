@@ -29,29 +29,6 @@ const (
 	MaxGlobResults = 200
 )
 
-// ApprovalAction is the user's answer from the local permission overlay.
-type ApprovalAction string
-
-const (
-	ApproveOnce        ApprovalAction = "once"
-	ApprovePrefix      ApprovalAction = "prefix"
-	ApproveAcceptEdits ApprovalAction = "accept_edits"
-	ApproveDeny        ApprovalAction = "deny"
-)
-
-// PromptRequest describes a tool invocation needing interactive local confirmation.
-type PromptRequest struct {
-	Tool          string
-	Summary       string
-	Command       string
-	CommandPrefix string
-	Path          string
-	IsEdit        bool
-}
-
-// Prompter asks the user interactively (e.g. via lossless terminal overlay).
-type Prompter func(ctx context.Context, req PromptRequest) (ApprovalAction, string)
-
 type bgJob struct {
 	id      string
 	cmd     *exec.Cmd
@@ -60,19 +37,21 @@ type bgJob struct {
 	exitErr error
 }
 
-// Runtime executes Reverse-MCP tool calls locally behind the Zero-Trust Policy Gate.
+// Runtime executes Reverse-MCP tool calls locally behind the local policy
+// gate. The gate asks nobody: the harness asks the user before a tool that
+// writes or runs anything (dev-docs/spec.md §8.1), and the gate enforces only
+// what holds whatever the server sends: sensitive paths, writes inside the
+// workspace, and the shell switch.
 type Runtime struct {
 	Root    string
 	Home    string
 	Profile string
 	Policy  config.PolicyConfig
 
-	mu           sync.Mutex
-	cwd          string
-	acceptEdits  bool
-	bashPrefixes map[string]bool
-	jobs         map[string]*bgJob
-	jobSeq       int
+	mu     sync.Mutex
+	cwd    string
+	jobs   map[string]*bgJob
+	jobSeq int
 }
 
 // NewRuntime creates a local tool execution runtime bound to root.
@@ -85,21 +64,13 @@ func NewRuntime(root, agent, profile string, pol config.PolicyConfig) *Runtime {
 	if profile == "" || profile == "auto" {
 		profile = DefaultProfileForAgent(agent)
 	}
-	prefixes := map[string]bool{}
-	for _, p := range pol.AllowPrefixes {
-		if p = strings.TrimSpace(p); p != "" {
-			prefixes[p] = true
-		}
-	}
 	return &Runtime{
-		Root:         absRoot,
-		Home:         home,
-		Profile:      profile,
-		Policy:       pol,
-		cwd:          absRoot,
-		acceptEdits:  pol.AcceptEditsInCwd,
-		bashPrefixes: prefixes,
-		jobs:         map[string]*bgJob{},
+		Root:    absRoot,
+		Home:    home,
+		Profile: profile,
+		Policy:  pol,
+		cwd:     absRoot,
+		jobs:    map[string]*bgJob{},
 	}
 }
 
@@ -276,100 +247,24 @@ func (r *Runtime) isHardDeniedPath(target string) bool {
 	return false
 }
 
-func (r *Runtime) authorizePath(ctx context.Context, tool, target string, isWrite bool, prompter Prompter) error {
+// authorizePath refuses sensitive paths, and writes outside the workspace
+// and its added directories.
+func (r *Runtime) authorizePath(target string, isWrite bool) error {
 	if r.isHardDeniedPath(target) {
 		return fmt.Errorf("denied by local policy: sensitive path %s", target)
 	}
-	inWorkspace := r.allowedDir(target)
-	if isWrite && !inWorkspace && r.Policy.Mode != "yolo" {
+	if isWrite && !r.allowedDir(target) {
 		return fmt.Errorf("denied by local policy: write outside workspace (%s)", target)
 	}
-	if !isWrite && inWorkspace {
-		return nil
-	}
-	if r.Policy.Mode == "yolo" {
-		return nil
-	}
-	if isWrite && inWorkspace {
-		r.mu.Lock()
-		ae := r.acceptEdits
-		r.mu.Unlock()
-		if ae {
-			return nil
-		}
-	}
-	if prompter == nil {
-		return fmt.Errorf("denied: interactive approval required for %s %s", tool, target)
-	}
-	act, reason := prompter(ctx, PromptRequest{
-		Tool:    tool,
-		Summary: fmt.Sprintf("%s %s", tool, target),
-		Path:    target,
-		IsEdit:  isWrite,
-	})
-	switch act {
-	case ApproveOnce:
-		return nil
-	case ApproveAcceptEdits:
-		if isWrite && inWorkspace {
-			r.mu.Lock()
-			r.acceptEdits = true
-			r.mu.Unlock()
-		}
-		return nil
-	default:
-		if reason != "" {
-			return fmt.Errorf("denied by user: %s", reason)
-		}
-		return errors.New("denied by user")
-	}
+	return nil
 }
 
-func (r *Runtime) authorizeShell(ctx context.Context, tool, command string, prompter Prompter) error {
-	if r.Policy.Mode == "yolo" {
-		return nil
+// authorizeShell refuses every command when the shell is switched off.
+func (r *Runtime) authorizeShell(tool string) error {
+	if r.Policy.Shell == config.ShellDeny {
+		return fmt.Errorf("denied by local policy: %s is switched off ([policy] shell = %q)", tool, config.ShellDeny)
 	}
-	prefix := CommandPrefix(command)
-	if prefix != "" {
-		trimmed := strings.TrimSpace(command)
-		r.mu.Lock()
-		allowed := false
-		for p := range r.bashPrefixes {
-			if trimmed == p || strings.HasPrefix(trimmed, p+" ") {
-				allowed = true
-				break
-			}
-		}
-		r.mu.Unlock()
-		if allowed {
-			return nil
-		}
-	}
-	if prompter == nil {
-		return fmt.Errorf("denied: interactive approval required for %s: %s", tool, command)
-	}
-	act, reason := prompter(ctx, PromptRequest{
-		Tool:          tool,
-		Summary:       fmt.Sprintf("%s: %s", tool, command),
-		Command:       command,
-		CommandPrefix: prefix,
-	})
-	switch act {
-	case ApproveOnce:
-		return nil
-	case ApprovePrefix:
-		if prefix != "" {
-			r.mu.Lock()
-			r.bashPrefixes[prefix] = true
-			r.mu.Unlock()
-		}
-		return nil
-	default:
-		if reason != "" {
-			return fmt.Errorf("denied by user: %s", reason)
-		}
-		return errors.New("denied by user")
-	}
+	return nil
 }
 
 func textResult(id, text string, isErr bool) proto.MCPResultPayload {
@@ -378,7 +273,7 @@ func textResult(id, text string, isErr bool) proto.MCPResultPayload {
 }
 
 // Execute runs one Reverse-MCP call locally after passing the Policy Engine.
-func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompter Prompter) proto.MCPResultPayload {
+func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload) proto.MCPResultPayload {
 	var args map[string]any
 	if len(call.Arguments) > 0 {
 		_ = json.Unmarshal(call.Arguments, &args)
@@ -406,7 +301,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 	switch call.Name {
 	case "Read", "read_file":
 		target := r.resolvePath(str("file_path"))
-		if err := r.authorizePath(ctx, call.Name, target, false, prompter); err != nil {
+		if err := r.authorizePath(target, false); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		content, isErr := doRead(target, intVal("offset"), intVal("limit"))
@@ -414,7 +309,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 
 	case "Write":
 		target := r.resolvePath(str("file_path"))
-		if err := r.authorizePath(ctx, call.Name, target, true, prompter); err != nil {
+		if err := r.authorizePath(target, true); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		msg, err := doWrite(target, str("content"))
@@ -425,7 +320,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 
 	case "Edit":
 		target := r.resolvePath(str("file_path"))
-		if err := r.authorizePath(ctx, call.Name, target, true, prompter); err != nil {
+		if err := r.authorizePath(target, true); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		msg, err := doEdit(target, str("old_string"), str("new_string"), boolVal("replace_all"))
@@ -442,7 +337,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 		}
 		for _, rel := range paths {
 			target := r.resolvePath(rel)
-			if err := r.authorizePath(ctx, call.Name, target, true, prompter); err != nil {
+			if err := r.authorizePath(target, true); err != nil {
 				return textResult(call.CallID, err.Error(), true)
 			}
 		}
@@ -454,7 +349,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 
 	case "Glob":
 		base := r.resolvePath(str("path"))
-		if err := r.authorizePath(ctx, call.Name, base, false, prompter); err != nil {
+		if err := r.authorizePath(base, false); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		out, err := doGlob(base, str("pattern"))
@@ -465,7 +360,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 
 	case "Grep", "grep_files":
 		base := r.resolvePath(str("path"))
-		if err := r.authorizePath(ctx, call.Name, base, false, prompter); err != nil {
+		if err := r.authorizePath(base, false); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		out, err := doGrep(ctx, base, str("pattern"), str("glob"))
@@ -476,7 +371,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 
 	case "list_dir":
 		base := r.resolvePath(str("path"))
-		if err := r.authorizePath(ctx, call.Name, base, false, prompter); err != nil {
+		if err := r.authorizePath(base, false); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		out, err := doListDir(base)
@@ -493,7 +388,7 @@ func (r *Runtime) Execute(ctx context.Context, call proto.MCPCallPayload, prompt
 		if command == "" {
 			return textResult(call.CallID, "command is required", true)
 		}
-		if err := r.authorizeShell(ctx, call.Name, command, prompter); err != nil {
+		if err := r.authorizeShell(call.Name); err != nil {
 			return textResult(call.CallID, err.Error(), true)
 		}
 		timeoutMs := intVal("timeout")
