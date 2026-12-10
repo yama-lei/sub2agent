@@ -181,6 +181,8 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols, "rows": rows})
 		}
 	}
+	screen := NewScreen(opts.Out)
+	screen.EnablePrediction(cfg.Terminal.Predict, int(cols), int(rows))
 
 	// Dial server WSS with Bearer token.
 	hdr := http.Header{}
@@ -389,6 +391,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			cols, rows = uint16(c), uint16(r)
 			resizeMu.Unlock()
 			if changed {
+				screen.Resize(c, r)
 				_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": uint16(c), "rows": uint16(r)})
 			}
 		})
@@ -416,6 +419,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 					continue
 				}
 				chunk = RewriteBracketedPaste(chunk, stageFile)
+				screen.KeyTyped(chunk)
 				_ = sendEnv(proto.FramePTYIn, "", map[string]string{
 					"data_b64": base64.StdEncoding.EncodeToString(chunk),
 				})
@@ -436,7 +440,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if json.Unmarshal(env.Payload, &p) == nil {
 				if data, err := base64.StdEncoding.DecodeString(p.DataB64); err == nil {
 					modes.observe(data)
-					_, _ = opts.Out.Write(data)
+					screen.WritePTY(data)
 				}
 			}
 
@@ -530,7 +534,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			return 1, ctx.Err()
 		}
 		reconnecting.Store(true)
-		writeStatus(opts.Out, "connection lost, reconnecting (Ctrl+C gives up)")
+		screen.Status("connection lost, reconnecting (Ctrl+C gives up)")
 		nc, nw, rerr := reconnect(ctx, every, giveUp, func() (*websocket.Conn, proto.WelcomePayload, error) {
 			h := hello
 			h.SessionID = sessionID
@@ -547,7 +551,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		}
 		c = nc
 		unpublish = publish(c)
-		writeStatus(opts.Out, "reconnected")
+		screen.Status("reconnected")
 		if nw.Gap {
 			addNotice("some output was lost while disconnected; the screen was redrawn")
 		}
