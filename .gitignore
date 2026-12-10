@@ -1,6 +1,5 @@
 bin/
 dist/
-dev-docs/
 *.log
 *.db
 .DS_Store
