@@ -84,8 +84,10 @@ jobs:
           fi
 
   # npm trusted publishing: npm checks this workflow's OIDC token, so no npm
-  # token is stored anywhere. Each package must name this repository and
-  # release.yml as its trusted publisher on npmjs.com.
+  # token is stored anywhere. Each package must name this repository,
+  # release.yml and the environment "npm" as its trusted publisher on
+  # npmjs.com; npm offers that only once a package exists, so the first
+  # release is published by hand with the same script (README: Releasing).
   npm:
     needs: [meta, ci]
     runs-on: ubuntu-latest
@@ -94,27 +96,21 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1 && npm --version
       - uses: actions/download-artifact@v8
         with:
           name: dist
       - run: tar -xf dist.tar
       - name: publish
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
-          DIST_TAG: ${{ needs.meta.outputs.prerelease == 'true' && 'next' || 'latest' }}
-        run: |
-          set -euo pipefail
-          while read -r dir; do
-            name=$(node -p "require('./dist/npm/$dir/package.json').name")
-            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
-              echo "$name@$VERSION is already published"; continue
-            fi
-            (cd "dist/npm/$dir" && npm publish --access public --provenance --tag "$DIST_TAG")
-          done < dist/npm/publish-order.txt
+        run: scripts/npm-publish.sh dist/npm "${{ needs.meta.outputs.prerelease == 'true' && 'next' || 'latest' }}"
 
   image:
     needs: [meta, ci]

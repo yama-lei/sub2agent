@@ -72,6 +72,7 @@ for (const p of PLATFORMS) {
     files: ["bin"],
     preferUnplugged: true,
   });
+  copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
   writeFileSync(join(dir, "README.md"), `# ${name}\n\nThe native sub2agent client for ${p.os} ${p.cpu}. Install [\`sub2agent\`](https://www.npmjs.com/package/sub2agent) instead; it picks this package for you.\n`);
   optional[name] = version;
 }
@@ -79,12 +80,14 @@ for (const p of PLATFORMS) {
 const main = join(values.out, "sub2agent");
 cpSync(join(here, "sub2agent"), main, { recursive: true });
 copyFileSync(join(root, "README.md"), join(main, "README.md"));
+copyFileSync(join(root, "LICENSE"), join(main, "LICENSE"));
 writeJSON(join(main, "package.json"), { ...base, version, optionalDependencies: optional });
 
 const alias = join(values.out, "sub2agent-cli");
 cpSync(join(here, "sub2agent-cli"), alias, { recursive: true });
 const aliasPkg = readJSON(join(here, "sub2agent-cli", "package.json"));
 writeJSON(join(alias, "package.json"), { ...aliasPkg, version, dependencies: { sub2agent: version } });
+copyFileSync(join(root, "LICENSE"), join(alias, "LICENSE"));
 
 // Publish order: platforms first, so the main package never points at a
 // version npm does not have yet; the alias last.

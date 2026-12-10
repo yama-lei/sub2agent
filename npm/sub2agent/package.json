@@ -2,7 +2,7 @@
   "name": "sub2agent",
   "version": "0.0.0",
   "description": "Run Claude Code, Codex and other coding agents on a shared sub2agentd server, with tools executing on your machine",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "homepage": "https://github.com/yama-lei/sub2agent",
   "repository": { "type": "git", "url": "git+https://github.com/yama-lei/sub2agent.git", "directory": "npm/sub2agent" },
   "bin": { "sub": "bin/sub.js", "sub2agent": "bin/sub2agent.js" },

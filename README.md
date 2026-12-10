@@ -25,6 +25,16 @@ Every release on GitHub carries the same binaries with a `SHA256SUMS` file and b
 
 Tag a commit on `main` with `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds every binary once (`make dist`), tests them on Linux, macOS and Windows, and publishes the same files to the GitHub Release, npm and ghcr.io. A tag such as `v0.2.0-rc.1` makes a pre-release, published on npm under the `next` dist-tag.
 
+The first npm release is published by hand, because npm trusts a workflow only for packages that already exist:
+
+```sh
+npm login                                  # an account that owns the npm org "sub2agent"
+make dist VERSION=0.1.0
+scripts/npm-publish.sh dist/npm            # skips whatever is already published
+```
+
+Then, for each of the eight packages (`sub2agent`, `sub2agent-cli` and `@sub2agent/{darwin,linux,win32}-{arm64,x64}`), open **Settings → Trusted publishing** on npmjs.com and add GitHub Actions with repository `yama-lei/sub2agent`, workflow `release.yml` and environment `npm`. Also create the `npm` environment under the GitHub repository's **Settings → Environments**. After that, push the tag `v0.1.0`: the release workflow skips the npm packages that already exist and publishes everything else; every later tag publishes to npm by itself.
+
 ## 文档
 
 [在线文档](https://yama-lei.github.io/sub2agent/)
