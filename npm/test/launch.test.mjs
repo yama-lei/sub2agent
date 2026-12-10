@@ -14,6 +14,17 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const unix = process.platform !== "win32";
 
+test("both npm packages include the entry points declared in their manifests", () => {
+  for (const name of ["sub2agent", "sub2agent-cli"]) {
+    const dir = join(here, "..", name);
+    const { bin } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+    for (const command of ["sub", "sub2agent"]) {
+      assert.ok(bin[command], `${name} must declare ${command}`);
+      assert.match(readFileSync(join(dir, bin[command]), "utf8"), /^#!\/usr\/bin\/env node\r?\n/);
+    }
+  }
+});
+
 // The stand-in: records its argv and SUB2AGENT_PROG, reports signals it gets.
 const STUB = `#!/bin/sh
 echo "prog=$SUB2AGENT_PROG args=$*" > "$STUB_LOG"
