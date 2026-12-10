@@ -3,6 +3,7 @@ package client
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,17 @@ import (
 // and swallowed it. Once Run returns, the terminal's input must belong to
 // whoever reads it next.
 func TestSessionEndLeavesNextKeystrokeOnTerminal(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	if errors.Is(err, pty.ErrUnsupported) {
+		t.Skip("requires a PTY to exercise cooked terminal input")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	go io.Copy(io.Discard, ptmx)
+
 	t.Setenv("HOME", t.TempDir())
 	up := websocket.Upgrader{}
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,14 +61,6 @@ func TestSessionEndLeavesNextKeystrokeOnTerminal(t *testing.T) {
 	saved := websocket.DefaultDialer
 	websocket.DefaultDialer = &websocket.Dialer{TLSClientConfig: ts.Client().Transport.(*http.Transport).TLSClientConfig}
 	defer func() { websocket.DefaultDialer = saved }()
-
-	ptmx, tty, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ptmx.Close()
-	defer tty.Close()
-	go io.Copy(io.Discard, ptmx)
 
 	cfg := config.DefaultClient()
 	cfg.Server = "wss" + strings.TrimPrefix(ts.URL, "https")
