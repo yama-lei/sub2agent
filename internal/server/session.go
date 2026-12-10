@@ -136,6 +136,11 @@ func (g *Gateway) Close() {
 	g.sessions = map[string]*Session{}
 	g.mu.Unlock()
 	for _, s := range list {
+		s.mu.Lock()
+		if s.endNote == "" {
+			s.endNote = controlplane.EndRestart
+		}
+		s.mu.Unlock()
 		s.Shutdown(controlplane.ReleaseNormal)
 	}
 }
@@ -327,6 +332,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.sessions[sessID] = sess
 	g.mu.Unlock()
+	g.recordStart(sess, hello.Cwd)
 
 	sess.Attach(conn, 0, true, false)
 }
@@ -378,6 +384,8 @@ type Session struct {
 	closed      bool
 	exitCode    int
 	exited      bool
+	startedAt   time.Time
+	endNote     string        // why it ended, when not its own doing (controlplane.End*)
 	procDone    chan struct{} // closed once cmd.Wait has returned
 
 	ts          *transcripts  // transcript sync
@@ -415,6 +423,7 @@ func (g *Gateway) startSession(
 		clipWaiters: map[string]chan shim.ClipResult{},
 		ts:          ts,
 		firstAttach: make(chan struct{}),
+		startedAt:   time.Now(),
 	}
 
 	if err := sandbox.SeedAccountHome(accountHome, shadowDir, lease.ConfigDir, hello.Agent, lease.Credentials, lease.Env); err != nil {
@@ -638,6 +647,15 @@ func (s *Session) waitProcessLoop() {
 	s.exited = true
 	s.exitCode = code
 	s.mu.Unlock()
+
+	// A CLI can exit before its client is attached. Shutting down then would
+	// drop a client that never saw the session end: let it attach first, so
+	// the spooled output and the close frame reach it.
+	select {
+	case <-s.firstAttach:
+	case <-s.ctx.Done():
+	case <-time.After(10 * time.Second):
+	}
 
 	env, _ := proto.NewEnvelope(proto.FrameClose, 0, 0, "", map[string]any{
 		"reason":    "process_exited",
@@ -995,8 +1013,9 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	}
 	conn := s.conn
 	s.conn = nil
-	exited := s.exited
+	exited, exitCode, note := s.exited, s.exitCode, s.endNote
 	s.mu.Unlock()
+	s.recordEnd(reason, exited, exitCode, note)
 
 	s.cancel()
 	s.gw.mu.Lock()

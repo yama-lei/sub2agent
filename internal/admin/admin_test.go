@@ -24,6 +24,7 @@ type portal struct {
 	t     *testing.T
 	srv   *httptest.Server
 	store *controlplane.SQLiteProvider
+	api   *Server
 	c     *http.Client
 }
 
@@ -42,10 +43,12 @@ func newPortal(t *testing.T) (*portal, string, string) {
 	setLogin(t, store, adminID, "root@example.com", rootPW, false)
 	aliceID, userKey, _ := store.CreateUser(ctx, "alice", []string{"claude"}, 0)
 	setLogin(t, store, aliceID, "alice@example.com", alicePW, false)
-	srv := httptest.NewServer(New(store, signin.New(store)).Handler())
+	api := New(store, signin.New(store))
+	api.Info.Agents = []string{"claude", "codex"}
+	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
-	return &portal{t: t, srv: srv, store: store, c: &http.Client{Jar: jar}}, adminKey, userKey
+	return &portal{t: t, srv: srv, store: store, api: api, c: &http.Client{Jar: jar}}, adminKey, userKey
 }
 
 const (

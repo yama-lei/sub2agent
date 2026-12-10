@@ -29,7 +29,7 @@ type credRig struct {
 
 // newCredRig starts a gateway whose only account carries one credential
 // file and whose CLI is the given shell script.
-func newCredRig(t *testing.T, script string, ttl time.Duration) *credRig {
+func newCredRig(t *testing.T, script string, ttl time.Duration, wrap ...func(*controlplane.SQLiteProvider) controlplane.Provider) *credRig {
 	t.Helper()
 	tmp := t.TempDir()
 	cli := filepath.Join(tmp, "fake-agent.sh")
@@ -66,7 +66,11 @@ func newCredRig(t *testing.T, script string, ttl time.Duration) *credRig {
 	cfg := config.DefaultServer()
 	cfg.Sandbox.Engine = "none"
 	cfg.Binaries["fakeagent"] = cli
-	gw, err := server.NewGateway(cfg, cp)
+	var prov controlplane.Provider = cp
+	for _, w := range wrap {
+		prov = w(cp)
+	}
+	gw, err := server.NewGateway(cfg, prov)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,4 +185,37 @@ func TestLongSessionKeepsItsLease(t *testing.T) {
 		t.Errorf("unexpected: %v", err)
 	}
 	<-done
+}
+
+// slowStart delays recording a session's start, which sits between the CLI
+// starting and the client being attached.
+type slowStart struct{ *controlplane.SQLiteProvider }
+
+func (s slowStart) RecordSessionStart(ctx context.Context, in controlplane.SessionStart) error {
+	time.Sleep(300 * time.Millisecond)
+	return s.SQLiteProvider.RecordSessionStart(ctx, in)
+}
+
+// TestCLIExitingBeforeAttachStillReachesTheClient pins a flaky
+// TestRefreshedTokenSurvivesSession: a CLI that exits before the gateway
+// attaches the client shut the session down first, so the client lost a
+// connection it never saw end, reconnected into "gone", and exited 1
+// instead of with the CLI's code and output.
+func TestCLIExitingBeforeAttachStillReachesTheClient(t *testing.T) {
+	r := newCredRig(t, "echo quick-exit; exit 3", 0, func(p *controlplane.SQLiteProvider) controlplane.Provider { return slowStart{p} })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cfg := config.DefaultClient()
+	cfg.Server, cfg.Token = r.wsURL, r.key
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	var out bytes.Buffer
+	code, err := client.Run(ctx, cfg, client.RunOptions{Agent: "fakeagent", Cwd: t.TempDir(), In: pr, Out: &out})
+	if err != nil || code != 3 || !strings.Contains(out.String(), "quick-exit") {
+		t.Fatalf("want exit 3 with the CLI's output, got code=%d err=%v out=%q", code, err, out.String())
+	}
 }
