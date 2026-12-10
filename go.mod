@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/bubbletea v1.1.2
 	github.com/charmbracelet/lipgloss v0.13.1
 	github.com/creack/pty v1.1.24
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/muesli/cancelreader v0.2.2
 	golang.org/x/crypto v0.28.0
 	golang.org/x/net v0.30.0
