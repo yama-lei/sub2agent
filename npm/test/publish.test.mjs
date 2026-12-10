@@ -54,7 +54,7 @@ test("TestNpmPackagesAreMITAndShipTheLicense", () => {
 const FAKE_NPM = `#!/bin/sh
 case "$1" in
   view) grep -qxF "$2" "$PUBLISHED" && { echo "\${2##*@}"; exit 0; }; exit 1 ;;
-  publish) echo "$(basename "$PWD") $*" >> "$NPM_LOG"; exit 0 ;;
+  publish) read -r answer || answer=none; echo "$(basename "$PWD") $* <$answer" >> "$NPM_LOG"; exit 0 ;;
 esac
 exit 3
 `;
@@ -75,6 +75,7 @@ function runPublish(env, ...args) {
       ...(env.GITHUB_ACTIONS ? { GITHUB_ACTIONS: "true" } : {}),
     },
     encoding: "utf8",
+    input: env.input,
   });
   return readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
 }
@@ -89,7 +90,7 @@ test("TestFirstNpmPublishRunsFromAMaintainerMachine", { skip: !unix }, () => {
     "sub2agent", "sub2agent-cli",
   ]);
   for (const c of calls) {
-    assert.match(c, / publish --access public --tag latest$/);
+    assert.match(c, / publish --access public --tag latest </);
   }
 });
 
@@ -101,6 +102,16 @@ test("TestNpmPublishInActionsAddsProvenanceAndSkipsPublished", { skip: !unix }, 
   assert.equal(calls.length, 6);
   assert.equal(calls[0].split(" ")[0], "linux-arm64");
   for (const c of calls) {
-    assert.match(c, / publish --access public --tag next --provenance$/);
+    assert.match(c, / publish --access public --tag next --provenance </);
   }
+});
+
+// npm asks the maintainer for a one-time password on its stdin. The loop
+// once fed publish-order.txt to stdin, so npm read a package name instead,
+// failed with EOTP, and the loop skipped the package that was swallowed.
+test("TestNpmPublishLeavesStdinToTheMaintainer", { skip: !unix }, () => {
+  const answers = Array.from({ length: 8 }, (_, i) => `otp${i}`);
+  const calls = runPublish({ input: answers.join("\n") + "\n" });
+  assert.equal(calls.length, 8);
+  calls.forEach((c, i) => assert.ok(c.endsWith(`<otp${i}`), c));
 });

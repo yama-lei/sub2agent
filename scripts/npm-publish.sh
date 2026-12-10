@@ -19,7 +19,9 @@ order="$dir/publish-order.txt"
 provenance=
 [ "${GITHUB_ACTIONS:-}" = true ] && provenance=--provenance
 
-while read -r pkg; do
+# The list comes in on fd 3: stdin stays the terminal, where npm asks for
+# the one-time password of an account with two-factor authentication.
+while read -r pkg <&3; do
   [ -n "$pkg" ] || continue
   json="$dir/$pkg/package.json"
   name=$(sed -n 's/^  "name": "\(.*\)",$/\1/p' "$json")
@@ -31,4 +33,4 @@ while read -r pkg; do
   fi
   echo "publishing $name@$version ($tag)"
   (cd "$dir/$pkg" && npm publish --access public --tag "$tag" $provenance)
-done < "$order"
+done 3< "$order"
