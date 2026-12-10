@@ -82,12 +82,39 @@ func LoadClient(path string) (ClientConfig, error) {
 	if v := os.Getenv("SUB2AGENT_TOKEN"); v != "" {
 		cfg.Token = v
 	}
+	if err := ValidateClient(cfg); err != nil {
+		return cfg, fmt.Errorf("client config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// ValidateClient checks the settings whose bad values must never be read
+// as a default: the loader and every writer (UpdateClient, the launcher)
+// use it, so a value that would not load is never written.
+func ValidateClient(cfg ClientConfig) error {
+	switch cfg.Policy.Shell {
+	case ShellAllow, ShellDeny:
+	default:
+		return fmt.Errorf("[policy] shell = %q: want %q or %q", cfg.Policy.Shell, ShellAllow, ShellDeny)
+	}
 	switch cfg.Terminal.Predict {
 	case PredictAdaptive, PredictAlways, PredictNever:
 	default:
-		return cfg, fmt.Errorf("client config %s: terminal.predict = %q, want \"adaptive\", \"always\" or \"never\"", path, cfg.Terminal.Predict)
+		return fmt.Errorf("terminal.predict = %q, want \"adaptive\", \"always\" or \"never\"", cfg.Terminal.Predict)
 	}
-	return cfg, nil
+	return nil
+}
+
+// ValidKeepalive checks a keepalive setting before it is written: empty
+// (the 20s default) or a positive Go duration such as "20s".
+func ValidKeepalive(s string) error {
+	if s == "" {
+		return nil
+	}
+	if d, err := time.ParseDuration(s); err != nil || d <= 0 {
+		return fmt.Errorf("keepalive = %q: want a positive duration such as \"20s\"", s)
+	}
+	return nil
 }
 
 // WriteDefaultClient writes a 0600 client config.toml, replacing any there.
@@ -119,16 +146,30 @@ func WriteDefaultClient(path string, cfg ClientConfig) error {
 // at path it starts from the defaults. SUB2AGENT_SERVER and
 // SUB2AGENT_TOKEN are not read: what is written is what the file holds.
 func UpdateClient(path string, change func(*ClientConfig)) error {
-	cfg := DefaultClient()
-	if _, err := os.Stat(path); err == nil {
-		if err := decodeClient(path, &cfg); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
+	cfg, err := ReadClientFile(path)
+	if err != nil {
 		return err
 	}
 	change(&cfg)
+	if err := ValidateClient(cfg); err != nil {
+		return fmt.Errorf("client config %s: %w", path, err)
+	}
 	return WriteDefaultClient(path, cfg)
+}
+
+// ReadClientFile reads the client config at path over the defaults, as
+// UpdateClient does: SUB2AGENT_SERVER and SUB2AGENT_TOKEN are not applied,
+// so it is what the file holds. No file at path: the defaults.
+func ReadClientFile(path string) (ClientConfig, error) {
+	cfg := DefaultClient()
+	if _, err := os.Stat(path); err == nil {
+		if err := decodeClient(path, &cfg); err != nil {
+			return cfg, err
+		}
+	} else if !os.IsNotExist(err) {
+		return cfg, err
+	}
+	return cfg, nil
 }
 
 // decodeClient reads a client config file over cfg and checks the policy:
@@ -138,10 +179,8 @@ func decodeClient(path string, cfg *ClientConfig) error {
 	if err := decodeStrict(path, cfg); err != nil {
 		return fmt.Errorf("decode client config %s: %w", path, err)
 	}
-	switch cfg.Policy.Shell {
-	case ShellAllow, ShellDeny:
-	default:
-		return fmt.Errorf("client config %s: [policy] shell = %q: want %q or %q", path, cfg.Policy.Shell, ShellAllow, ShellDeny)
+	if err := ValidateClient(*cfg); err != nil {
+		return fmt.Errorf("client config %s: %w", path, err)
 	}
 	cfg.Policy.Mode, cfg.Policy.AcceptEditsInCwd, cfg.Policy.AllowPrefixes = "", false, nil
 	return nil

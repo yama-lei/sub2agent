@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/muesli/cancelreader"
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/proto"
@@ -393,10 +394,34 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	giveUp := make(chan struct{}, 1)
 
 	// Forward stdin -> pty_in (with bracketed-paste attachment staging).
+	// The read is cancelled when Run returns: a goroutine left blocked in
+	// Read would swallow the next key typed into whatever reads the
+	// terminal after the session (the launcher, §3.6).
+	in := opts.In
+	readerDone := make(chan struct{})
+	if f, ok := opts.In.(*os.File); ok {
+		if cr, err := cancelreader.NewReader(f); err == nil {
+			in = cr
+			// Close only once the reader has left Read: closing under a
+			// Read in progress races. A reader that cannot be cancelled
+			// (Cancel false), or one still busy after a second, is left to finish
+			// on its own.
+			defer func() {
+				if cr.Cancel() {
+					select {
+					case <-readerDone:
+						_ = cr.Close()
+					case <-time.After(time.Second): // stuck sending: leave it
+					}
+				}
+			}()
+		}
+	}
 	go func() {
+		defer close(readerDone)
 		buf := make([]byte, 8192)
 		for {
-			n, err := opts.In.Read(buf)
+			n, err := in.Read(buf)
 			if n > 0 {
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])

@@ -111,7 +111,8 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 	}, nil
 }
 
-// Handler returns the HTTP handler serving /healthz and /v1/session.
+// Handler returns the HTTP handler serving /healthz, /v1/session and the
+// key-authenticated account reads (/v1/transcript-key, /v1/me, /v1/usage).
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +121,8 @@ func (g *Gateway) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/session", g.handleSession)
 	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
+	mux.HandleFunc("GET "+proto.MePath, g.handleMe)
+	mux.HandleFunc("GET "+proto.UsagePath, g.handleUsage)
 	return mux
 }
 

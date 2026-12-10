@@ -361,12 +361,8 @@ func (p *SQLiteProvider) checkBudget(ctx context.Context, principal *Principal) 
 	if principal == nil || principal.DailyBudget <= 0 {
 		return nil
 	}
-	dayStart := time.Now().UTC().Truncate(24 * time.Hour).Unix()
-	var spent float64
-	if err := p.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(cost_usd), 0) FROM usage_logs WHERE user_id = ? AND created_at >= ?`,
-		principal.UserID, dayStart,
-	).Scan(&spent); err != nil {
+	spent, err := p.SpentSince(ctx, principal.UserID, DayStart(time.Now()))
+	if err != nil {
 		return err
 	}
 	if spent >= principal.DailyBudget {
