@@ -53,6 +53,12 @@ make check      # gofmt, vet, race tests, cross-compile
 make install    # into ~/.local/bin; PREFIX=/usr/local copies with sudo
 ```
 
+## Vendor API-key accounts
+
+In the admin portal, open **Accounts → Add account**, select **Codex** or **Claude Code**, and select **API key**. Use an OpenAI Platform key for Codex or a Claude Console key for Claude Code. These accounts use vendor API billing. They share the agent's pool with subscription accounts, ordered by priority.
+
+From the server CLI, pipe a key on stdin to `sub2agentd account add --agent codex --method codex-apikey --name openai-production` or `sub2agentd account add --agent claude --method claude-apikey --name anthropic-production`. Use **Replace API key** in the portal, or pass `--replace ACCOUNT_ID` in place of `--name` to update the credential for new sessions. `sub2agentd account ls` shows account IDs and methods.
+
 ## Server Sandbox
 
 `sub2agentd` runs every vendor CLI inside `bwrap` and **refuses to start** when bwrap cannot create its sandbox. There is no silent fallback.

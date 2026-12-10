@@ -707,6 +707,7 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request, userID stri
 		MaxConcurrency int    `json:"max_concurrency"`
 		Priority       int    `json:"priority"`
 		Text           string `json:"text"`
+		AccountID      string `json:"account_id"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -722,7 +723,7 @@ func (s *Server) startSignIn(w http.ResponseWriter, r *http.Request, userID stri
 		return
 	}
 	st, err := s.signin.Start(in.Agent, in.Method, signin.Options{Name: strings.TrimSpace(in.Name), ProxyURL: in.ProxyURL,
-		MaxConcurrency: in.MaxConcurrency, Priority: in.Priority, Text: in.Text})
+		MaxConcurrency: in.MaxConcurrency, Priority: in.Priority, Text: in.Text, ReplaceID: strings.TrimSpace(in.AccountID)})
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

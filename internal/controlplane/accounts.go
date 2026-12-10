@@ -16,6 +16,15 @@ import (
 // ErrAccountNotFound is an account id or name the store does not have.
 var ErrAccountNotFound = errors.New("controlplane: account not found")
 
+const (
+	MethodCodexAPIKey  = "codex-apikey"
+	MethodClaudeAPIKey = "claude-apikey"
+)
+
+func IsAPIKeyMethod(method string) bool {
+	return method == MethodCodexAPIKey || method == MethodClaudeAPIKey
+}
+
 // columns added after the first schema; each is added when missing.
 var addedColumns = []struct{ table, name, decl string }{
 	{"accounts", "env_enc", "BLOB"},
@@ -85,6 +94,7 @@ type SaveSignInParams struct {
 	ProxyURL       string // kept for a new account; an existing one keeps its own unless set
 	MaxConcurrency int
 	Priority       int
+	ReplaceID      string // replace the key on this account, preserving its pool settings
 }
 
 // SaveSignIn keeps a sign-in: the account with the same agent and
@@ -94,6 +104,9 @@ type SaveSignInParams struct {
 func (p *SQLiteProvider) SaveSignIn(ctx context.Context, in SaveSignInParams) (id string, existed bool, err error) {
 	if in.Agent == "" || in.Identity == "" {
 		return "", false, errors.New("controlplane: a sign-in needs an agent and an identity")
+	}
+	if in.ReplaceID != "" && !IsAPIKeyMethod(in.Method) {
+		return "", false, errors.New("controlplane: replacement requires an API key sign-in method")
 	}
 	if len(in.Credentials) == 0 && len(in.Env) == 0 {
 		return "", false, errors.New("controlplane: a sign-in carried no credential")
@@ -122,6 +135,26 @@ func (p *SQLiteProvider) SaveSignIn(ctx context.Context, in SaveSignInParams) (i
 	}
 	defer tx.Rollback()
 	err = tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE agent = ? AND identity = ?`, in.Agent, in.Identity).Scan(&id)
+	if in.ReplaceID != "" {
+		if err == nil && id != in.ReplaceID {
+			return "", false, errors.New("the API key already belongs to another account")
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE accounts SET identity = ?, creds_enc = ?, env_enc = ?,
+			last_error = '', cooldown_until = 0, renewed_at = ?, updated_at = ? WHERE id = ? AND agent = ? AND method = ?`,
+			in.Identity, credsEnc, envEnc, now, now, in.ReplaceID, in.Agent, in.Method)
+		if err != nil {
+			return "", false, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return "", false, err
+		} else if n == 0 {
+			return "", false, errors.New("no account matches the requested agent and API key method")
+		}
+		return in.ReplaceID, true, tx.Commit()
+	}
 	switch {
 	case err == nil:
 		existed = true
@@ -411,8 +444,8 @@ func (p *SQLiteProvider) AccountsToRenew(ctx context.Context, agents []string, b
 		return nil, nil
 	}
 	q := `SELECT id FROM accounts WHERE status = 'active' AND LENGTH(COALESCE(creds_enc, X'')) > 0
-		AND renewed_at < ? AND agent IN (?` + strings.Repeat(",?", len(agents)-1) + `) ORDER BY renewed_at`
-	args := []any{before.Unix()}
+		AND method NOT IN (?, ?) AND renewed_at < ? AND agent IN (?` + strings.Repeat(",?", len(agents)-1) + `) ORDER BY renewed_at`
+	args := []any{MethodCodexAPIKey, MethodClaudeAPIKey, before.Unix()}
 	for _, a := range agents {
 		args = append(args, a)
 	}

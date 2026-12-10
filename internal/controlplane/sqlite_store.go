@@ -103,7 +103,7 @@ type AccountSummary struct {
 	Priority       int
 	CooldownUntil  time.Time
 	LastError      string
-	Method         string // how it was signed in: device, browser, google, cli, setup-token, import, dir
+	Method         string // account sign-in method
 	Email          string
 	Plan           string
 	HasCredentials bool
@@ -372,6 +372,7 @@ func (p *SQLiteProvider) checkBudget(ctx context.Context, principal *Principal) 
 }
 
 type accountRow struct {
+	method         string
 	id             string
 	agent          string
 	configDir      string
@@ -396,7 +397,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 
 	now := time.Now()
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, agent, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
+		SELECT id, agent, method, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
 		FROM accounts
 		WHERE agent = ? AND status = 'active' AND cooldown_until <= ?
 		ORDER BY priority DESC, id ASC
@@ -409,7 +410,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 	var candidates []accountRow
 	for rows.Next() {
 		var r accountRow
-		if err := rows.Scan(&r.id, &r.agent, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority); err != nil {
+		if err := rows.Scan(&r.id, &r.agent, &r.method, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority); err != nil {
 			return nil, err
 		}
 		if slices.Contains(req.ExcludeIDs, r.id) {
@@ -509,6 +510,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 		LeaseID:     leaseID,
 		AccountID:   chosen.id,
 		Agent:       chosen.agent,
+		Method:      chosen.method,
 		ConfigDir:   chosen.configDir,
 		Credentials: creds,
 		Env:         env,

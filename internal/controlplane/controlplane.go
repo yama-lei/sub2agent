@@ -31,9 +31,10 @@ type AccountLease struct {
 	LeaseID     string
 	AccountID   string
 	Agent       string
+	Method      string
 	ConfigDir   string            // host account config dir (copied read-only/ephemerally into sandbox)
 	Credentials map[string][]byte // optional ephemeral credential files to inject into sandbox
-	Env         map[string]string // e.g. CLAUDE_CODE_OAUTH_TOKEN
+	Env         map[string]string // e.g. CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY
 	ProxyURL    string            // http://, https://, or socks5://
 	ExpiresAt   time.Time
 }

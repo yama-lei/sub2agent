@@ -115,7 +115,7 @@ func runAgyAgainstMock(t *testing.T, first func(home string) []any) *agyRun {
 			t.Fatal(err)
 		}
 	}
-	if err := SeedAccountHome(home, shadow, src, "agy", nil); err != nil {
+	if err := SeedAccountHome(home, shadow, src, "agy", nil, nil); err != nil {
 		t.Fatalf("seed home: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "canary.txt"), []byte(agyCanary), 0o600); err != nil {

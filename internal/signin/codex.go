@@ -257,7 +257,7 @@ func importCodex(raw []byte) (controlplane.SignedIn, error) {
 	}
 	if a.Tokens.RefreshToken == "" || a.Tokens.IDToken == "" {
 		if a.APIKey != "" {
-			return controlplane.SignedIn{}, errors.New("that auth.json holds an API key, not a ChatGPT sign-in")
+			return controlplane.SignedIn{}, errors.New("that auth.json holds an API key; use codex-apikey and enter the key")
 		}
 		return controlplane.SignedIn{}, errors.New("that auth.json holds no ChatGPT sign-in")
 	}
