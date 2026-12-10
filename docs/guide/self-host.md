@@ -44,3 +44,7 @@ client_dir = "./bin/clients"
 对团队开放时，用现有的 HTTPS 代理终止 TLS，把 `/admin*` 路由到门户监听器，把其余请求路由到服务监听器。保留 `/v1/session` 的 WebSocket 升级，并把 `public_url` 设为团队实际访问的 HTTPS 地址，让门户生成对应的安装和连接命令。代理配置可以参考仓库里的 [Caddy 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy)。
 
 使用容器部署时，可从仓库的 [Dockerfile](https://github.com/yama-lei/sub2agent/blob/main/Dockerfile) 和 [Compose 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/compose.yaml) 开始。维护服务时，备份 SQLite 数据库、加密主密钥和归档数据。如果用环境变量提供主密钥，请确保恢复时能提供同一把密钥。
+
+## 网络链路检查
+
+如果使用非ACP模式，对于网络延迟要求较高，建议部署在国内的服务器上。

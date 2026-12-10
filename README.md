@@ -1,6 +1,6 @@
-# sub2agent (`sub` / `sub2agentd`)
+# sub2agent (`sub` / `sub2agentd`) Agent多人共享的新尝试
 
-**Next-generation non-reverse-proxy Agent Gateway in Go.**
+以不反代的形式共享Agents订阅： Agents跑在云端，不需要担心本机环境设置；
 
 Instead of spoofing upstream HTTP APIs or replaying OAuth tokens over HTTP, `sub2agent` runs **genuine official coding CLIs** (`claude`, `codex`, `gemini`, `opencode`, `pi`, `agy`) inside isolated server sandboxes, streams their native interactive **PTY** (or structured **ACP**) over a single outbound WebSocket, executes all tools locally on the user's machine via **Reverse-MCP**, and mirrors transcripts locally for seamless native resumption.
 
@@ -71,3 +71,12 @@ From the server CLI, pipe a key on stdin to `sub2agentd account add --agent code
   ```
 - **Docker**: the host kernel must allow user namespaces, and the container needs `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`.
 - **Development only**: `[sandbox] engine = "none"` runs CLIs unisolated and logs a warning on every start and session.
+
+
+## Credits & Acknowledgements
+We draw inspiration from the following works and part of them are a component of our project:
+- [cc-remote: use remote claude code in acp mode at local](https://github.com/AkaraChen/cc-remote)
+- [acpc: an acp client](https://github.com/AkaraChen/acpc)
+- [magpie: a](https://github.com/yetone/magpie)
+
+The name and UI draws inspiration from [sub2api](https://github.com/Wei-Shaw/sub2api)

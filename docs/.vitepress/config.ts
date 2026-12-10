@@ -18,6 +18,7 @@ export default defineConfig({
       {
         text: '使用指南',
         items: [
+          { text: 'sub2agent 是什么', link: '/guide/introduction' },
           { text: '快速开始', link: '/guide/quickstart' },
           { text: '自建服务', link: '/guide/self-host' },
           { text: '工作原理与权限', link: '/guide/architecture' },

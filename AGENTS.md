@@ -9,7 +9,8 @@ Follow an **Intent → Spec → Design → Implement** workflow:
 - `dev-docs/` is local design material and never goes into git (it is in `.gitignore`). Only development conventions such as this file are versioned.
 - Every real failure (a probe that reproduces a bug, a live-run breakage, a user report, a CI flake with a root cause) is first written down as a failing regression test in the repo, and only then fixed. Name the test after the failure it pins (e.g. `TestTranscriptSubpathCannotEscapeHome`) and keep it after the fix lands.
 - Live tests against real vendor accounts live behind the `live` build tag (`go test -tags live ...`) so the default `go test ./...` stays hermetic.
-
+- When asked to developed in a new fork/worktree, create a new worktree in `.worktrees/{slug}` or claude's default positions.
+- Delete old worktrees/branch once merged into the main branch.
 ## Coding Principles
 
 - Go 1.22+, standard library first, minimal external dependencies.
