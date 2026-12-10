@@ -1,5 +1,6 @@
 # The plain-HTTP front of compose.tunnel.yaml: the tunnel terminates TLS
-# and lands here; WebSocket upgrades pass through reverse_proxy.
+# and lands here; the portal is at /, the gateway only on /v1/* and
+# /healthz. WebSocket upgrades pass through reverse_proxy.
 {
 	admin off
 	auto_https off
@@ -8,10 +9,13 @@
 	}
 }
 :8317 {
-	handle /admin* {
-		reverse_proxy sub2agentd:8444
+	handle /v1/* {
+		reverse_proxy sub2agentd:8443
+	}
+	handle /healthz {
+		reverse_proxy sub2agentd:8443
 	}
 	handle {
-		reverse_proxy sub2agentd:8443
+		reverse_proxy sub2agentd:8444
 	}
 }

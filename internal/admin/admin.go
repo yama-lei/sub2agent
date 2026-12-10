@@ -100,48 +100,54 @@ func New(store Store, m *signin.Manager) *Server {
 	return &Server{store: store, signin: m, sessions: map[string]session{}, failures: map[string][]time.Time{}}
 }
 
-// Handler serves the portal under /admin/.
+// Handler serves the portal at /, and at /admin/ for old bookmarks: both
+// serve the same page and APIs. Caddy routes everything but /v1/* and
+// /healthz here.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /admin/{$}", s.page)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusFound)
+		http.Redirect(w, r, "/", http.StatusFound)
 	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /admin/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
-	mux.HandleFunc("POST /admin/api/login", s.login)
-	mux.HandleFunc("POST /admin/api/logout", s.logout)
-	mux.HandleFunc("GET /admin/api/me", s.guard(anyone, s.me))
-	mux.HandleFunc("POST /admin/api/account/password", s.guard(anyone, s.changePassword))
-	mux.HandleFunc("POST /admin/api/account/email", s.authed(s.changeEmail))
-	mux.HandleFunc("GET /admin/api/keys", s.authed(s.keys))
-	mux.HandleFunc("POST /admin/api/keys", s.authed(s.createKey))
-	mux.HandleFunc("POST /admin/api/keys/{id}/reveal", s.authed(s.revealKey))
-	mux.HandleFunc("DELETE /admin/api/keys/{id}", s.authed(s.revokeKey))
-	mux.HandleFunc("PATCH /admin/api/keys/{id}", s.authed(s.renameKey))
-	mux.HandleFunc("GET /admin/api/dashboard", s.authed(s.dashboard))
-	mux.HandleFunc("GET /admin/api/usage", s.authed(s.usage(false)))
-	mux.HandleFunc("GET /admin/api/usage/records", s.authed(s.usageRecords(false)))
-	mux.HandleFunc("GET /admin/api/sessions", s.authed(s.sessionList(false)))
-	mux.HandleFunc("GET /admin/api/admin/overview", s.adminOnly(s.overview))
-	mux.HandleFunc("GET /admin/api/admin/usage", s.adminOnly(s.usage(true)))
-	mux.HandleFunc("GET /admin/api/admin/usage/records", s.adminOnly(s.usageRecords(true)))
-	mux.HandleFunc("GET /admin/api/admin/sessions", s.adminOnly(s.sessionList(true)))
-	mux.HandleFunc("POST /admin/api/admin/sessions/{id}/terminate", s.adminOnly(s.terminateSession))
-	mux.HandleFunc("GET /admin/api/admin/system", s.adminOnly(s.system))
-	mux.HandleFunc("GET /admin/api/users/{id}/keys", s.adminOnly(s.userKeys))
-	mux.HandleFunc("DELETE /admin/api/users/{id}/keys/{kid}", s.adminOnly(s.revokeUserKey))
-	mux.HandleFunc("GET /admin/api/accounts", s.adminOnly(s.accounts))
-	mux.HandleFunc("PATCH /admin/api/accounts/{id}", s.adminOnly(s.patchAccount))
-	mux.HandleFunc("DELETE /admin/api/accounts/{id}", s.adminOnly(s.deleteAccount))
-	mux.HandleFunc("GET /admin/api/signin/methods", s.adminOnly(s.methods))
-	mux.HandleFunc("POST /admin/api/signin", s.adminOnly(s.startSignIn))
-	mux.HandleFunc("GET /admin/api/signin/{id}", s.adminOnly(s.signInStatus))
-	mux.HandleFunc("POST /admin/api/signin/{id}/submit", s.adminOnly(s.submitSignIn))
-	mux.HandleFunc("POST /admin/api/signin/{id}/cancel", s.adminOnly(s.cancelSignIn))
-	mux.HandleFunc("GET /admin/api/users", s.adminOnly(s.users))
-	mux.HandleFunc("POST /admin/api/users", s.adminOnly(s.createUser))
-	mux.HandleFunc("PATCH /admin/api/users/{id}", s.adminOnly(s.patchUser))
-	mux.HandleFunc("POST /admin/api/users/{id}/password", s.adminOnly(s.resetPassword))
+	for _, prefix := range []string{"/api", "/admin/api"} {
+		mux.HandleFunc("POST "+prefix+"/login", s.login)
+		mux.HandleFunc("POST "+prefix+"/logout", s.logout)
+		mux.HandleFunc("GET "+prefix+"/me", s.guard(anyone, s.me))
+		mux.HandleFunc("POST "+prefix+"/account/password", s.guard(anyone, s.changePassword))
+		mux.HandleFunc("POST "+prefix+"/account/email", s.authed(s.changeEmail))
+		mux.HandleFunc("GET "+prefix+"/keys", s.authed(s.keys))
+		mux.HandleFunc("POST "+prefix+"/keys", s.authed(s.createKey))
+		mux.HandleFunc("POST "+prefix+"/keys/{id}/reveal", s.authed(s.revealKey))
+		mux.HandleFunc("DELETE "+prefix+"/keys/{id}", s.authed(s.revokeKey))
+		mux.HandleFunc("PATCH "+prefix+"/keys/{id}", s.authed(s.renameKey))
+		mux.HandleFunc("GET "+prefix+"/dashboard", s.authed(s.dashboard))
+		mux.HandleFunc("GET "+prefix+"/usage", s.authed(s.usage(false)))
+		mux.HandleFunc("GET "+prefix+"/usage/records", s.authed(s.usageRecords(false)))
+		mux.HandleFunc("GET "+prefix+"/sessions", s.authed(s.sessionList(false)))
+		mux.HandleFunc("GET "+prefix+"/admin/overview", s.adminOnly(s.overview))
+		mux.HandleFunc("GET "+prefix+"/admin/usage", s.adminOnly(s.usage(true)))
+		mux.HandleFunc("GET "+prefix+"/admin/usage/records", s.adminOnly(s.usageRecords(true)))
+		mux.HandleFunc("GET "+prefix+"/admin/sessions", s.adminOnly(s.sessionList(true)))
+		mux.HandleFunc("POST "+prefix+"/admin/sessions/{id}/terminate", s.adminOnly(s.terminateSession))
+		mux.HandleFunc("GET "+prefix+"/admin/system", s.adminOnly(s.system))
+		mux.HandleFunc("GET "+prefix+"/users/{id}/keys", s.adminOnly(s.userKeys))
+		mux.HandleFunc("DELETE "+prefix+"/users/{id}/keys/{kid}", s.adminOnly(s.revokeUserKey))
+		mux.HandleFunc("GET "+prefix+"/accounts", s.adminOnly(s.accounts))
+		mux.HandleFunc("PATCH "+prefix+"/accounts/{id}", s.adminOnly(s.patchAccount))
+		mux.HandleFunc("DELETE "+prefix+"/accounts/{id}", s.adminOnly(s.deleteAccount))
+		mux.HandleFunc("GET "+prefix+"/signin/methods", s.adminOnly(s.methods))
+		mux.HandleFunc("POST "+prefix+"/signin", s.adminOnly(s.startSignIn))
+		mux.HandleFunc("GET "+prefix+"/signin/{id}", s.adminOnly(s.signInStatus))
+		mux.HandleFunc("POST "+prefix+"/signin/{id}/submit", s.adminOnly(s.submitSignIn))
+		mux.HandleFunc("POST "+prefix+"/signin/{id}/cancel", s.adminOnly(s.cancelSignIn))
+		mux.HandleFunc("GET "+prefix+"/users", s.adminOnly(s.users))
+		mux.HandleFunc("POST "+prefix+"/users", s.adminOnly(s.createUser))
+		mux.HandleFunc("PATCH "+prefix+"/users/{id}", s.adminOnly(s.patchUser))
+		mux.HandleFunc("POST "+prefix+"/users/{id}/password", s.adminOnly(s.resetPassword))
+	}
 	if s.Downloads != nil {
 		for _, p := range []string{"GET /install.sh", "GET /install.ps1", "GET /download/{name}"} {
 			mux.Handle(p, s.Downloads)
@@ -289,8 +295,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	delete(s.failures, addr)
 	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/admin/", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: int(SessionTTL / time.Second)})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/admin/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: -1})
 	log.Printf("portal: user %s signed in from %s", id, addr)
 	writeJSON(w, map[string]any{"user_id": id})
 }
@@ -329,8 +337,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		delete(s.sessions, c.Value)
 		s.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/admin/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: -1})
+	for _, p := range []string{"/", "/admin/"} {
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: p, HttpOnly: true,
+			SameSite: http.SameSiteStrictMode, Secure: secureRequest(r), MaxAge: -1})
+	}
 	writeJSON(w, map[string]any{})
 }
 

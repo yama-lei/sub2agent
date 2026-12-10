@@ -1,5 +1,7 @@
-# The public front of compose.yaml: TLS for SUB2AGENT_HOST, /admin* to the
-# portal and everything else (WebSocket upgrades included) to the gateway.
+# The public front of compose.yaml: TLS for SUB2AGENT_HOST, the portal at /
+# and the gateway only on its own paths (/v1/* for sessions and key reads,
+# /healthz). Caddy terminates TLS; WebSocket upgrades pass through
+# reverse_proxy.
 # caddy-start.sh picks SUB2AGENT_HOST (the host's public IP when unset) and
 # SUB2AGENT_TLS: auto (a domain), ip (Let's Encrypt's short-lived IP
 # certificate) or internal (localhost, a self-signed one).
@@ -24,10 +26,13 @@
 
 {$SUB2AGENT_HOST} {
 	import tls-{$SUB2AGENT_TLS}
-	handle /admin* {
-		reverse_proxy sub2agentd:8444
+	handle /v1/* {
+		reverse_proxy sub2agentd:8443
+	}
+	handle /healthz {
+		reverse_proxy sub2agentd:8443
 	}
 	handle {
-		reverse_proxy sub2agentd:8443
+		reverse_proxy sub2agentd:8444
 	}
 }
