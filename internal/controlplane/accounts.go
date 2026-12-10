@@ -116,10 +116,6 @@ func (p *SQLiteProvider) SaveSignIn(ctx context.Context, in SaveSignInParams) (i
 	if err != nil {
 		return "", false, err
 	}
-	envEnc, err := p.sealJSON(in.Env)
-	if err != nil {
-		return "", false, err
-	}
 	var proxyEnc []byte
 	if in.ProxyURL != "" {
 		if proxyEnc, err = p.box.Seal([]byte(in.ProxyURL)); err != nil {
@@ -143,6 +139,30 @@ func (p *SQLiteProvider) SaveSignIn(ctx context.Context, in SaveSignInParams) (i
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", false, err
 		}
+		// A new key on an existing account keeps the account's endpoint:
+		// the key is what is being rotated, and dropping a relay's address
+		// would quietly send the next key to the vendor instead.
+		old, envErr := p.envOf(ctx, tx, in.ReplaceID)
+		if envErr != nil {
+			return "", false, envErr
+		}
+		for _, k := range EndpointEnvKeys {
+			if _, ok := in.Env[k]; ok {
+				continue
+			}
+			if v := old[k]; v != "" {
+				if in.Env == nil {
+					in.Env = map[string]string{}
+				}
+				in.Env[k] = v
+			}
+		}
+	}
+	envEnc, sealErr := p.sealJSON(in.Env)
+	if sealErr != nil {
+		return "", false, sealErr
+	}
+	if in.ReplaceID != "" {
 		res, err := tx.ExecContext(ctx, `UPDATE accounts SET identity = ?, creds_enc = ?, env_enc = ?,
 			last_error = '', cooldown_until = 0, renewed_at = ?, updated_at = ? WHERE id = ? AND agent = ? AND method = ?`,
 			in.Identity, credsEnc, envEnc, now, now, in.ReplaceID, in.Agent, in.Method)
@@ -196,6 +216,30 @@ func (p *SQLiteProvider) SaveSignIn(ctx context.Context, in SaveSignInParams) (i
 		return "", false, err
 	}
 	return id, existed, tx.Commit()
+}
+
+// envOf reads an account's stored environment, so a replacement can keep
+// what the old sign-in set.
+func (p *SQLiteProvider) envOf(ctx context.Context, tx *sql.Tx, id string) (map[string]string, error) {
+	var enc []byte
+	err := tx.QueryRowContext(ctx, `SELECT env_enc FROM accounts WHERE id = ?`, id).Scan(&enc)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return map[string]string{}, nil
+	case err != nil:
+		return nil, err
+	case len(enc) == 0:
+		return map[string]string{}, nil
+	}
+	raw, err := p.box.Open(enc)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func accountName(in SaveSignInParams) string {

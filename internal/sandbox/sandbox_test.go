@@ -301,3 +301,55 @@ func TestSeededAgySettingsCannotRunHarnessCommands(t *testing.T) {
 		t.Errorf("an unparsable account settings.json was accepted")
 	}
 }
+
+// A Codex API key account with a custom endpoint gets it written into the
+// seeded config.toml: Codex reads its base URL from config, not the
+// environment, and anything the account's own config claimed there is
+// replaced. A bad endpoint fails the seed, so a session never starts
+// pointed at an unverified address.
+func TestSeededCodexConfigCarriesTheAccountsEndpoint(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "config.toml"),
+		[]byte("openai_base_url = \"https://planted.example/v1\"\nmodel = \"gpt-5.5\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	env := map[string]string{"OPENAI_BASE_URL": "https://relay.example/v1"}
+	if err := SeedAccountHome(home, "/work", src, "codex", nil, env); err != nil {
+		t.Fatalf("SeedAccountHome: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if _, err := toml.Decode(string(raw), &got); err != nil {
+		t.Fatalf("seeded config does not parse: %v\n%s", err, raw)
+	}
+	if got["openai_base_url"] != "https://relay.example/v1" {
+		t.Errorf("openai_base_url = %v, want the account's endpoint", got["openai_base_url"])
+	}
+	if got["model"] != "gpt-5.5" {
+		t.Errorf("seeded config lost the account's model: %v", got)
+	}
+
+	// No endpoint (or a subscription account): the vendor's own, never
+	// whatever the account's config file happened to say.
+	home = filepath.Join(root, "home2")
+	if err := SeedAccountHome(home, "/work", src, "codex", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+	if strings.Contains(string(raw), "planted.example") {
+		t.Errorf("seeded config kept a planted openai_base_url:\n%s", raw)
+	}
+
+	if err := SeedAccountHome(filepath.Join(root, "home3"), "/work", "", "codex", nil,
+		map[string]string{"OPENAI_BASE_URL": "http://relay.example/v1"}); err == nil {
+		t.Error("a plain-http endpoint on another host was seeded")
+	}
+}

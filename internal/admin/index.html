@@ -1004,6 +1004,9 @@ async function addAccount(again) {
   const text = h("textarea", {class: "in", spellcheck: "false"});
   const key = h("input", {class: "in mono", type: "password", autocomplete: "off", id: "vendorAPIKey"});
   const keyField = h("div", {class: "field"}, h("label", {for: "vendorAPIKey"}, "API key"), key);
+  const endpoint = h("input", {class: "in mono", placeholder: "https://relay.example/v1 (optional)"});
+  const endpointField = h("div", {class: "field"}, h("label", {}, "Endpoint"), endpoint,
+    h("div", {class: "hint"}, "Where the key is spent: a relay, a gateway, a self-hosted proxy. Empty = the vendor's own API."));
   const agentPick = h("div", {class: "pick"});
   const tabs = h("div", {class: "tabs"});
   const explain = h("div", {});
@@ -1015,6 +1018,7 @@ async function addAccount(again) {
     tabs.fill(...methods[agent].filter((m) => !again || !isVendorKey(m)).map((m) => h("button", {type: "button", class: m === method ? "on" : "",
       onclick: () => { method = m; key.value = ""; draw(); }}, METHODS[m] || m)));
     keyField.classList.toggle("hidden", !isVendorKey(method));
+    endpointField.classList.toggle("hidden", !isVendorKey(method));
     const needsText = method === "import" || method === "setup-token";
     textField.classList.toggle("hidden", !needsText);
     textField.querySelector("#textLabel").textContent = method === "setup-token" ? "Setup-token" : "Credential file";
@@ -1025,7 +1029,7 @@ async function addAccount(again) {
   draw();
   const body = h("div", {},
     again ? h("div", {class: "note"}, "Signing ", h("b", {}, again.name), " in again: sign in as the same account and its stored sign-in is replaced.") : null,
-    agentPick, tabs, explain, textField, keyField,
+    agentPick, tabs, explain, textField, keyField, endpointField,
     h("div", {class: "row"},
       h("div", {class: "field"}, h("label", {}, "Name"), name),
       h("div", {class: "field"}, h("label", {}, "Proxy"), proxy)),
@@ -1036,6 +1040,7 @@ async function addAccount(again) {
     start.disabled = true;
     try {
       const st = await api("POST", "/signin", {agent, method, name: name.value, proxy_url: proxy.value,
+        endpoint: isVendorKey(method) ? endpoint.value : "",
         max_concurrency: +conc.value || 1, priority: +prio.value || 0, text: isVendorKey(method) ? key.value : text.value});
       key.value = "";
       showFlow(st);
@@ -1045,17 +1050,20 @@ async function addAccount(again) {
 }
 function replaceVendorKey(a) {
   const key = h("input", {class: "in mono", type: "password", autocomplete: "off", id: "replacementAPIKey"});
+  const endpoint = h("input", {class: "in mono", placeholder: "kept; type a new https://… to change it"});
   const save = h("button", {class: "btn pri", onclick: async () => {
     save.disabled = true;
     try {
-      await api("POST", "/signin", {agent: a.agent, method: a.method, account_id: a.id, text: key.value});
+      await api("POST", "/signin", {agent: a.agent, method: a.method, account_id: a.id, endpoint: endpoint.value, text: key.value});
       key.value = "";
       closeModal(); toast("API key replaced"); loadAccounts();
     } catch (e) { toast(e.message, true); save.disabled = false; }
   }}, "Replace key");
   openModal("Replace API key", h("div", {},
     h("div", {class: "note"}, "New sessions on ", h("b", {}, a.name), " use the replacement key."),
-    h("div", {class: "field"}, h("label", {for: "replacementAPIKey"}, "New API key"), key)),
+    h("div", {class: "field"}, h("label", {for: "replacementAPIKey"}, "New API key"), key),
+    h("div", {class: "field"}, h("label", {}, "Endpoint"), endpoint,
+      h("div", {class: "hint"}, "Empty keeps the account's endpoint."))),
     [h("button", {class: "btn", onclick: closeModal}, "Cancel"), save]);
 }
 function methodNote(agent, m) {
@@ -1065,8 +1073,8 @@ function methodNote(agent, m) {
     case "google": return "You get a link: sign in with the Google account. Your browser then ends on a localhost address that fails to load; copy that address and paste it back here.";
     case "cli": return "The server runs Claude Code's own sign-in. You get a link: sign in to Claude there. Your browser then ends on a localhost address that fails to load (or Claude shows a code); paste that back here.";
     case "setup-token": return "Run `claude setup-token` anywhere and paste the token it prints. It lasts a year, is used only for running Claude Code, and nothing else holds a copy that could rotate it: the best way to pool a Claude subscription.";
-    case "codex-apikey": return "Enter an OpenAI Platform API key. Sessions are billed to its OpenAI API project.";
-    case "claude-apikey": return "Enter a Claude Console API key. Sessions are billed to its Anthropic API workspace.";
+    case "codex-apikey": return "Enter an OpenAI Platform API key. Sessions are billed to its OpenAI API project, or to the endpoint you name if you point it at a relay.";
+    case "claude-apikey": return "Enter a Claude Console API key. Sessions are billed to its Anthropic API workspace, or to the endpoint you name if you point it at a relay.";
     case "import": return "Paste a credential file taken from a machine where this agent is signed in.";
   }
   return "";

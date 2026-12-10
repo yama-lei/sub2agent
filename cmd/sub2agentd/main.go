@@ -408,6 +408,7 @@ func runAccount(args []string) {
 		name := fs.String("name", "", "account label (required when adding)")
 		method := fs.String("method", "", "codex-apikey or claude-apikey (read the key from stdin)")
 		replace := fs.String("replace", "", "replace the API key of this account ID")
+		endpoint := fs.String("endpoint", "", "API key accounts: a custom https:// endpoint (default: the vendor's)")
 		dir := fs.String("config-dir", "", "host credential directory for this account")
 		proxyURL := fs.String("proxy", "", "outbound proxy URL (http:// or socks5://, encrypted at rest)")
 		conc := fs.Int("concurrency", 1, "max concurrent active sessions")
@@ -427,7 +428,8 @@ func runAccount(args []string) {
 			_, cp := openStore(*cfgPath)
 			defer cp.Close()
 			st, err := signin.New(cp).Start(*agent, *method, signin.Options{
-				Name: *name, ProxyURL: *proxyURL, MaxConcurrency: *conc, Priority: *prio, Text: string(key), ReplaceID: *replace,
+				Name: *name, ProxyURL: *proxyURL, MaxConcurrency: *conc, Priority: *prio, Text: string(key),
+				Endpoint: *endpoint, ReplaceID: *replace,
 			})
 			if err != nil {
 				log.Fatalf("save API key: %v", err)

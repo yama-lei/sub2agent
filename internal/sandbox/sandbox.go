@@ -20,6 +20,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/drivers"
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/shim"
@@ -248,7 +249,7 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 		if srcConfigDir != "" {
 			srcCfg = filepath.Join(srcConfigDir, "config.toml")
 		}
-		if err := seedCodexConfig(srcCfg, filepath.Join(dst, "config.toml"), shadowDir); err != nil {
+		if err := seedCodexConfig(srcCfg, filepath.Join(dst, "config.toml"), shadowDir, env[controlplane.EndpointEnv(agent)]); err != nil {
 			return err
 		}
 
@@ -394,12 +395,17 @@ var codexAccountConfigKeys = map[string]bool{
 }
 
 // seedCodexConfig writes the session's codex config.toml: the allowlisted
-// part of the account's own config, plus a trusted-project entry for the
-// shadow so codex starts straight into its prompt instead of a trust dialog.
-// An account config that does not parse is an error: the session would
-// otherwise run against a different provider than the account was set up
-// for.
-func seedCodexConfig(srcPath, dstPath, shadowDir string) error {
+// part of the account's own config, the account's custom API endpoint (codex
+// takes its own from config rather than the environment), plus a trusted-
+// project entry for the shadow so codex starts straight into its prompt
+// instead of a trust dialog. An account config that does not parse is an
+// error: the session would otherwise run against a different provider than
+// the account was set up for.
+func seedCodexConfig(srcPath, dstPath, shadowDir, endpoint string) error {
+	baseURL, err := controlplane.NormalizeEndpoint(endpoint)
+	if err != nil {
+		return fmt.Errorf("codex account endpoint: %w", err)
+	}
 	kept := map[string]any{}
 	raw, err := os.ReadFile(srcPath)
 	if srcPath == "" {
@@ -421,6 +427,9 @@ func seedCodexConfig(srcPath, dstPath, shadowDir string) error {
 	}
 	if shadowDir != "" {
 		kept["projects"] = map[string]any{shadowDir: map[string]any{"trust_level": "trusted"}}
+	}
+	if baseURL != "" {
+		kept["openai_base_url"] = baseURL
 	}
 	// The login lives in auth.json, where it is seeded and read back from;
 	// a keyring (the account's config may ask for one) is neither.
