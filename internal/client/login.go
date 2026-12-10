@@ -22,6 +22,12 @@ const TranscriptKeyPath = "/v1/transcript-key"
 // server. The password is sent there, so plain http is refused unless the
 // server is this machine.
 func transcriptKeyURL(server string) (string, error) {
+	return secretURL(server, TranscriptKeyPath)
+}
+
+// secretURL is the https address of path beside the session endpoint, for
+// requests that carry the password or the transcript key.
+func secretURL(server, path string) (string, error) {
 	s, err := SessionURL(server)
 	if err != nil {
 		return "", err
@@ -34,11 +40,11 @@ func transcriptKeyURL(server string) (string, error) {
 		host := u.Hostname()
 		ip := net.ParseIP(host)
 		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return "", fmt.Errorf("server %q is not TLS (ws://): refusing to send the password; use wss://", server)
+			return "", fmt.Errorf("server %q is not TLS (ws://): refusing to send secrets; use wss://", server)
 		}
 		u.Scheme = "http"
 	}
-	u.Path = strings.TrimSuffix(u.Path, SessionPath) + TranscriptKeyPath
+	u.Path = strings.TrimSuffix(u.Path, SessionPath) + path
 	u.RawQuery, u.Fragment = "", ""
 	return u.String(), nil
 }

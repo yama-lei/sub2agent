@@ -135,6 +135,12 @@ const (
 type TranscriptWelcome struct {
 	Status string           `json:"status"`
 	Need   []TranscriptNeed `json:"need,omitempty"`
+	// Later lists files the archive has less of than the client: the client
+	// uploads them in the background once the session runs.
+	Later []TranscriptNeed `json:"later,omitempty"`
+	// Gzip is set when the server takes transcript_upload data gzipped
+	// (TranscriptUploadPayload.Encoding).
+	Gzip bool `json:"gzip,omitempty"`
 }
 
 // TranscriptNeed asks for a local file from Offset on; PrefixSHA256 is the
@@ -228,7 +234,8 @@ type TranscriptSyncPayload struct {
 }
 
 // TranscriptUploadPayload sends part of a local transcript the server
-// asked for in welcome.transcripts.need, from Offset on. The last frame of
+// asked for in welcome.transcripts.need (before launch) or .later (while
+// the session runs), from Offset on. The last frame of
 // a file has Final set, with SHA256 of the whole file, or Skip when the
 // client's file does not continue the server's.
 type TranscriptUploadPayload struct {
@@ -237,9 +244,12 @@ type TranscriptUploadPayload struct {
 	Subpath   string `json:"subpath,omitempty"`
 	Offset    int64  `json:"offset"`
 	DataB64   string `json:"data_b64,omitempty"`
-	Final     bool   `json:"final,omitempty"`
-	SHA256    string `json:"sha256,omitempty"`
-	Skip      bool   `json:"skip,omitempty"`
+	// Encoding "gzip": DataB64 is this chunk gzipped (only when the welcome
+	// set gzip). Offset and SHA256 always count the uncompressed bytes.
+	Encoding string `json:"encoding,omitempty"`
+	Final    bool   `json:"final,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
+	Skip     bool   `json:"skip,omitempty"`
 }
 
 // UsagePayload reports passive token/cost/rate-limit telemetry to the client.

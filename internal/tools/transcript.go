@@ -2,9 +2,11 @@ package tools
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +56,7 @@ type TranscriptMirror struct {
 	Home     string
 	LocalCwd string
 	Agent    string // the only agent whose transcripts this mirror accepts
+	Gzip     bool   // uploads go gzipped (the server's welcome said it takes them)
 
 	mu     sync.Mutex
 	codex  map[string]string // session id -> local rollout file
@@ -187,9 +190,10 @@ func (m *TranscriptMirror) Append(p proto.TranscriptSyncPayload) (string, error)
 	return dst, err
 }
 
-// uploadChunk bounds one transcript_upload frame, small enough to arrive
-// within the server's wait on a slow link.
-const uploadChunk = 2 << 20
+// uploadChunk bounds one transcript_upload frame before compression:
+// small, so terminal input and keepalives get through between chunks on a
+// slow link.
+const uploadChunk = 256 << 10
 
 // Upload sends the part of a local transcript the server asked for: from
 // need.Offset to the file's last complete line, after checking the local
@@ -236,6 +240,13 @@ func (m *TranscriptMirror) Upload(need proto.TranscriptNeed, send func(proto.Tra
 		}
 		h.Write(buf[:n])
 		frame.Offset, frame.DataB64 = pos, base64.StdEncoding.EncodeToString(buf[:n])
+		if m.Gzip {
+			var zb bytes.Buffer
+			zw := gzip.NewWriter(&zb)
+			_, _ = zw.Write(buf[:n])
+			_ = zw.Close()
+			frame.DataB64, frame.Encoding = base64.StdEncoding.EncodeToString(zb.Bytes()), "gzip"
+		}
 		pos += n
 		if pos == end {
 			frame.Final, frame.SHA256 = true, hex.EncodeToString(h.Sum(nil))
@@ -331,3 +342,127 @@ func LocalTranscripts(home, agent, cwd string, limit int) []proto.TranscriptFile
 
 // MaxManifestFiles is the most files a hello lists (the server's limit).
 const MaxManifestFiles = 5000
+
+// pushChunk is what one `sub sync` request carries before compression;
+// pushMaxChunk is the most when a single line is longer.
+const (
+	pushChunk    = 4 << 20
+	pushMaxChunk = 16 << 20
+)
+
+// ErrPushDiverged is a local file whose start is not the archive's copy:
+// the session went on in two places, and the file is left out.
+var ErrPushDiverged = errors.New("local transcript does not continue the archive's copy")
+
+// Push sends a local transcript from need.Offset to its last complete line
+// in whole-line chunks, after checking its first need.Offset bytes are the
+// archive's. post appends one chunk at offset and returns the archive's
+// new size; progress, when set, gets the bytes sent so far.
+func (m *TranscriptMirror) Push(need proto.TranscriptNeed, post func(offset int64, data []byte) (int64, error), progress func(int64)) error {
+	dst, err := m.NativePath(m.Agent, need.SessionID, need.Subpath)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(dst)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if need.Offset < 0 || st.Size() < need.Offset {
+		return ErrPushDiverged
+	}
+	if need.Offset > 0 {
+		h := sha256.New()
+		if _, err := io.Copy(h, io.NewSectionReader(f, 0, need.Offset)); err != nil {
+			return err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != need.PrefixSHA256 {
+			return ErrPushDiverged
+		}
+	}
+	end := lastLineEnd(f, need.Offset, st.Size())
+	for pos := need.Offset; pos < end; {
+		n := min(int64(pushChunk), end-pos)
+		buf := make([]byte, n)
+		if _, err := f.ReadAt(buf, pos); err != nil {
+			return err
+		}
+		i := bytes.LastIndexByte(buf, '\n')
+		if i < 0 {
+			// A line longer than a chunk: send it whole, up to the limit.
+			n = min(int64(pushMaxChunk), end-pos)
+			buf = make([]byte, n)
+			if _, err := f.ReadAt(buf, pos); err != nil {
+				return err
+			}
+			if i = bytes.IndexByte(buf, '\n'); i < 0 {
+				return fmt.Errorf("%s: a line over %d bytes", dst, pushMaxChunk)
+			}
+		}
+		next, err := post(pos, buf[:i+1])
+		if err != nil {
+			return err
+		}
+		if next != pos+int64(i+1) {
+			return fmt.Errorf("%s: the server is at %d, expected %d", dst, next, pos+int64(i+1))
+		}
+		pos = next
+		if progress != nil {
+			progress(pos - need.Offset)
+		}
+	}
+	return nil
+}
+
+// TranscriptTitle is the first thing the user typed in a claude session
+// file, cut to max runes; "" when there is none in its first lines.
+func TranscriptTitle(path string, max int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf := make([]byte, 256<<10)
+	n, _ := io.ReadFull(f, buf)
+	for _, line := range bytes.Split(buf[:n], []byte{'\n'}) {
+		var rec struct {
+			Type    string `json:"type"`
+			IsMeta  bool   `json:"isMeta"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Type != "user" || rec.IsMeta {
+			continue
+		}
+		var text string
+		if json.Unmarshal(rec.Message.Content, &text) != nil {
+			var parts []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(rec.Message.Content, &parts) != nil {
+				continue
+			}
+			for _, p := range parts {
+				if p.Type == "text" {
+					text = p.Text
+					break
+				}
+			}
+		}
+		text = strings.Join(strings.Fields(text), " ")
+		if text == "" || strings.HasPrefix(text, "<") {
+			continue // command output and other harness-made turns
+		}
+		if r := []rune(text); len(r) > max {
+			text = string(r[:max-1]) + "…"
+		}
+		return text
+	}
+	return ""
+}

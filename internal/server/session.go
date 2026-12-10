@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,6 +44,9 @@ type Gateway struct {
 	// renew, when set, renews a leased account's stored sign-in before a
 	// session is seeded with it (see SetRenewer).
 	renew controlplane.RenewFunc
+
+	// pushMu serializes `sub sync` appends (transcripts_push.go).
+	pushMu sync.Mutex
 
 	// quotaEvery is how often an account's quota is read after use
 	// (cfg.QuotaAfterUse); 0 never.
@@ -132,6 +136,8 @@ func (g *Gateway) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/session", g.handleSession)
 	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
+	mux.HandleFunc("POST "+proto.TranscriptsPlanPath, g.handleTranscriptsPlan)
+	mux.HandleFunc("POST "+proto.TranscriptsAppendPath, g.handleTranscriptsAppend)
 	mux.HandleFunc("GET "+proto.MePath, g.handleMe)
 	mux.HandleFunc("GET "+proto.UsagePath, g.handleUsage)
 	mux.HandleFunc("GET "+proto.QuotaPath, g.handleQuota)
@@ -280,6 +286,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	// Drain the pre-spawn frames sent right after the welcome: the project
 	// bundle and tools briefly, and every transcript upload the welcome
 	// asked for (dev-docs/spec.md §7.4).
+	var lost error
 	for other := 0; other < 4; {
 		wait := 2 * time.Second
 		if ts.pendingLeft() > 0 {
@@ -288,6 +295,12 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		_, mraw, err := conn.ReadMessage()
 		if err != nil {
+			// A client gone before its session started cannot reattach
+			// to it: release the account now instead of lingering.
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() || ts.pendingLeft() > 0 {
+				lost = err
+			}
 			break
 		}
 		var menv proto.Envelope
@@ -326,6 +339,13 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if lost != nil {
+		log.Printf("session %s: user %s: client left before launch: %v", sessID, principal.UserID, lost)
+		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseNormal)
+		os.RemoveAll(sessRoot)
+		conn.Close()
+		return
+	}
 	if badUpload != nil {
 		log.Printf("session %s: user %s: rejected transcript upload: %v", sessID, principal.UserID, badUpload)
 		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseNormal)
@@ -453,7 +473,12 @@ func (g *Gateway) startSession(
 		cancel()
 		return nil, fmt.Errorf("transcripts: %w", err)
 	}
+	// Under ts.mu, so a background upload lands either before the meter's
+	// first pass (taken as counted) or through Exclude, never in between.
+	ts.mu.Lock()
 	s.startMeter()
+	ts.meter = s.meter
+	ts.mu.Unlock()
 
 	br, err := shim.NewBridge(initialTools, s.onMCPCall, s.onMCPDrop, s.onClipReq)
 	if err != nil {
@@ -988,6 +1013,17 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 					"remote_path": dst,
 				})
 			}
+		}
+
+	case proto.FrameTranscriptUpload:
+		// A background upload (welcome.transcripts.later): a bad one is
+		// dropped, the session goes on.
+		var tu proto.TranscriptUploadPayload
+		if s.ts == nil || json.Unmarshal(env.Payload, &tu) != nil {
+			return
+		}
+		if err := s.ts.upload(&tu); err != nil {
+			log.Printf("session %s: transcript upload: %v", s.id, err)
 		}
 
 	case proto.FrameClose:
