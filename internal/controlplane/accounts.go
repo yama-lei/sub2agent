@@ -30,6 +30,9 @@ var addedColumns = []struct{ table, name, decl string }{
 	{"users", "email", "TEXT NOT NULL DEFAULT ''"},
 	{"users", "password_hash", "TEXT NOT NULL DEFAULT ''"},
 	{"users", "must_change_password", "INTEGER NOT NULL DEFAULT 0"},
+	{"users", "transcript_salt", "TEXT NOT NULL DEFAULT ''"},
+	{"users", "transcript_dek", "TEXT NOT NULL DEFAULT ''"},
+	{"users", "transcript_gen", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func migrateColumns(db *sql.DB) error {

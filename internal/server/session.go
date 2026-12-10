@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -120,6 +119,7 @@ func (g *Gateway) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /v1/session", g.handleSession)
+	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
 	return mux
 }
 
@@ -205,7 +205,6 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	// before spawning the CLI so tools.json and CLAUDE.md are ready at launch.
 	var syncBundle *proto.SyncBundlePayload
 	var initialTools []proto.MCPToolDef
-	var uploadedTranscript *proto.TranscriptUploadPayload
 	var badUpload error
 
 	// Send welcome immediately so client knows shadow_cwd & can start streaming/tools.
@@ -237,13 +236,18 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	welcome, _ := proto.NewEnvelope(proto.FrameWelcome, 0, env.Seq, "", proto.WelcomePayload{
+	ts := g.openTranscripts(r.Context(), principal.UserID, &hello, shadowDir, accountHome)
+	wp := proto.WelcomePayload{
 		SessionID:    sessID,
 		Agent:        hello.Agent,
 		Mode:         hello.Mode,
 		ShadowCwd:    shadowDir,
 		Capabilities: welcomeCapabilities(hello.Mode),
-	})
+	}
+	if hello.Transcripts != nil {
+		wp.Transcripts = ts.welcome()
+	}
+	welcome, _ := proto.NewEnvelope(proto.FrameWelcome, 0, env.Seq, "", wp)
 	wb, _ := json.Marshal(welcome)
 	if err := conn.WriteMessage(websocket.TextMessage, wb); err != nil {
 		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseNormal)
@@ -252,9 +256,15 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Briefly drain initial pre-spawn metadata frames sent immediately after welcome.
-	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-	for i := 0; i < 4; i++ {
+	// Drain the pre-spawn frames sent right after the welcome: the project
+	// bundle and tools briefly, and every transcript upload the welcome
+	// asked for (dev-docs/spec.md §7.4).
+	for other := 0; other < 4; {
+		wait := 2 * time.Second
+		if ts.pendingLeft() > 0 {
+			wait = 60 * time.Second
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		_, mraw, err := conn.ReadMessage()
 		if err != nil {
 			break
@@ -262,6 +272,9 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		var menv proto.Envelope
 		if json.Unmarshal(mraw, &menv) != nil {
 			continue
+		}
+		if menv.Type != proto.FrameTranscriptUpload {
+			other++
 		}
 		switch menv.Type {
 		case proto.FrameSyncBundle:
@@ -282,16 +295,12 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 				badUpload = err
 				break
 			}
-			if err := validateUpload(&hello, &tu); err != nil {
-				badUpload = err
-				break
-			}
-			uploadedTranscript = &tu
+			badUpload = ts.upload(&tu)
 		}
 		if badUpload != nil {
 			break
 		}
-		if syncBundle != nil && initialTools != nil && (hello.ResumeID == "" || uploadedTranscript != nil) {
+		if syncBundle != nil && initialTools != nil && ts.pendingLeft() == 0 {
 			break
 		}
 	}
@@ -304,7 +313,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := g.startSession(sessID, principal.UserID, hello, lease, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, uploadedTranscript)
+	sess, err := g.startSession(sessID, principal.UserID, hello, lease, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, ts)
 	if err != nil {
 		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseError)
 		os.RemoveAll(sessRoot)
@@ -368,7 +377,9 @@ type Session struct {
 	exited      bool
 	procDone    chan struct{} // closed once cmd.Wait has returned
 
-	tailStart map[string]int64 // seeded transcript -> bytes the client already has; set before tailing starts
+	ts          *transcripts  // transcript sync
+	firstAttach chan struct{} // closed by the first Attach
+	attachOnce  sync.Once
 
 	creds *sandbox.CredentialWatch // nil until the account home is seeded
 }
@@ -380,7 +391,7 @@ func (g *Gateway) startSession(
 	sessRoot, shadowDir, accountHome, stageDir string,
 	syncBundle *proto.SyncBundlePayload,
 	initialTools []proto.MCPToolDef,
-	uploadedTranscript *proto.TranscriptUploadPayload,
+	ts *transcripts,
 ) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
@@ -399,6 +410,8 @@ func (g *Gateway) startSession(
 		ctx:         ctx,
 		cancel:      cancel,
 		clipWaiters: map[string]chan shim.ClipResult{},
+		ts:          ts,
+		firstAttach: make(chan struct{}),
 	}
 
 	if err := sandbox.SeedAccountHome(accountHome, shadowDir, lease.ConfigDir, hello.Agent, lease.Credentials); err != nil {
@@ -407,17 +420,10 @@ func (g *Gateway) startSession(
 	}
 	s.creds = sandbox.WatchCredentials(accountHome, hello.Agent, lease.Credentials)
 
-	// Seed uploaded transcript for --resume continuity if client sent one.
-	if uploadedTranscript != nil && uploadedTranscript.DataB64 != "" {
-		raw, err := base64.StdEncoding.DecodeString(uploadedTranscript.DataB64)
-		if err != nil {
-			cancel()
-			return nil, fmt.Errorf("transcript upload: %w", err)
-		}
-		if err := s.seedTranscript(uploadedTranscript, raw); err != nil {
-			cancel()
-			return nil, err
-		}
+	// The project's recent sessions, where the harness resumes them from.
+	if err := ts.mount(filepath.Join(accountHome, ".claude", "projects", encodeShadowProject(shadowDir))); err != nil {
+		cancel()
+		return nil, fmt.Errorf("transcripts: %w", err)
 	}
 
 	br, err := shim.NewBridge(initialTools, s.onMCPCall, s.onMCPDrop, s.onClipReq)
@@ -564,35 +570,6 @@ func (g *Gateway) startSession(
 	return s, nil
 }
 
-// seedTranscript writes an uploaded transcript where the agent will look for
-// it on --resume. The upload was validated against the hello; the containment
-// check repeats it here so no caller can skip it.
-func (s *Session) seedTranscript(tu *proto.TranscriptUploadPayload, raw []byte) error {
-	if s.agent != "claude" {
-		return nil // other agents: transcript continuity lands with their drivers
-	}
-	if err := proto.ValidSessionID(tu.SessionID); err != nil {
-		return err
-	}
-	dir := filepath.Join(s.accountHome, ".claude", "projects", encodeShadowProject(s.shadowDir))
-	dst := filepath.Join(dir, tu.SessionID+".jsonl")
-	if filepath.Dir(dst) != dir {
-		return fmt.Errorf("transcript %q escapes %s", tu.SessionID, dir)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(dst, raw, 0o600); err != nil {
-		return err
-	}
-	// The client already holds these lines; mirror only what the CLI appends.
-	if s.tailStart == nil {
-		s.tailStart = map[string]int64{}
-	}
-	s.tailStart[dst] = int64(len(raw))
-	return nil
-}
-
 func encodeShadowProject(p string) string {
 	var b strings.Builder
 	for i := 0; i < len(p); i++ {
@@ -641,6 +618,8 @@ func (s *Session) waitProcessLoop() {
 	}
 	err := s.cmd.Wait()
 	close(s.procDone)
+	// What the CLI wrote last, before the client hears it exited.
+	s.tailPass()
 	code := 0
 	if err != nil {
 		var ee *exec.ExitError
@@ -690,66 +669,23 @@ func (s *Session) onTapEvent(ev drivers.TapEvent) {
 	}
 }
 
+// tailTranscriptsLoop syncs the harness's transcripts every 400ms, from
+// the first attach on, so a catch-up larger than the spool reaches the
+// client.
 func (s *Session) tailTranscriptsLoop() {
-	offsets := map[string]int64{}
-	for p, n := range s.tailStart {
-		offsets[p] = n
+	select {
+	case <-s.firstAttach:
+	case <-s.ctx.Done():
+		return
 	}
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		s.tailPass()
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			var pattern string
-			switch s.agent {
-			case "claude":
-				pattern = filepath.Join(s.accountHome, ".claude", "projects", "*", "*.jsonl")
-			case "codex":
-				pattern = filepath.Join(s.accountHome, ".codex", "sessions", "*", "*", "*", "*.jsonl")
-			default:
-				continue
-			}
-			files, _ := filepath.Glob(pattern)
-			for _, fpath := range files {
-				f, err := os.Open(fpath)
-				if err != nil {
-					continue
-				}
-				off := offsets[fpath]
-				if _, err := f.Seek(off, io.SeekStart); err != nil {
-					f.Close()
-					continue
-				}
-				sc := bufio.NewScanner(f)
-				sc.Buffer(make([]byte, 64<<10), 4<<20)
-				var lines []string
-				for sc.Scan() {
-					if l := strings.TrimSpace(sc.Text()); l != "" {
-						lines = append(lines, l)
-					}
-				}
-				if pos, err := f.Seek(0, io.SeekCurrent); err == nil {
-					offsets[fpath] = pos
-				}
-				f.Close()
-				if len(lines) > 0 {
-					sid := strings.TrimSuffix(filepath.Base(fpath), ".jsonl")
-					if s.agent == "codex" {
-						sid = codexRolloutSessionID(fpath)
-					}
-					if proto.ValidSessionID(sid) != nil {
-						continue
-					}
-					s.sendControl(proto.FrameTranscriptSync, "", proto.TranscriptSyncPayload{
-						Agent:     s.agent,
-						SessionID: sid,
-						Offset:    off,
-						Lines:     lines,
-					})
-				}
-			}
 		}
 	}
 }
@@ -852,6 +788,7 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 	}
 	s.conn = conn
 	s.mu.Unlock()
+	s.attachOnce.Do(func() { close(s.firstAttach) })
 
 	// A new session replays from 0 too: the CLI starts before the first
 	// Attach, and what it printed in between is only in the spool.
@@ -1109,6 +1046,9 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 			}
 		}
 		s.writeBackCredentials()
+		// A CLI stopped by a shutdown wrote its last lines: archive them
+		// before the session directory goes.
+		s.tailPass()
 		if s.lease != nil {
 			_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, reason)
 		}

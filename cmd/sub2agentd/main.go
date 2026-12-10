@@ -483,5 +483,8 @@ func setOneTimePassword(cp *controlplane.SQLiteProvider, uid, email string) stri
 	if err := cp.SetPasswordHash(ctx, uid, hash, true); err != nil {
 		log.Fatalf("set password: %v", err)
 	}
+	if err := cp.ResetTranscriptKey(ctx, uid); err != nil {
+		log.Fatalf("reset transcript key: %v", err)
+	}
 	return pw
 }

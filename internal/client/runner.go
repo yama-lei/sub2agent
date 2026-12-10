@@ -211,6 +211,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		Shell:       shell,
 		ResumeID:    opts.ResumeID,
 		Steal:       opts.Steal,
+		Transcripts: transcriptHello(cfg, opts.Agent, opts.Cwd),
 	}
 
 	// lastSeq is the highest server seq handled; a reattach asks for what
@@ -325,20 +326,16 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	unpublish := publish(c)
 	defer func() { unpublish() }()
 
-	// Immediately push project sync bundle, local tool schemas, and optional local transcript.
+	// Immediately push the project sync bundle and local tool schemas,
+	// then the transcripts the server asked for.
 	if syncBundle != nil {
 		_ = sendEnv(proto.FrameSyncBundle, "", syncBundle)
 	}
 	_ = sendEnv(proto.FrameMCPToolsSync, "", map[string]any{"tools": rt.ToolDefs()})
-	if opts.ResumeID != "" {
-		if raw, err := tools.LoadLocalTranscript("", opts.Agent, opts.Cwd, opts.ResumeID); err == nil && len(raw) > 0 {
-			_ = sendEnv(proto.FrameTranscriptUpload, "", proto.TranscriptUploadPayload{
-				Agent:     opts.Agent,
-				SessionID: opts.ResumeID,
-				DataB64:   base64.StdEncoding.EncodeToString(raw),
-			})
-		}
-	}
+	mirror := &tools.TranscriptMirror{LocalCwd: opts.Cwd, Agent: opts.Agent}
+	answerTranscriptNeeds(welcome.Transcripts, mirror, func(p proto.TranscriptUploadPayload) error {
+		return sendEnv(proto.FrameTranscriptUpload, "", p)
+	}, addNotice)
 
 	// Replies the session waits on (tool results, clipboard) are kept when
 	// the connection is down and sent once it is back.
@@ -367,12 +364,6 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		}
 	}
 
-	mirror := &tools.TranscriptMirror{
-		LocalCwd:         opts.Cwd,
-		ShadowCwd:        welcome.ShadowCwd,
-		Agent:            opts.Agent,
-		RewriteToolNames: cfg.Transcript.RewriteToolNames,
-	}
 	mirrorRefused := 0
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -542,6 +533,11 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			h.Steal = true // the server may not have noticed our old connection is dead
 			h.Cols, h.Rows = cols, rows
 			h.ResumeID = ""
+			if h.Transcripts != nil {
+				th := *h.Transcripts
+				th.Files = nil // the session's transcripts are already placed
+				h.Transcripts = &th
+			}
 			return dial(h)
 		})
 		reconnecting.Store(false)

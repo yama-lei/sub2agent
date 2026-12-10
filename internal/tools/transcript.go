@@ -1,7 +1,13 @@
 package tools
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,10 +19,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
-var (
-	nonAlnumRe      = regexp.MustCompile(`[^a-zA-Z0-9]`)
-	remoteToolPfxRe = regexp.MustCompile(`"mcp__remote__([A-Za-z0-9_-]+)"`)
-)
+var nonAlnumRe = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 // ClaudeProjectKey matches Claude Code's ~/.claude/projects/<key> encoding.
 func ClaudeProjectKey(cwd string) string {
@@ -40,18 +43,17 @@ func ClaudeProjectKey(cwd string) string {
 
 // TranscriptMirror writes mirrored remote session lines into the harness's
 // native local session directory so native local CLIs can resume them later.
+// The server sends lines already in this machine's form (its paths, tool
+// names): the mirror appends them as they are, only where they continue
+// the local file (dev-docs/spec.md §7).
 //
 // Every field of a transcript_sync frame is chosen by the server, so the
 // mirror accepts only its own session's agent, validated session IDs and
 // subpaths, and destinations that stay inside that agent's native session root.
 type TranscriptMirror struct {
-	Home             string
-	LocalCwd         string
-	ShadowCwd        string
-	LocalHome        string // client home; rewritten from ShadowHome when views differ
-	ShadowHome       string
-	Agent            string // the only agent whose transcripts this mirror accepts
-	RewriteToolNames bool
+	Home     string
+	LocalCwd string
+	Agent    string // the only agent whose transcripts this mirror accepts
 
 	mu     sync.Mutex
 	codex  map[string]string // session id -> local rollout file
@@ -140,7 +142,12 @@ func (m *TranscriptMirror) codexRollout(root, sessionID string) string {
 	return p
 }
 
-// Append rewrites shadow paths / optional tool prefixes and appends lines locally.
+// ErrTranscriptDiverged is a transcript_sync that does not continue the
+// local file: the session went on in two places. The file is left as it is.
+var ErrTranscriptDiverged = errors.New("local transcript does not match the server's")
+
+// Append appends the frame's lines where the local file is exactly
+// p.Offset bytes long and, when p.PrefixSHA256 is set, its bytes match.
 func (m *TranscriptMirror) Append(p proto.TranscriptSyncPayload) (string, error) {
 	dst, err := m.NativePath(p.Agent, p.SessionID, p.Subpath)
 	if err != nil {
@@ -149,68 +156,178 @@ func (m *TranscriptMirror) Append(p proto.TranscriptSyncPayload) (string, error)
 	if len(p.Lines) == 0 {
 		return dst, nil
 	}
+	if p.Offset < 0 {
+		return dst, fmt.Errorf("transcript offset %d", p.Offset)
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-
-	// Longest prefix first so a shadow home nested in the shadow cwd (or the
-	// reverse) is rewritten to the right local path.
-	type pair struct{ from, to string }
-	var rewrites []pair
-	if m.ShadowCwd != "" && m.LocalCwd != "" && m.ShadowCwd != m.LocalCwd {
-		rewrites = append(rewrites, pair{m.ShadowCwd, m.LocalCwd})
+	st, err := f.Stat()
+	if err != nil {
+		return dst, err
 	}
-	if m.ShadowHome != "" && m.LocalHome != "" && m.ShadowHome != m.LocalHome {
-		rewrites = append(rewrites, pair{m.ShadowHome, m.LocalHome})
+	if st.Size() != p.Offset {
+		return dst, fmt.Errorf("%w: %s is %d bytes, the server continues it at %d", ErrTranscriptDiverged, dst, st.Size(), p.Offset)
 	}
-	sort.Slice(rewrites, func(i, j int) bool { return len(rewrites[i].from) > len(rewrites[j].from) })
-
-	for _, line := range p.Lines {
-		rewritten := line
-		for _, rw := range rewrites {
-			rewritten = strings.ReplaceAll(rewritten, rw.from, rw.to)
-		}
-		if m.RewriteToolNames {
-			rewritten = remoteToolPfxRe.ReplaceAllString(rewritten, `"$1"`)
-		}
-		if _, err := f.WriteString(rewritten + "\n"); err != nil {
+	if p.PrefixSHA256 != "" {
+		h := sha256.New()
+		if _, err := io.Copy(h, io.NewSectionReader(f, 0, p.Offset)); err != nil {
 			return dst, err
 		}
+		if hex.EncodeToString(h.Sum(nil)) != p.PrefixSHA256 {
+			return dst, fmt.Errorf("%w: %s", ErrTranscriptDiverged, dst)
+		}
 	}
-	return dst, nil
+	_, err = f.WriteAt([]byte(strings.Join(p.Lines, "\n")+"\n"), p.Offset)
+	return dst, err
 }
 
-// LoadLocalTranscript finds a native local session file for uploading on --resume.
-func LoadLocalTranscript(home, agent, localCwd, sessionID string) ([]byte, error) {
-	if err := proto.ValidAgentName(agent); err != nil {
-		return nil, err
+// uploadChunk bounds one transcript_upload frame, small enough to arrive
+// within the server's wait on a slow link.
+const uploadChunk = 2 << 20
+
+// Upload sends the part of a local transcript the server asked for: from
+// need.Offset to the file's last complete line, after checking the local
+// file's first need.Offset bytes are the server's. When they are not, or
+// there is nothing to send, it sends a skip.
+func (m *TranscriptMirror) Upload(need proto.TranscriptNeed, send func(proto.TranscriptUploadPayload) error) error {
+	dst, err := m.NativePath(m.Agent, need.SessionID, need.Subpath)
+	if err != nil {
+		return err
 	}
-	if err := proto.ValidSessionID(sessionID); err != nil {
-		return nil, err
+	frame := proto.TranscriptUploadPayload{Agent: m.Agent, SessionID: need.SessionID, Subpath: need.Subpath, Offset: need.Offset}
+	skip := func() error {
+		frame.DataB64, frame.Final, frame.Skip = "", true, true
+		return send(frame)
 	}
-	if home == "" {
-		home, _ = os.UserHomeDir()
+	f, err := os.Open(dst)
+	if err != nil {
+		return skip()
 	}
-	switch agent {
-	case "claude":
-		own := filepath.Join(home, ".claude", "projects", ClaudeProjectKey(localCwd), sessionID+".jsonl")
-		if b, err := os.ReadFile(own); err == nil {
-			return b, nil
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || need.Offset < 0 || st.Size() <= need.Offset || (need.Offset > 0 && need.PrefixSHA256 == "") {
+		return skip()
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, io.NewSectionReader(f, 0, need.Offset)); err != nil {
+		return skip()
+	}
+	if need.Offset > 0 && hex.EncodeToString(h.Sum(nil)) != need.PrefixSHA256 {
+		return skip()
+	}
+	end := lastLineEnd(f, need.Offset, st.Size())
+	if end <= need.Offset {
+		return skip()
+	}
+	buf := make([]byte, uploadChunk)
+	for pos := need.Offset; pos < end; {
+		n := int64(len(buf))
+		if end-pos < n {
+			n = end - pos
 		}
-		matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", sessionID+".jsonl"))
-		if len(matches) > 0 {
-			return os.ReadFile(matches[0])
+		if _, err := f.ReadAt(buf[:n], pos); err != nil {
+			return skip()
 		}
-	case "codex":
-		matches, _ := filepath.Glob(filepath.Join(home, ".codex", "sessions", "*", "*", "*", "*"+sessionID+".jsonl"))
-		if len(matches) > 0 {
-			return os.ReadFile(matches[0])
+		h.Write(buf[:n])
+		frame.Offset, frame.DataB64 = pos, base64.StdEncoding.EncodeToString(buf[:n])
+		pos += n
+		if pos == end {
+			frame.Final, frame.SHA256 = true, hex.EncodeToString(h.Sum(nil))
+		}
+		if err := send(frame); err != nil {
+			return err
 		}
 	}
-	return os.ReadFile(filepath.Join(home, ".local", "share", "sub2agent", "sessions", agent, sessionID+".jsonl"))
+	return nil
 }
+
+// lastLineEnd is the offset just past the last "\n" in f[from:size], or
+// from when there is none: a line still being written is not sent.
+func lastLineEnd(f *os.File, from, size int64) int64 {
+	buf := make([]byte, 64<<10)
+	for end := size; end > from; {
+		start := end - int64(len(buf))
+		if start < from {
+			start = from
+		}
+		b := buf[:end-start]
+		if _, err := f.ReadAt(b, start); err != nil {
+			return from
+		}
+		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
+			return start + int64(i) + 1
+		}
+		end = start
+	}
+	return from
+}
+
+// LocalTranscripts lists a project's local transcripts for
+// hello.transcripts: the limit most recent sessions with their nested
+// files. Only claude keeps one folder per project.
+func LocalTranscripts(home, agent, cwd string, limit int) []proto.TranscriptFile {
+	if agent != "claude" || home == "" {
+		return nil
+	}
+	dir := filepath.Join(home, ".claude", "projects", ClaudeProjectKey(cwd))
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	bySession := map[string][]proto.TranscriptFile{}
+	latest := map[string]int64{}
+	add := func(sid, sub string, info os.FileInfo) {
+		if proto.ValidSessionID(sid) != nil || (sub != "" && proto.ValidSubpath(sub) != nil) || !info.Mode().IsRegular() {
+			return
+		}
+		m := info.ModTime().Unix()
+		bySession[sid] = append(bySession[sid], proto.TranscriptFile{SessionID: sid, Subpath: sub, Size: info.Size(), MTime: m})
+		if m > latest[sid] {
+			latest[sid] = m
+		}
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !e.IsDir() && strings.HasSuffix(name, ".jsonl") {
+			if info, err := e.Info(); err == nil {
+				add(strings.TrimSuffix(name, ".jsonl"), "", info)
+			}
+			continue
+		}
+		if e.IsDir() {
+			subs, _ := os.ReadDir(filepath.Join(dir, name, "subagents"))
+			for _, se := range subs {
+				if info, err := se.Info(); err == nil && strings.HasSuffix(se.Name(), ".jsonl") {
+					add(name, "subagents/"+se.Name(), info)
+				}
+			}
+		}
+	}
+	sids := make([]string, 0, len(bySession))
+	for sid := range bySession {
+		sids = append(sids, sid)
+	}
+	sort.Slice(sids, func(i, j int) bool {
+		if latest[sids[i]] != latest[sids[j]] {
+			return latest[sids[i]] > latest[sids[j]]
+		}
+		return sids[i] < sids[j]
+	})
+	var out []proto.TranscriptFile
+	for i, sid := range sids {
+		if i >= limit || len(out)+len(bySession[sid]) > MaxManifestFiles {
+			break
+		}
+		out = append(out, bySession[sid]...)
+	}
+	return out
+}
+
+// MaxManifestFiles is the most files a hello lists (the server's limit).
+const MaxManifestFiles = 5000

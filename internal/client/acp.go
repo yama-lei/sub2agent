@@ -117,6 +117,7 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 		Cwd:         opts.Cwd,
 		OS:          runtime.GOOS,
 		Shell:       shell,
+		Transcripts: transcriptHello(cfg, opts.Agent, opts.Cwd),
 	}); err != nil {
 		return err
 	}
@@ -143,12 +144,10 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 	}
 	_ = sendEnv(proto.FrameMCPToolsSync, "", map[string]any{"tools": rt.ToolDefs()})
 
-	mirror := &tools.TranscriptMirror{
-		LocalCwd:         opts.Cwd,
-		ShadowCwd:        welcome.ShadowCwd,
-		Agent:            opts.Agent,
-		RewriteToolNames: cfg.Transcript.RewriteToolNames,
-	}
+	mirror := &tools.TranscriptMirror{LocalCwd: opts.Cwd, Agent: opts.Agent}
+	answerTranscriptNeeds(welcome.Transcripts, mirror, func(p proto.TranscriptUploadPayload) error {
+		return sendEnv(proto.FrameTranscriptUpload, "", p)
+	}, func(format string, args ...any) { fmt.Fprintf(opts.Log, "sub2agent: "+format+"\n", args...) })
 
 	ed := &editor{out: opts.Out}
 	runCtx, cancel := context.WithCancel(ctx)

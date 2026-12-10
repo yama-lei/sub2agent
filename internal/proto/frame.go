@@ -98,6 +98,53 @@ type HelloPayload struct {
 	Steal         bool              `json:"steal,omitempty"`
 	LastServerSeq uint64            `json:"last_server_seq,omitempty"`
 	EnvMeta       map[string]string `json:"env_meta,omitempty"`
+	// Transcripts sets up transcript sync (dev-docs/spec.md §7).
+	Transcripts *TranscriptHello `json:"transcripts,omitempty"`
+}
+
+// TranscriptHello tells the server how to write transcripts in the
+// client's form and, with a key, which of the project's sessions the
+// client holds.
+type TranscriptHello struct {
+	Key              string `json:"key,omitempty"` // base64 KEK from `sub login`; empty: no cloud sync
+	Project          string `json:"project,omitempty"`
+	Home             string `json:"home,omitempty"`
+	RewriteToolNames bool   `json:"rewrite_tool_names,omitempty"`
+	// Files are the project's local transcripts, most recent first.
+	Files []TranscriptFile `json:"files,omitempty"`
+}
+
+// TranscriptFile is one local transcript: a session's file, or one nested
+// under it (Subpath).
+type TranscriptFile struct {
+	SessionID string `json:"session_id"`
+	Subpath   string `json:"subpath,omitempty"`
+	Size      int64  `json:"size"`
+	MTime     int64  `json:"mtime"` // unix seconds
+}
+
+// Transcript sync status in a welcome.
+const (
+	TranscriptsOn       = "on"
+	TranscriptsOff      = "off"       // no key, or the server keeps no archive
+	TranscriptsKeyStale = "key_stale" // the password changed: run `sub login`
+)
+
+// TranscriptWelcome answers TranscriptHello: whether the archive is in
+// use and which local files the server wants (from Offset on).
+type TranscriptWelcome struct {
+	Status string           `json:"status"`
+	Need   []TranscriptNeed `json:"need,omitempty"`
+}
+
+// TranscriptNeed asks for a local file from Offset on; PrefixSHA256 is the
+// hex SHA-256 of the server's first Offset bytes, which the client's must
+// match.
+type TranscriptNeed struct {
+	SessionID    string `json:"session_id"`
+	Subpath      string `json:"subpath,omitempty"`
+	Offset       int64  `json:"offset"`
+	PrefixSHA256 string `json:"prefix_sha256,omitempty"`
 }
 
 // WelcomePayload acknowledges a session start or reconnect.
@@ -112,6 +159,8 @@ type WelcomePayload struct {
 	Gap           bool     `json:"gap,omitempty"`
 	LastClientSeq uint64   `json:"last_client_seq,omitempty"`
 	Capabilities  []string `json:"capabilities,omitempty"`
+	// Transcripts answers hello.transcripts.
+	Transcripts *TranscriptWelcome `json:"transcripts,omitempty"`
 }
 
 // SyncFile carries one lightweight project instruction/command/agent file.
@@ -164,23 +213,33 @@ type MCPResultPayload struct {
 	IsError bool            `json:"is_error,omitempty"`
 }
 
-// TranscriptSyncPayload streams incremental session JSONL entries from server
-// to client so local native CLIs can see and resume past sessions.
+// TranscriptSyncPayload streams session JSONL lines, already in the
+// client's form, from server to client. The lines are the bytes
+// join(Lines, "\n") + "\n", to be appended where the client's file is
+// exactly Offset bytes long; PrefixSHA256, when set, is the hex SHA-256 of
+// those first Offset bytes (dev-docs/spec.md §7.4).
 type TranscriptSyncPayload struct {
-	Agent     string   `json:"agent"`
-	SessionID string   `json:"session_id"`
-	Subpath   string   `json:"subpath,omitempty"`
-	Offset    int64    `json:"offset"`
-	Lines     []string `json:"lines"`
+	Agent        string   `json:"agent"`
+	SessionID    string   `json:"session_id"`
+	Subpath      string   `json:"subpath,omitempty"`
+	Offset       int64    `json:"offset"`
+	PrefixSHA256 string   `json:"prefix_sha256,omitempty"`
+	Lines        []string `json:"lines"`
 }
 
-// TranscriptUploadPayload seeds the remote sandbox with a local session file
-// when resuming a conversation originally run locally or on another node.
+// TranscriptUploadPayload sends part of a local transcript the server
+// asked for in welcome.transcripts.need, from Offset on. The last frame of
+// a file has Final set, with SHA256 of the whole file, or Skip when the
+// client's file does not continue the server's.
 type TranscriptUploadPayload struct {
 	Agent     string `json:"agent"`
 	SessionID string `json:"session_id"`
 	Subpath   string `json:"subpath,omitempty"`
-	DataB64   string `json:"data_b64"`
+	Offset    int64  `json:"offset"`
+	DataB64   string `json:"data_b64,omitempty"`
+	Final     bool   `json:"final,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	Skip      bool   `json:"skip,omitempty"`
 }
 
 // UsagePayload reports passive token/cost/rate-limit telemetry to the client.

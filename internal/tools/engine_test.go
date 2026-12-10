@@ -99,31 +99,6 @@ func TestCollectProjectSyncAndTranscriptMirror(t *testing.T) {
 	if _, leaked := bundle.SafeSettings["env"]; leaked {
 		t.Fatal("env must NOT be included in SafeSettings")
 	}
-
-	// Test local transcript mirroring with shadow path & tool name rewriting.
-	home := t.TempDir()
-	mirror := &TranscriptMirror{
-		Home:             home,
-		LocalCwd:         ws,
-		ShadowCwd:        "/workspace",
-		Agent:            "claude",
-		RewriteToolNames: true,
-	}
-	dst, err := mirror.Append(proto.TranscriptSyncPayload{
-		Agent:     "claude",
-		SessionID: "sess-abc",
-		Lines:     []string{`{"cwd":"/workspace","tool":"mcp__remote__Read"}`},
-	})
-	if err != nil {
-		t.Fatalf("Append: %v", err)
-	}
-	loaded, err := LoadLocalTranscript(home, "claude", ws, "sess-abc")
-	if err != nil {
-		t.Fatalf("LoadLocalTranscript: %v", err)
-	}
-	if !strings.Contains(string(loaded), ws) || !strings.Contains(string(loaded), `"Read"`) {
-		t.Fatalf("unexpected mirrored transcript at %s: %s", dst, string(loaded))
-	}
 }
 
 // The gate no longer asks anyone, so what it still refuses must hold on its

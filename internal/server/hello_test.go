@@ -1,7 +1,6 @@
 package server_test
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -115,94 +114,10 @@ func sendPrelude(rc *rawConn, upload *proto.TranscriptUploadPayload) {
 	}
 }
 
-// The uploaded session id was joined into the server's account home unchecked,
-// so "../" walked out of the session directory and wrote anywhere the server
-// user could.
-func TestTranscriptUploadCannotEscapeSessionHome(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp) // session roots are created under TMPDIR
-	argv := filepath.Join(tmp, "argv.txt")
-	srv := startTestServer(t, map[string]string{"claude": writeRecorder(t, tmp, "claude", argv)}, nil)
-
-	const resume = "0b9c4f7e-1d2a-4c55-9a8e-3f1e2d3c4b5a"
-	rc := srv.dialRaw(t)
-	h := validHello("claude", tmp)
-	h.ResumeID = resume
-	rc.send(proto.FrameHello, h)
-	rc.waitFor(proto.FrameWelcome, 5*time.Second)
-	sendPrelude(rc, &proto.TranscriptUploadPayload{
-		Agent:     "claude",
-		SessionID: "../../../../../escape",
-		DataB64:   base64.StdEncoding.EncodeToString([]byte("PWNED_BY_CLIENT\n")),
-	})
-	expectRejected(t, rc, "bad_request")
-	assertNeverRan(t, argv)
-
-	_ = filepath.Walk(tmp, func(p string, info os.FileInfo, err error) error {
-		if err == nil && info.Mode().IsRegular() {
-			if b, _ := os.ReadFile(p); strings.Contains(string(b), "PWNED_BY_CLIENT") {
-				t.Errorf("upload written to %s", p)
-			}
-		}
-		return nil
-	})
-}
-
-// After a resume the server re-sent the seeded transcript to the client, which
-// appended every old line to its local copy a second time.
-func TestResumedTranscriptIsNotMirroredTwice(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	fake := filepath.Join(tmp, "claude")
-	// Appends one line to the resumed transcript, as the real CLI would.
-	script := `#!/bin/sh
-sid=""
-while [ $# -gt 0 ]; do
-  [ "$1" = "--resume" ] && sid="$2"
-  shift
-done
-for f in "$CLAUDE_CONFIG_DIR"/projects/*/"$sid".jsonl; do
-  echo '{"type":"user","marker":"NEW_REMOTE_LINE"}' >> "$f"
-done
-exec sleep 30
-`
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-
-	const resume = "0b9c4f7e-1d2a-4c55-9a8e-3f1e2d3c4b5a"
-	seeded := `{"type":"user","marker":"SEEDED_LOCAL_LINE"}` + "\n"
-	rc := srv.dialRaw(t)
-	h := validHello("claude", tmp)
-	h.ResumeID = resume
-	rc.send(proto.FrameHello, h)
-	rc.waitFor(proto.FrameWelcome, 5*time.Second)
-	sendPrelude(rc, &proto.TranscriptUploadPayload{
-		Agent:     "claude",
-		SessionID: resume,
-		DataB64:   base64.StdEncoding.EncodeToString([]byte(seeded)),
-	})
-
-	env := rc.waitFor(proto.FrameTranscriptSync, 5*time.Second)
-	var ts proto.TranscriptSyncPayload
-	if err := json.Unmarshal(env.Payload, &ts); err != nil {
-		t.Fatal(err)
-	}
-	if ts.SessionID != resume {
-		t.Fatalf("synced session %q, want %q", ts.SessionID, resume)
-	}
-	joined := strings.Join(ts.Lines, "\n")
-	if strings.Contains(joined, "SEEDED_LOCAL_LINE") {
-		t.Fatalf("seeded line sent back to the client: %q", ts.Lines)
-	}
-	if !strings.Contains(joined, "NEW_REMOTE_LINE") || len(ts.Lines) != 1 {
-		t.Fatalf("lines %q, want only the new remote line", ts.Lines)
-	}
-	if ts.Offset != int64(len(seeded)) {
-		t.Fatalf("offset %d, want %d (after the seeded bytes)", ts.Offset, len(seeded))
-	}
-}
+// TestTranscriptUploadCannotEscapeSessionHome and
+// TestResumedTranscriptIsNotMirroredTwice pinned the --resume upload that
+// transcript sync replaced: TestUnaskedTranscriptUploadRejected and
+// TestLocalTailUploadedAndArchived pin the same failures now.
 
 // Gateway.Close while the CLI still ran raced with the process waiter:
 // Shutdown read the exit state unlocked and polled cmd.ProcessState while

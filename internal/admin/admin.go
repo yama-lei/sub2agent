@@ -47,6 +47,11 @@ type Store interface {
 	UserLogin(ctx context.Context, login string) (id, status, hash string, err error)
 	PasswordHash(ctx context.Context, userID string) (string, error)
 	SetPasswordHash(ctx context.Context, userID, hash string, oneTime bool) error
+	// RewrapTranscriptKey keeps the user's transcript archive readable
+	// under a new password; ResetTranscriptKey starts it over when the old
+	// password is not known (dev-docs/spec.md §7.2).
+	RewrapTranscriptKey(ctx context.Context, userID, oldPw, newPw string) error
+	ResetTranscriptKey(ctx context.Context, userID string) error
 	User(ctx context.Context, id string) (controlplane.UserSummary, error)
 	ListKeys(ctx context.Context, userID string) ([]controlplane.APIKeySummary, error)
 	CreateKey(ctx context.Context, userID, name string) (id, raw string, err error)
@@ -402,6 +407,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, userID s
 	}
 	if !userOK(w, s.store.SetPasswordHash(r.Context(), userID, hash, false)) {
 		return
+	}
+	if err := s.store.RewrapTranscriptKey(r.Context(), userID, in.Current, in.New); err != nil {
+		log.Printf("portal: user %s: rewrapping the transcript key: %v", userID, err)
 	}
 	tok, _, _ := s.sessionToken(r)
 	s.endSessions(userID, tok)
@@ -891,6 +899,9 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, adminID s
 	}
 	if !userOK(w, s.store.SetPasswordHash(r.Context(), id, hash, true)) {
 		return
+	}
+	if err := s.store.ResetTranscriptKey(r.Context(), id); err != nil {
+		log.Printf("admin: user %s: resetting the transcript key: %v", id, err)
 	}
 	s.endSessions(id, "")
 	log.Printf("admin: user %s reset the password of user %s", adminID, id)

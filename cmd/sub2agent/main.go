@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
+	"golang.org/x/term"
 )
 
 const version = "0.1.0-dev"
@@ -35,6 +39,9 @@ func main() {
 			return
 		case "acpc":
 			runACPC(prog, os.Args[2:])
+			return
+		case "login":
+			runLogin(prog, os.Args[2:])
 			return
 		}
 	}
@@ -224,9 +231,50 @@ Usage:
   %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>]
   %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
   %s acpc [claude|codex] [--model <m>] [--cwd <dir>] [-- <acpc args>]   (optional acpc terminal UI)
+  %s login   (portal password -> transcript key: sync sessions with the server, encrypted)
   %s --version
 
 Config:
   ~/.config/sub2agent/config.toml (override with --config or SUB2AGENT_CONFIG)
-`, prog, prog, prog, prog, prog, prog)
+`, prog, prog, prog, prog, prog, prog, prog)
+}
+
+// runLogin saves the transcript key the portal password derives, so the
+// server can keep this user's transcripts encrypted (dev-docs/spec.md
+// §7.2). The password itself is not saved.
+func runLogin(prog string, args []string) {
+	fs := flag.NewFlagSet("login", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
+	_ = fs.Parse(args)
+	cfg, err := config.LoadClient(*cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s login: %v\n", prog, err)
+		os.Exit(1)
+	}
+	fmt.Fprint(os.Stderr, "Portal password: ")
+	var pass []byte
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		pass, err = term.ReadPassword(int(os.Stdin.Fd()))
+		fmt.Fprintln(os.Stderr)
+	} else {
+		line, rerr := bufio.NewReader(os.Stdin).ReadString('\n')
+		pass, err = []byte(strings.TrimRight(line, "\r\n")), rerr
+		if err == io.EOF && len(pass) > 0 {
+			err = nil
+		}
+	}
+	if err != nil || len(pass) == 0 {
+		fmt.Fprintf(os.Stderr, "%s login: no password read\n", prog)
+		os.Exit(1)
+	}
+	key, err := client.FetchTranscriptKey(context.Background(), cfg.Server, cfg.Token, string(pass))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s login: %v\n", prog, err)
+		os.Exit(1)
+	}
+	if err := config.UpdateClient(*cfgPath, func(c *config.ClientConfig) { c.Transcript.Key = key }); err != nil {
+		fmt.Fprintf(os.Stderr, "%s login: %v\n", prog, err)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "Transcript key saved to %s: this project's sessions now sync with the server.\n", *cfgPath)
 }

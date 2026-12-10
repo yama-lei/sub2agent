@@ -210,6 +210,9 @@ func LoadServer(path string) (ServerConfig, error) {
 	if cfg.SpoolBytes <= 0 {
 		cfg.SpoolBytes = 16 * 1024 * 1024
 	}
+	if cfg.Transcript.MountRecent <= 0 {
+		cfg.Transcript.MountRecent = 50
+	}
 	return cfg, nil
 }
 

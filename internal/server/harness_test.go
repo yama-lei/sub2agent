@@ -23,6 +23,7 @@ import (
 type testServer struct {
 	URL    string // ws://.../v1/session
 	Key    string
+	UserID string
 	CP     *controlplane.SQLiteProvider
 	GW     *server.Gateway
 	Config config.ServerConfig
@@ -48,12 +49,13 @@ func startTestServer(t *testing.T, binaries map[string]string, mutate func(*conf
 			t.Fatal(err)
 		}
 	}
-	_, key, err := cp.CreateUser(ctx, "tester", agents, 10.0)
+	uid, key, err := cp.CreateUser(ctx, "tester", agents, 10.0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultServer()
 	cfg.Sandbox.Engine = "none"
+	cfg.DataDir = filepath.Join(tmp, "data") // never the developer's own
 	for a, b := range binaries {
 		cfg.Binaries[a] = b
 	}
@@ -70,6 +72,7 @@ func startTestServer(t *testing.T, binaries map[string]string, mutate func(*conf
 	return &testServer{
 		URL:    "ws" + strings.TrimPrefix(ts.URL, "http") + "/v1/session",
 		Key:    key,
+		UserID: uid,
 		CP:     cp,
 		GW:     gw,
 		Config: cfg,

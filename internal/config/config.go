@@ -60,6 +60,16 @@ type ProjectConfig struct {
 type TranscriptConfig struct {
 	MirrorLocal      bool `toml:"mirror_local"`
 	RewriteToolNames bool `toml:"rewrite_tool_names"`
+	// Key is the transcript key `sub login` derives from the portal
+	// password (base64); empty: no cloud sync (dev-docs/spec.md §7.2).
+	Key string `toml:"key,omitempty"`
+}
+
+// ServerTranscriptConfig tunes transcript cloud sync (dev-docs/spec.md §7).
+type ServerTranscriptConfig struct {
+	// MountRecent is how many of a project's most recent sessions are
+	// placed in the sandbox at start. Default 50.
+	MountRecent int `toml:"mount_recent"`
 }
 
 // TerminalConfig tunes the local PTY terminal.
@@ -92,6 +102,8 @@ type ServerConfig struct {
 	Admin     AdminConfig       `toml:"admin"`
 	Sandbox   SandboxConfig     `toml:"sandbox"`
 	Binaries  map[string]string `toml:"binaries"`
+	// Transcript tunes transcript cloud sync.
+	Transcript ServerTranscriptConfig `toml:"transcript"`
 	// ACPBinaries are the ACP servers for mode "acp" by agent, where the
 	// agent's own binary does not speak ACP (claude: claude-agent-acp).
 	ACPBinaries map[string]string `toml:"acp_binaries"`

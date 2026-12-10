@@ -142,3 +142,22 @@ func (b *Box) Open(ciphertext []byte) ([]byte, error) {
 	}
 	return b.aead.Open(nil, ciphertext[:ns], ciphertext[ns:], nil)
 }
+
+// SealWith encrypts plaintext bound to aad: Open fails unless OpenWith is
+// given the same aad. It returns nonce||ciphertext.
+func (b *Box) SealWith(plaintext, aad []byte) ([]byte, error) {
+	nonce := make([]byte, b.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return b.aead.Seal(nonce, nonce, plaintext, aad), nil
+}
+
+// OpenWith decrypts a SealWith payload sealed with aad.
+func (b *Box) OpenWith(ciphertext, aad []byte) ([]byte, error) {
+	ns := b.aead.NonceSize()
+	if len(ciphertext) < ns+b.aead.Overhead() {
+		return nil, errors.New("crypto: ciphertext too short")
+	}
+	return b.aead.Open(nil, ciphertext[:ns], ciphertext[ns:], aad)
+}

@@ -53,6 +53,9 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 	if err := proto.ValidClientPath(h.Cwd); err != nil {
 		return fmt.Errorf("cwd: %w", err)
 	}
+	if err := validTranscriptHello(h.Transcripts); err != nil {
+		return fmt.Errorf("transcripts: %w", err)
+	}
 	for name, v := range map[string]string{"os": h.OS, "shell": h.Shell, "tool_profile": h.ToolProfile} {
 		if err := validLabel(v, 256); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -68,29 +71,6 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 		if err := validLabel(v, 1024); err != nil {
 			return fmt.Errorf("env_meta %s: %w", k, err)
 		}
-	}
-	return nil
-}
-
-// validateUpload checks a pre-launch transcript upload against the hello that
-// asked for the resume: same agent, same session, a contained subpath.
-func validateUpload(h *proto.HelloPayload, tu *proto.TranscriptUploadPayload) error {
-	if h.ResumeID == "" {
-		return fmt.Errorf("transcript upload without resume_id")
-	}
-	if tu.Agent != h.Agent {
-		return fmt.Errorf("transcript upload for agent %q in a %q session", tu.Agent, h.Agent)
-	}
-	if tu.SessionID != h.ResumeID {
-		return fmt.Errorf("transcript upload for session %q while resuming %q", tu.SessionID, h.ResumeID)
-	}
-	if err := proto.ValidSessionID(tu.SessionID); err != nil {
-		return err
-	}
-	if tu.Subpath != "" {
-		// Nested files (claude subagents) are seeded once transcript
-		// continuity for them lands; until then refuse rather than guess.
-		return fmt.Errorf("transcript upload subpath %q not supported", tu.Subpath)
 	}
 	return nil
 }

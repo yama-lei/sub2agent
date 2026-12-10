@@ -123,3 +123,10 @@ func Generate() (string, error) {
 	}
 	return string(out), nil
 }
+
+// DeriveKey derives a 32-byte encryption key from pw and salt with the
+// hashing parameters. The salt must differ from the one in pw's stored
+// hash, or that hash would give the key away.
+func DeriveKey(pw string, salt []byte) []byte {
+	return derive(pw, salt, memoryKiB, passes, lanes, 32)
+}
