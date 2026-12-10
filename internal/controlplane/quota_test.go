@@ -90,3 +90,28 @@ func TestQuotaReadingsStoredAndFailuresKeepTheLast(t *testing.T) {
 		t.Fatalf("after a good read: %+v", qs[0])
 	}
 }
+
+// An API-key account bills per token and has no subscription windows:
+// it is neither listed for quota nor leased for a quota read (a read
+// would spend the key for nothing).
+func TestAPIKeyAccountHasNoQuotaToRead(t *testing.T) {
+	ctx := context.Background()
+	p := openTestStore(t)
+	id, _, err := p.SaveSignIn(ctx, SaveSignInParams{SignedIn: SignedIn{Agent: "codex", Identity: "key-1",
+		Method: MethodCodexAPIKey, Env: map[string]string{"OPENAI_API_KEY": "sk-test"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs, err := p.AccountQuotas(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range qs {
+		if q.AccountID == id {
+			t.Fatalf("API-key account listed for quota: %+v", q)
+		}
+	}
+	if _, err := p.LeaseAccount(ctx, id); !errors.Is(err, ErrNoAccount) {
+		t.Fatalf("quota lease of an API-key account: %v, want ErrNoAccount", err)
+	}
+}

@@ -150,7 +150,7 @@ func (g *Gateway) runQuotaRead(ctx context.Context, qs QuotaStore, accountID, ag
 			return nil, err
 		}
 	}
-	if err := sandbox.SeedAccountHome(home, work, lease.ConfigDir, agent, lease.Credentials); err != nil {
+	if err := sandbox.SeedAccountHome(home, work, lease.ConfigDir, agent, lease.Credentials, lease.Env); err != nil {
 		return nil, err
 	}
 	creds := sandbox.WatchCredentials(home, agent, lease.Credentials)

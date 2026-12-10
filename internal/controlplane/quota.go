@@ -58,9 +58,9 @@ func (p *SQLiteProvider) AccountQuotas(ctx context.Context) ([]AccountQuota, err
 	rows, err := p.db.QueryContext(ctx, `
 		SELECT a.id, a.name, a.agent, COALESCE(q.windows, '[]'), COALESCE(q.read_at, 0), COALESCE(q.tried_at, 0), COALESCE(q.error, '')
 		FROM accounts a LEFT JOIN account_quota q ON q.account_id = a.id
-		WHERE a.status = 'active'
+		WHERE a.status = 'active' AND a.method NOT IN (?, ?)
 		ORDER BY a.agent, a.priority DESC, a.id
-	`)
+	`, MethodCodexAPIKey, MethodClaudeAPIKey)
 	if err != nil {
 		return nil, err
 	}
@@ -87,14 +87,17 @@ func (p *SQLiteProvider) AccountQuotas(ctx context.Context) ([]AccountQuota, err
 func (p *SQLiteProvider) LeaseAccount(ctx context.Context, accountID string) (*AccountLease, error) {
 	var r accountRow
 	err := p.db.QueryRowContext(ctx, `
-		SELECT id, agent, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
+		SELECT id, agent, method, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
 		FROM accounts WHERE id = ? AND status = 'active'
-	`, accountID).Scan(&r.id, &r.agent, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority)
+	`, accountID).Scan(&r.id, &r.agent, &r.method, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNoAccount
 	}
 	if err != nil {
 		return nil, err
+	}
+	if IsAPIKeyMethod(r.method) {
+		return nil, ErrNoAccount // billed per token: no subscription quota
 	}
 	var creds map[string][]byte
 	if len(r.credsEnc) > 0 {
@@ -135,6 +138,7 @@ func (p *SQLiteProvider) LeaseAccount(ctx context.Context, accountID string) (*A
 		LeaseID:     leaseID,
 		AccountID:   r.id,
 		Agent:       r.agent,
+		Method:      r.method,
 		ConfigDir:   r.configDir,
 		Credentials: creds,
 		Env:         env,

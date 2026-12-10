@@ -1053,7 +1053,9 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 		s.meterPass()
 		if s.lease != nil {
 			_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, reason)
-			s.gw.quotaAfterUse(s.lease.AccountID, s.agent)
+			if !controlplane.IsAPIKeyMethod(s.lease.Method) {
+				s.gw.quotaAfterUse(s.lease.AccountID, s.agent)
+			}
 		}
 		if s.sessRoot != "" {
 			_ = os.RemoveAll(s.sessRoot)
