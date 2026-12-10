@@ -15,13 +15,11 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "0.1.0-dev"
+// version is set at release time: -ldflags "-X main.version=X.Y.Z".
+var version = "dev"
 
 func main() {
-	prog := filepath.Base(os.Args[0])
-	if prog == "" {
-		prog = "sub"
-	}
+	prog := progName(os.Args[0], os.Getenv("SUB2AGENT_PROG"))
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -277,4 +275,18 @@ func runLogin(prog string, args []string) {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "Transcript key saved to %s: this project's sessions now sync with the server.\n", *cfgPath)
+}
+
+// progName is the name the user typed. The npm launcher runs the binary by
+// its full path and passes the command name in SUB2AGENT_PROG, since Windows
+// cannot set argv[0] for a child.
+func progName(argv0, fromLauncher string) string {
+	if fromLauncher != "" {
+		return fromLauncher
+	}
+	prog := strings.TrimSuffix(filepath.Base(argv0), ".exe")
+	if prog == "" || prog == "." {
+		prog = "sub"
+	}
+	return prog
 }

@@ -1,0 +1,201 @@
+# A tag vX.Y.Z on main releases version X.Y.Z. The ci workflow builds the
+# binaries once and tests them on Linux, macOS and Windows; every channel
+# then ships those same files:
+#
+#   GitHub Release  dist/release/* + SHA256SUMS, with build provenance
+#   npm             sub2agent, sub2agent-cli and @sub2agent/<platform>
+#   ghcr.io         yama-lei/sub2agentd for linux/amd64 and linux/arm64
+#
+# A version with a pre-release suffix (v0.2.0-rc.1) is marked as such on
+# GitHub, goes to the npm dist-tag "next" and moves no image "latest" tag.
+# Re-running a failed release skips what is already published.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/sub2agentd
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: v
+        name: version from tag
+        run: |
+          tag=${GITHUB_REF_NAME}
+          if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag $tag is not vX.Y.Z[-pre]"; exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$tag does not point at a commit on main"; exit 1; }
+          version=${tag#v}
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          [[ $version == *-* ]] && pre=true || pre=false
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: meta
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.meta.outputs.version }}
+
+  github:
+    needs: [meta, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - run: tar -xf dist.tar
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/release/*
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/release/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            flags=()
+            [ "${{ needs.meta.outputs.prerelease }}" = true ] && flags+=(--prerelease)
+            gh release create "$GITHUB_REF_NAME" dist/release/* -R "$GITHUB_REPOSITORY" \
+              --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
+          fi
+
+  # npm trusted publishing: npm checks this workflow's OIDC token, so no npm
+  # token is stored anywhere. Each package must name this repository and
+  # release.yml as its trusted publisher on npmjs.com.
+  npm:
+    needs: [meta, ci]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - run: tar -xf dist.tar
+      - name: publish
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          DIST_TAG: ${{ needs.meta.outputs.prerelease == 'true' && 'next' || 'latest' }}
+        run: |
+          set -euo pipefail
+          while read -r dir; do
+            name=$(node -p "require('./dist/npm/$dir/package.json').name")
+            if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+              echo "$name@$VERSION is already published"; continue
+            fi
+            (cd "dist/npm/$dir" && npm publish --access public --provenance --tag "$DIST_TAG")
+          done < dist/npm/publish-order.txt
+
+  image:
+    needs: [meta, ci]
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - run: tar -xf dist.tar
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          build-args: BIN_STAGE=release
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+      - name: record digest
+        run: |
+          mkdir -p digests
+          d='${{ steps.build.outputs.digest }}'
+          touch "digests/${d#sha256:}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  image-manifest:
+    needs: [meta, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: tag the multi-arch image
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tags=(-t "$IMAGE:$VERSION")
+          if [ "$PRERELEASE" != true ]; then
+            minor=${VERSION%.*}
+            tags+=(-t "$IMAGE:$minor" -t "$IMAGE:latest")
+          fi
+          refs=()
+          for f in digests/*; do refs+=("$IMAGE@sha256:$(basename "$f")"); done
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"

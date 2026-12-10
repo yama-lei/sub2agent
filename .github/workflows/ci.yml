@@ -1,0 +1,103 @@
+# Every push and pull request: the checks AGENTS.md asks for before a
+# commit, the client's tests on macOS and Windows, and the npm packages
+# installed and run on all three. Live tests (-tags live) never run here:
+# the repository is public and holds no vendor account.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # One toolchain for CI and releases, so release binaries are reproducible.
+  # go.mod's go line stays the minimum the code builds with.
+  GO_VERSION: "1.27.5"
+  GOTOOLCHAIN: local
+  NODE_VERSION: "24"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: gofmt
+        run: make fmt-check
+      - name: go vet (linux, windows, darwin)
+        run: make vet
+      - name: go test -race
+        run: make test
+      - name: cross-compile
+        run: make cross
+      - name: govulncheck
+        uses: golang/govulncheck-action@v1
+        with:
+          go-version-input: ${{ env.GO_VERSION }}
+          check-latest: false
+      - name: npm launcher tests
+        run: node --test npm/test/*.test.mjs
+      - name: build release files
+        run: make dist ${{ inputs.version && format('VERSION={0}', inputs.version) || '' }}
+      - name: npm smoke (linux-x64)
+        run: scripts/npm-smoke.sh dist/npm
+      # A tarball: artifacts are zipped, and zip drops the executable bit
+      # the published binaries need.
+      - name: pack release files
+        run: tar -cf dist.tar dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  # The client runs on users' Macs and Windows machines: run its tests there
+  # and install the npm packages the linux job built, byte for byte.
+  client:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: client tests
+        shell: bash
+        run: go test ./cmd/sub2agent/... ./internal/client/... ./internal/tools/... ./internal/proto/... ./internal/config/... ./internal/syncpolicy/... ./internal/crypto/...
+      - name: npm launcher tests
+        shell: bash
+        run: node --test npm/test/*.test.mjs
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+      - name: unpack release files
+        shell: bash
+        run: tar -xf dist.tar
+      - name: npm smoke
+        shell: bash
+        run: scripts/npm-smoke.sh dist/npm

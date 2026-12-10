@@ -6,3 +6,4 @@
 !deploy/docker/sub2agentd.toml
 !bin/sub2agentd
 !bin/clients/
+!dist/release/

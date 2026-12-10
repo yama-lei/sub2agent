@@ -1,0 +1,12 @@
+{
+  "name": "sub2agent-cli",
+  "version": "0.0.0",
+  "description": "Alias of the sub2agent package: install sub2agent instead",
+  "license": "UNLICENSED",
+  "homepage": "https://github.com/yama-lei/sub2agent",
+  "repository": { "type": "git", "url": "git+https://github.com/yama-lei/sub2agent.git", "directory": "npm/sub2agent-cli" },
+  "bin": { "sub": "bin/sub.js", "sub2agent": "bin/sub2agent.js" },
+  "files": ["bin", "README.md"],
+  "engines": { "node": ">=18" },
+  "dependencies": {}
+}

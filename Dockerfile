@@ -9,27 +9,40 @@
 #   CGO_ENABLED=0 go build -o bin/sub2agentd ./cmd/sub2agentd && make clients
 #   docker build --build-arg BIN_STAGE=prebuilt -t sub2agentd .
 #
+# A release image takes the binaries `make dist` put under dist/release, for
+# the architecture being built, so it ships the very files the GitHub Release
+# and npm carry:
+#
+#   make dist VERSION=X.Y.Z
+#   docker buildx build --build-arg BIN_STAGE=release --platform linux/amd64 .
+#
 # bwrap needs user namespaces in the container: run it with
 # seccomp/apparmor/systempaths unconfined (deploy/docker/compose.yaml).
 ARG BIN_STAGE=build
 
-FROM golang:1.24-bookworm AS build
+# Keep in step with GO_VERSION in .github/workflows/ci.yml.
+FROM golang:1.27.5-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/sub2agentd ./cmd/sub2agentd
+ARG VERSION=0.0.0-dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -buildid= -X main.version=${VERSION}" -o /out/sub2agentd ./cmd/sub2agentd
 RUN set -e; for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
       os=${t%/*}; arch=${t#*/}; ext=; [ "$os" = windows ] && ext=.exe; \
-      GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+      GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
         -o /out/clients/sub2agent-$os-$arch$ext ./cmd/sub2agent; \
     done
 
 FROM scratch AS prebuilt
 COPY bin/sub2agentd /out/sub2agentd
 COPY bin/clients /out/clients
+
+FROM scratch AS release
+ARG TARGETARCH
+COPY dist/release/sub2agentd-linux-${TARGETARCH} /out/sub2agentd
+COPY dist/release/sub2agent-* /out/clients/
 
 FROM ${BIN_STAGE} AS bin
 

@@ -27,7 +27,8 @@ import (
 	"github.com/yama-lei/sub2agent/internal/signin"
 )
 
-const version = "0.1.0-dev"
+// version is set at release time: -ldflags "-X main.version=X.Y.Z".
+var version = "dev"
 
 func main() {
 	// Run as the BROWSER of a `claude auth login` the admin portal started:

@@ -7,11 +7,32 @@ Instead of spoofing upstream HTTP APIs or replaying OAuth tokens over HTTP, `sub
 - **`sub2agentd` (Server)**: Linux single binary managing WSS sessions, reconnect spool, built-in account pool & scheduling (`config.toml`), per-session OS sandboxes (`bwrap`), multi-agent CLI drivers, passive usage/rate-limit tapping, and hidden `_mcp-shim` / `_xclip-shim` helpers.
 - **`sub` / `sub2agent` (Client)**: Cross-platform single binary (macOS / Linux / Windows) providing lossless PTY rendering, zero-trust local policy gate (approvals come from each CLI's own prompt), Harness-native local tools, project-level config syncing, local transcript mirroring, `@file` & clipboard image bridging, and optional ACP output.
 
-## Quick Start (Dev)
+## Install the client
 
 ```sh
-make build
-make test
+npm i -g sub2agent
+```
+
+This installs the `sub` and `sub2agent` commands: the native client for your platform (macOS, Linux, Windows; x64 and arm64), started by a small Node launcher. A `sub2agentd` server also serves its own matching client without Node:
+
+```sh
+curl -fsSL https://<your-server>/install.sh | sh
+```
+
+Every release on GitHub carries the same binaries with a `SHA256SUMS` file and build provenance (`gh attestation verify <file> -R yama-lei/sub2agent`). The server image is `ghcr.io/yama-lei/sub2agentd:<version>`.
+
+## Releasing
+
+Tag a commit on `main` with `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds every binary once (`make dist`), tests them on Linux, macOS and Windows, and publishes the same files to the GitHub Release, npm and ghcr.io. A tag such as `v0.2.0-rc.1` makes a pre-release, published on npm under the `next` dist-tag.
+
+## Quick Start (Dev)
+
+`make` alone lists every command and the variables it takes.
+
+```sh
+make build      # bin/sub2agentd, bin/sub2agent, bin/sub
+make check      # gofmt, vet, race tests, cross-compile
+make install    # into ~/.local/bin; PREFIX=/usr/local copies with sudo
 ```
 
 ## Server Sandbox
