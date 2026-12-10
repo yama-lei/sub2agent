@@ -29,12 +29,17 @@ type ACPOptions struct {
 	In    io.Reader
 	Out   io.Writer
 	Log   io.Writer // diagnostics; never Out, which belongs to the protocol
+	// ConfigPath names the config file in setup and connection hints.
+	ConfigPath string
 }
 
 // RunACP tunnels the editor's ACP messages to a remote agent, applies the
 // client's own allowlist to the agent's messages, and runs the agent's tool
 // calls locally, asking the editor when the local policy wants approval.
 func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error {
+	if err := checkConfigured(cfg, opts.ConfigPath); err != nil {
+		return err
+	}
 	if opts.Agent == "" {
 		opts.Agent = cfg.DefaultAgent
 	}
@@ -76,10 +81,11 @@ func RunACP(ctx context.Context, cfg config.ClientConfig, opts ACPOptions) error
 	}
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, sessionURL, hdr)
 	if err != nil {
+		status := 0
 		if resp != nil {
-			return fmt.Errorf("connect %s (HTTP %d): %w", sessionURL, resp.StatusCode, err)
+			status = resp.StatusCode
 		}
-		return fmt.Errorf("connect %s: %w", sessionURL, err)
+		return explainDial(err, sessionURL, status, opts.ConfigPath)
 	}
 	defer conn.Close()
 

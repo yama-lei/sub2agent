@@ -35,11 +35,16 @@ type RunOptions struct {
 	Out      io.Writer
 	Notices  io.Writer      // where session notices go once the terminal is restored; nil means stderr
 	Prompter tools.Prompter // optional override (tests); nil uses Overlay.Prompt
+	// ConfigPath names the config file in setup and connection hints.
+	ConfigPath string
 }
 
 // Run connects to sub2agentd over WSS, streams raw TTY <-> remote PTY, executes
 // Reverse-MCP calls locally, mirrors transcripts locally, and handles reconnect.
 func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, error) {
+	if err := checkConfigured(cfg, opts.ConfigPath); err != nil {
+		return 1, err
+	}
 	if opts.Agent == "" {
 		opts.Agent = cfg.DefaultAgent
 	}
@@ -94,6 +99,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	var cols, rows uint16 = 120, 40
 	var ttyFD int
 	isTTY := false
+	var modes termModes // what the remote program changed; see reset
 	if f, ok := opts.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		isTTY = true
 		ttyFD = int(f.Fd())
@@ -106,7 +112,11 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		}
 		// Runs before the restore above: the remote CLI may have turned on
 		// modes cooked mode does not undo (kitty keys, bracketed paste...).
-		defer func() { _, _ = io.WriteString(opts.Out, terminalReset) }()
+		defer func() {
+			if r := modes.reset(); r != "" {
+				_, _ = io.WriteString(opts.Out, r)
+			}
+		}()
 	}
 
 	var writeMu sync.Mutex
@@ -216,10 +226,11 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		defer dcancel()
 		c, resp, err := websocket.DefaultDialer.DialContext(dctx, sessionURL, hdr)
 		if err != nil {
+			status := 0
 			if resp != nil {
-				return nil, welcome, fmt.Errorf("connect %s (HTTP %d): %w", sessionURL, resp.StatusCode, err)
+				status = resp.StatusCode
 			}
-			return nil, welcome, fmt.Errorf("connect %s: %w", sessionURL, err)
+			return nil, welcome, explainDial(err, sessionURL, status, opts.ConfigPath)
 		}
 		env, err := proto.NewEnvelope(proto.FrameHello, 0, 0, "", h)
 		if err == nil {
@@ -430,6 +441,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			}
 			if json.Unmarshal(env.Payload, &p) == nil {
 				if data, err := base64.StdEncoding.DecodeString(p.DataB64); err == nil {
+					modes.observe(data)
 					overlay.WritePTY(data)
 				}
 			}
@@ -552,10 +564,11 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 
 // terminalReset turns off what a remote TUI may have turned on and cooked
 // mode does not undo: kitty keyboard flags, xterm modifyOtherKeys, bracketed
-// paste, focus events, mouse reporting, the alternate screen, a hidden
-// cursor and SGR attributes (pinned by TestExitResetsTerminalModes).
+// paste, focus events, mouse reporting, a hidden cursor and SGR attributes
+// (pinned by TestExitResetsTerminalModes). termModes adds leaving the
+// alternate screen when the program entered it.
 const terminalReset = "\x1b[<u\x1b[>4;0m\x1b[?2004l\x1b[?1004l" +
-	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[?25h\x1b[0m"
+	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?25h\x1b[0m"
 
 // rejectedError is the server's error frame in answer to a hello.
 type rejectedError struct{ code, msg string }

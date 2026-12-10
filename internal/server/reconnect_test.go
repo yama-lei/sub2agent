@@ -285,3 +285,42 @@ func TestExitResetsTerminalModes(t *testing.T) {
 		}
 	}
 }
+
+// The exit-time reset always sent "leave alternate screen"; a terminal that
+// was never on it restores a cursor nobody saved and jumps. Leave it only
+// when the agent entered it.
+func TestResetLeavesAltScreenOnlyIfAgentEnteredIt(t *testing.T) {
+	tmp := t.TempDir()
+	script := filepath.Join(tmp, "plain.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'PLAIN-OUT\\n'\nsleep 0.3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := startTestServer(t, map[string]string{"fakeagent": script}, nil)
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ptmx.Close()
+	defer tty.Close()
+	go io.Copy(io.Discard, ptmx)
+
+	cfg := config.DefaultClient()
+	cfg.Server = srv.URL
+	cfg.Token = srv.Key
+	cfg.Policy.Mode = "local-single"
+	out := &syncBuffer{}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := client.Run(ctx, cfg, client.RunOptions{
+		Agent: "fakeagent", Cwd: tmp, In: tty, Out: out, Notices: io.Discard,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !strings.Contains(got, "PLAIN-OUT") || !strings.Contains(got, "\x1b[?2004l") {
+		t.Fatalf("session output or reset missing:\n%q", got)
+	}
+	if strings.Contains(got, "\x1b[?1049l") {
+		t.Errorf("left the alternate screen the agent never entered:\n%q", got)
+	}
+}

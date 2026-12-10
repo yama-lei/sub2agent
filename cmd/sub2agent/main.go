@@ -79,6 +79,8 @@ func main() {
 		Cwd:      *cwd,
 		ResumeID: *resumeID,
 		Steal:    *steal,
+
+		ConfigPath: *cfgPath,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
@@ -120,7 +122,7 @@ func runACP(prog string, args []string) {
 	if *token != "" {
 		cfg.Token = *token
 	}
-	if err := client.RunACP(context.Background(), cfg, client.ACPOptions{Agent: agentArg, Model: *model, Cwd: *cwd}); err != nil {
+	if err := client.RunACP(context.Background(), cfg, client.ACPOptions{Agent: agentArg, Model: *model, Cwd: *cwd, ConfigPath: *cfgPath}); err != nil {
 		fmt.Fprintf(os.Stderr, "%s acp: %v\n", prog, err)
 		os.Exit(1)
 	}
