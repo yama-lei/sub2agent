@@ -48,7 +48,7 @@ FROM ${BIN_STAGE} AS bin
 
 # Node for the npm-shipped CLIs, taken from the official image of the same
 # Debian release as the runtime below.
-FROM node:24-trixie-slim AS node
+FROM node:25-trixie-slim AS node
 
 FROM debian:13-slim
 RUN apt-get update \
