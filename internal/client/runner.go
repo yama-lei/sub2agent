@@ -304,14 +304,20 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 				}
 			}
 		}()
+		// Idempotent: the reconnect path unpublishes a dropped connection and
+		// may then return without publishing another, so the deferred call
+		// runs on an already-unpublished one.
+		var once sync.Once
 		return func() {
-			close(done)
-			writeMu.Lock()
-			if conn == c {
-				conn = nil
-			}
-			writeMu.Unlock()
-			_ = c.Close()
+			once.Do(func() {
+				close(done)
+				writeMu.Lock()
+				if conn == c {
+					conn = nil
+				}
+				writeMu.Unlock()
+				_ = c.Close()
+			})
 		}
 	}
 
