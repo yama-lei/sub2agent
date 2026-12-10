@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
 )
 
 // TestBwrapUnavailableFailsClosed pins a silent downgrade: with

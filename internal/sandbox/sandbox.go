@@ -19,11 +19,11 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/shim"
-	"github.com/bayma888/sub2agent/internal/syncpolicy"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/shim"
+	"github.com/yama-lei/sub2agent/internal/syncpolicy"
 )
 
 // etcAllowlist is what a vendor CLI needs from /etc: name resolution, TLS

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 const sshSecret = "PRIVATE-KEY-DO-NOT-LEAK"

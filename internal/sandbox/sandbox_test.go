@@ -11,7 +11,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // claudeImport reports an `@` that Claude Code reads as a memory import: at

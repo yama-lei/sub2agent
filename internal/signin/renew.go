@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
 )
 
 // RenewAgents are the agents whose stored sign-ins the server renews.

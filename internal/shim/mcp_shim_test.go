@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 func TestMCPHelperSubprocessRoundTrip(t *testing.T) {

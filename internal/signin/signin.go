@@ -33,8 +33,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
 )
 
 // Methods, by agent.

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // TestLivePredictionCutsKeyLatency types into a real Claude Code session on

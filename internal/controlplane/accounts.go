@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/crypto"
 )
 
 // ErrAccountNotFound is an account id or name the store does not have.

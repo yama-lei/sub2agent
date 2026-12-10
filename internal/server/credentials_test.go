@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/client"
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/crypto"
-	"github.com/bayma888/sub2agent/internal/server"
+	"github.com/yama-lei/sub2agent/internal/client"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/server"
 )
 
 const credRel = ".fakeagent/token.json"

@@ -5,7 +5,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // Bundle bounds. The client collects within them; the server drops anything

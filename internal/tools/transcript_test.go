@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // A malicious or compromised server fully controls transcript_sync frames.

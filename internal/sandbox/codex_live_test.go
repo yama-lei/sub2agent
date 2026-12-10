@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // fakeMCPArg makes the test binary serve MCP on stdio: it stands in for the

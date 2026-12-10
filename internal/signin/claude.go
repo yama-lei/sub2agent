@@ -17,9 +17,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/netproxy"
-	"github.com/bayma888/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/sandbox"
 )
 
 // OpenedURLEnv names the file sub2agentd, run as the BROWSER of a

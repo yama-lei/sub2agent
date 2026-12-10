@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // writeRecorder writes a fake CLI that records its argv to argvFile (and its

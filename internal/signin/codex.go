@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/sandbox"
 )
 
 // Codex CLI's own OAuth client and what it asks for (codex-rs login).

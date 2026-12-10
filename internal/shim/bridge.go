@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // Call represents an incoming MCP tools/call waiting for the remote client's answer.

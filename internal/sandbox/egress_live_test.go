@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/netproxy"
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // TestRealCLIReachesVendorThroughEgress runs each installed vendor CLI under

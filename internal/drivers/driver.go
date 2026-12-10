@@ -2,7 +2,7 @@
 // gemini, opencode, pi, agy).
 package drivers
 
-import "github.com/bayma888/sub2agent/internal/proto"
+import "github.com/yama-lei/sub2agent/internal/proto"
 
 // LaunchSpec describes how to spawn a real CLI inside a session sandbox.
 type LaunchSpec struct {

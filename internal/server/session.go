@@ -18,17 +18,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/acp"
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/crypto"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/netproxy"
-	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/sandbox"
-	"github.com/bayma888/sub2agent/internal/shim"
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
+	"github.com/yama-lei/sub2agent/internal/acp"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/shim"
 )
 
 const maxStageBytes = 25 << 20

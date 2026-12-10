@@ -16,8 +16,8 @@ import (
 
 	"crypto/rand"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/sandbox"
 )
 
 // googleApp is a Google OAuth client an agent signs in under. An

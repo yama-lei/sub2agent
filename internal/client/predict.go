@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // predictor is local echo prediction ("mosh mode", spec §8.4): it draws

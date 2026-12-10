@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/crypto"
-	"github.com/bayma888/sub2agent/internal/dist"
-	"github.com/bayma888/sub2agent/internal/password"
-	"github.com/bayma888/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/install"
+	"github.com/yama-lei/sub2agent/internal/password"
+	"github.com/yama-lei/sub2agent/internal/signin"
 )
 
 type portal struct {
@@ -333,7 +333,7 @@ func TestPortalServesInstallerWhenDownloadsAreOn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "sub2agent-linux-amd64"), []byte("bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	d, err := dist.Open(dir)
+	d, err := install.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

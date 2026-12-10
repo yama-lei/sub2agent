@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/crypto"
 )
 
 func TestSQLiteProviderLifecycle(t *testing.T) {

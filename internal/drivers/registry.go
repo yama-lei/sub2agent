@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/syncpolicy"
+	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/syncpolicy"
 )
 
 // Claude Code tool placement (dev-docs/spec.md §5.3). claudeHarnessTools run

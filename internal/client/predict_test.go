@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // term replays everything the predictor writes into a second screen model:

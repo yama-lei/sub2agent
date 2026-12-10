@@ -12,7 +12,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // runOnTTY runs a session with a real pty as stdin, so Run takes the

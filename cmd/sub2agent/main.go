@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/bayma888/sub2agent/internal/client"
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/client"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 const version = "0.1.0-dev"

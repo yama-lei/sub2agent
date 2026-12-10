@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/crypto"
-	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/server"
 	"github.com/gorilla/websocket"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/server"
 )
 
 // testServer is a real Gateway on a loopback HTTP server, backed by a real

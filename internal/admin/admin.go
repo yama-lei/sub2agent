@@ -30,9 +30,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/password"
-	"github.com/bayma888/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/password"
+	"github.com/yama-lei/sub2agent/internal/signin"
 )
 
 // Store is what the portal keeps its accounts and users in;
@@ -68,7 +68,7 @@ type Server struct {
 	signin *signin.Manager
 
 	// Downloads, when set, serves the client installers and binaries
-	// (see package dist) beside the portal, so the commands the portal
+	// (see package install) beside the portal, so the commands the portal
 	// shows work from the address it was opened at.
 	Downloads http.Handler
 	// PublicURL is the server address the portal's commands name; empty:

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 const syncSecret = "SECRET-SSH-KEY-MATERIAL"

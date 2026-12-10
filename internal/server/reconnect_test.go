@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/client"
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/proto"
 	"github.com/creack/pty"
+	"github.com/yama-lei/sub2agent/internal/client"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // syncBuffer is an io.Writer the test can read while client.Run writes.

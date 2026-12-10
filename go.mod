@@ -1,4 +1,4 @@
-module github.com/bayma888/sub2agent
+module github.com/yama-lei/sub2agent
 
 go 1.22
 

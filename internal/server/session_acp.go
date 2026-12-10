@@ -11,9 +11,9 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/bayma888/sub2agent/internal/acp"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/acp"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 func welcomeCapabilities(mode proto.Mode) []string {

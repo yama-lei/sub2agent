@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/client"
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/client"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // fakeACPAgent stands in for claude-agent-acp: it records what the server

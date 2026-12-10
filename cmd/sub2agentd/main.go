@@ -15,16 +15,16 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/bayma888/sub2agent/internal/admin"
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/controlplane"
-	"github.com/bayma888/sub2agent/internal/crypto"
-	"github.com/bayma888/sub2agent/internal/dist"
-	"github.com/bayma888/sub2agent/internal/password"
-	"github.com/bayma888/sub2agent/internal/sandbox"
-	"github.com/bayma888/sub2agent/internal/server"
-	"github.com/bayma888/sub2agent/internal/shim"
-	"github.com/bayma888/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/admin"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/install"
+	"github.com/yama-lei/sub2agent/internal/password"
+	"github.com/yama-lei/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/server"
+	"github.com/yama-lei/sub2agent/internal/shim"
+	"github.com/yama-lei/sub2agent/internal/signin"
 )
 
 const version = "0.1.0-dev"
@@ -165,14 +165,14 @@ func runServe(args []string) {
 	// name the address the portal was opened at.
 	publicURL := ""
 	if cfg.PublicURL != "" {
-		if publicURL, err = dist.CheckPublicURL(cfg.PublicURL); err != nil {
+		if publicURL, err = install.CheckPublicURL(cfg.PublicURL); err != nil {
 			log.Fatalf("%v", err)
 		}
 	}
-	var downloads *dist.Server
+	var downloads *install.Server
 	mainHandler := gw.Handler()
 	if cfg.ClientDir != "" {
-		if downloads, err = dist.Open(cfg.ClientDir); err != nil {
+		if downloads, err = install.Open(cfg.ClientDir); err != nil {
 			log.Fatalf("%v", err)
 		}
 		downloads.PublicURL = publicURL

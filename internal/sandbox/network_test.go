@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/drivers"
-	"github.com/bayma888/sub2agent/internal/netproxy"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/drivers"
+	"github.com/yama-lei/sub2agent/internal/netproxy"
 )
 
 // testMainHook lets live tests make the binary serve a helper role.

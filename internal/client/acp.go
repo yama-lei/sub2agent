@@ -12,11 +12,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bayma888/sub2agent/internal/acp"
-	"github.com/bayma888/sub2agent/internal/config"
-	"github.com/bayma888/sub2agent/internal/proto"
-	"github.com/bayma888/sub2agent/internal/tools"
 	"github.com/gorilla/websocket"
+	"github.com/yama-lei/sub2agent/internal/acp"
+	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/tools"
 )
 
 // ACPOptions parameterizes `sub acp <agent>`: an editor speaks ACP on In and

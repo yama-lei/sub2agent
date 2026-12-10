@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bayma888/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // Screen owns the local terminal in PTY mode: remote PTY bytes, local echo
