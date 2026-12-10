@@ -52,6 +52,11 @@ type HealthFunc func(ctx context.Context, server string) error
 type MeFunc func(ctx context.Context, server, token string) (*proto.MeResponse, error)
 type UsageFunc func(ctx context.Context, server, token string, days int) (*proto.UsageResponse, error)
 
+// QuotaFunc reads GET /v1/quota; RefreshQuotaFunc asks POST
+// /v1/quota/refresh (admin) to read every account's quota now.
+type QuotaFunc func(ctx context.Context, server, token string) (*proto.QuotaResponse, error)
+type RefreshQuotaFunc func(ctx context.Context, server, token string, req proto.QuotaRefreshRequest) (*proto.QuotaResponse, error)
+
 // Options parameterizes Run. Zero values select the real behavior.
 type Options struct {
 	ConfigPath string
@@ -69,6 +74,9 @@ type Options struct {
 	Health HealthFunc
 	Me     MeFunc
 	Usage  UsageFunc
+	Quota  QuotaFunc
+	// RefreshQuota is u on the Usage tab, for an admin key.
+	RefreshQuota RefreshQuotaFunc
 	// ACPC is the acpc executable; "" looks it up, and none found leaves
 	// acpc mode unavailable.
 	ACPC string
@@ -109,6 +117,12 @@ func Run(ctx context.Context, opts Options) (int, error) {
 	}
 	if opts.Usage == nil {
 		opts.Usage = client.FetchUsage
+	}
+	if opts.Quota == nil {
+		opts.Quota = client.FetchQuota
+	}
+	if opts.RefreshQuota == nil {
+		opts.RefreshQuota = client.RefreshQuota
 	}
 	if opts.Cwd == "" {
 		opts.Cwd, _ = os.Getwd()

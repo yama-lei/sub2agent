@@ -28,6 +28,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/sandbox"
 	"github.com/yama-lei/sub2agent/internal/shim"
+	"github.com/yama-lei/sub2agent/internal/usage"
 )
 
 const maxStageBytes = 25 << 20
@@ -42,6 +43,11 @@ type Gateway struct {
 	// renew, when set, renews a leased account's stored sign-in before a
 	// session is seeded with it (see SetRenewer).
 	renew controlplane.RenewFunc
+
+	// quotaEvery is how often an account's quota is read after use
+	// (cfg.QuotaAfterUse); 0 never.
+	quotaEvery time.Duration
+	quota      quotaState
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -97,11 +103,16 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 	if cfg.Sandbox.Engine == "none" {
 		log.Print(sandbox.NoSandboxWarning)
 	}
+	quotaEvery, err := cfg.QuotaAfterUseInterval()
+	if err != nil {
+		return nil, err
+	}
 	exe, _ := os.Executable()
 	return &Gateway{
-		cfg:     cfg,
-		cp:      cp,
-		selfExe: exe,
+		cfg:        cfg,
+		cp:         cp,
+		quotaEvery: quotaEvery,
+		selfExe:    exe,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  64 << 10,
 			WriteBufferSize: 64 << 10,
@@ -123,6 +134,8 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
 	mux.HandleFunc("GET "+proto.MePath, g.handleMe)
 	mux.HandleFunc("GET "+proto.UsagePath, g.handleUsage)
+	mux.HandleFunc("GET "+proto.QuotaPath, g.handleQuota)
+	mux.HandleFunc("POST "+proto.QuotaRefreshPath, g.handleQuotaRefresh)
 	return mux
 }
 
@@ -385,6 +398,7 @@ type Session struct {
 	attachOnce  sync.Once
 
 	creds *sandbox.CredentialWatch // nil until the account home is seeded
+	meter *usage.Meter             // nil until the account home is seeded
 }
 
 func (g *Gateway) startSession(
@@ -428,6 +442,7 @@ func (g *Gateway) startSession(
 		cancel()
 		return nil, fmt.Errorf("transcripts: %w", err)
 	}
+	s.startMeter()
 
 	br, err := shim.NewBridge(initialTools, s.onMCPCall, s.onMCPDrop, s.onClipReq)
 	if err != nil {
@@ -645,30 +660,11 @@ func (s *Session) waitProcessLoop() {
 	s.Shutdown(controlplane.ReleaseNormal)
 }
 
+// onTapEvent cools an account down when the tap saw it rate limited.
+// Usage is metered from the CLI's own files (meter.go), not the tap.
 func (s *Session) onTapEvent(ev drivers.TapEvent) {
 	if ev.RateLimited {
 		_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, controlplane.ReleaseRateLimited)
-	}
-	if ev.Kind == "usage" && (ev.InputTokens > 0 || ev.OutputToken > 0) {
-		model := ev.Model
-		if model == "" {
-			model = s.model
-		}
-		_ = s.gw.cp.ReportUsage(context.Background(), s.lease.LeaseID, controlplane.UsageReport{
-			SessionID:    s.id,
-			Agent:        s.agent,
-			Model:        model,
-			InputTokens:  ev.InputTokens,
-			OutputTokens: ev.OutputToken,
-			CacheRead:    ev.CacheRead,
-			CacheCreate:  ev.CacheCreate,
-		})
-		s.sendControl(proto.FrameUsage, "", proto.UsagePayload{
-			InputTokens:  ev.InputTokens,
-			OutputTokens: ev.OutputToken,
-			CacheRead:    ev.CacheRead,
-			CacheCreate:  ev.CacheCreate,
-		})
 	}
 }
 
@@ -1052,8 +1048,10 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 		// A CLI stopped by a shutdown wrote its last lines: archive them
 		// before the session directory goes.
 		s.tailPass()
+		s.meterPass()
 		if s.lease != nil {
 			_ = s.gw.cp.ReleaseLease(context.Background(), s.lease.LeaseID, reason)
+			s.gw.quotaAfterUse(s.lease.AccountID, s.agent)
 		}
 		if s.sessRoot != "" {
 			_ = os.RemoveAll(s.sessRoot)

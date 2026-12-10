@@ -69,6 +69,11 @@ func startTerm(t *testing.T, opts Options) *term {
 			return nil, client.ErrNoAccountData
 		}
 	}
+	if opts.Quota == nil {
+		opts.Quota = func(context.Context, string, string) (*proto.QuotaResponse, error) {
+			return nil, client.ErrNoAccountData
+		}
+	}
 	if opts.Cwd == "" {
 		opts.Cwd = t.TempDir()
 	}

@@ -31,6 +31,7 @@ func TestSessionLeaseSkipsSignedOutAccountAndGetsRenewedSignIn(t *testing.T) {
 	}
 	revoked, good := save("a", 500), save("b", 100) // the revoked one is leased first
 	cfg := config.DefaultServer()
+	cfg.QuotaAfterUse = "off" // a test that wants it turns it on
 	cfg.Sandbox.Engine = "none"
 	g, err := NewGateway(cfg, cp)
 	if err != nil {

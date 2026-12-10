@@ -48,6 +48,8 @@ type UsageReport struct {
 	CacheRead    int64
 	CacheCreate  int64
 	CostUSD      float64
+	// Continued is more of a turn an earlier report counted.
+	Continued bool
 }
 
 // ReleaseReason tells the ControlPlane why a lease ended so it can apply cooldowns.

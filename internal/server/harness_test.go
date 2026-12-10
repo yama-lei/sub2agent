@@ -54,6 +54,7 @@ func startTestServer(t *testing.T, binaries map[string]string, mutate func(*conf
 		t.Fatal(err)
 	}
 	cfg := config.DefaultServer()
+	cfg.QuotaAfterUse = "off" // a test that wants it turns it on
 	cfg.Sandbox.Engine = "none"
 	cfg.DataDir = filepath.Join(tmp, "data") // never the developer's own
 	for a, b := range binaries {

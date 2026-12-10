@@ -255,6 +255,22 @@ func LoadServer(path string) (ServerConfig, error) {
 	return cfg, nil
 }
 
+// QuotaAfterUseInterval parses QuotaAfterUse: 0 for off, 10m by default.
+func (c ServerConfig) QuotaAfterUseInterval() (time.Duration, error) {
+	switch v := strings.TrimSpace(c.QuotaAfterUse); v {
+	case "":
+		return 10 * time.Minute, nil
+	case "off", "0":
+		return 0, nil
+	default:
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			return 0, fmt.Errorf("quota_after_use = %q: want a duration of 1m or more, or \"off\"", v)
+		}
+		return d, nil
+	}
+}
+
 // KeepaliveInterval parses Keepalive, defaulting to 20s.
 func (c ServerConfig) KeepaliveInterval() time.Duration { return keepalive(c.Keepalive) }
 

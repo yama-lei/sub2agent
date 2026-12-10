@@ -115,6 +115,11 @@ type ServerConfig struct {
 	// https://sub2agent.example.com, for the commands the portal and
 	// install scripts give out. Empty: the address each request came in at.
 	PublicURL string `toml:"public_url"`
+	// QuotaAfterUse reads a claude or agy account's quota with its own CLI
+	// after a session used it, at most once per this interval per account
+	// (codex sessions report theirs as they run). Default "10m"; "off"
+	// reads only when an admin asks (POST /v1/quota/refresh).
+	QuotaAfterUse string `toml:"quota_after_use"`
 }
 
 type DatabaseConfig struct {

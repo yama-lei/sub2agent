@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS usage_logs (
 	created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_usage_user_created ON usage_logs(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS account_quota (
+	account_id TEXT PRIMARY KEY,
+	windows TEXT NOT NULL DEFAULT '[]',
+	read_at INTEGER NOT NULL DEFAULT 0,
+	tried_at INTEGER NOT NULL DEFAULT 0,
+	error TEXT NOT NULL DEFAULT ''
+);
 `
 
 // UserSummary is a safe read view of a user (never contains raw keys).
@@ -597,11 +605,15 @@ func (p *SQLiteProvider) ReportUsage(ctx context.Context, leaseID string, report
 	if err != nil {
 		return err
 	}
+	turns := 1
+	if report.Continued {
+		turns = 0
+	}
 	_, err = p.db.ExecContext(ctx, `
-		INSERT INTO usage_logs(id, session_id, user_id, account_id, agent, model, input_tokens, output_tokens, cache_read, cache_create, cost_usd, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO usage_logs(id, session_id, user_id, account_id, agent, model, input_tokens, output_tokens, cache_read, cache_create, cost_usd, turns, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, report.SessionID, uid, aid, report.Agent, report.Model,
-		report.InputTokens, report.OutputTokens, report.CacheRead, report.CacheCreate, report.CostUSD, time.Now().Unix())
+		report.InputTokens, report.OutputTokens, report.CacheRead, report.CacheCreate, report.CostUSD, turns, time.Now().Unix())
 	return err
 }
 
