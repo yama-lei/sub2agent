@@ -191,6 +191,19 @@ func LoadServer(path string) (ServerConfig, error) {
 	return cfg, nil
 }
 
+// KeepaliveInterval parses Keepalive, defaulting to 20s.
+func (c ServerConfig) KeepaliveInterval() time.Duration { return keepalive(c.Keepalive) }
+
+// KeepaliveInterval parses Keepalive, defaulting to 20s.
+func (c ClientConfig) KeepaliveInterval() time.Duration { return keepalive(c.Keepalive) }
+
+func keepalive(s string) time.Duration {
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return d
+	}
+	return 20 * time.Second
+}
+
 // IdleDuration parses IdleHibernate, defaulting to 8m.
 func (c ServerConfig) IdleDuration() time.Duration {
 	if d, err := time.ParseDuration(c.IdleHibernate); err == nil && d > 0 {

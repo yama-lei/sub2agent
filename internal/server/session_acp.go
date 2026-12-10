@@ -115,9 +115,7 @@ func (s *Session) emitACP(raw []byte) {
 	if err != nil {
 		return
 	}
-	if _, b, err := s.spool.Append(env); err == nil {
-		s.sendRaw(b)
-	}
+	s.emit(env)
 }
 
 // writeAgent writes one message line to the agent's stdin.

@@ -17,6 +17,9 @@ type ClientConfig struct {
 	Tools        ToolsConfig      `toml:"tools"`
 	Project      ProjectConfig    `toml:"project"`
 	Transcript   TranscriptConfig `toml:"transcript"`
+	// Keepalive is how often sub pings the server; a connection silent for
+	// three intervals is taken as dead and reconnected. Default "20s".
+	Keepalive string `toml:"keepalive"`
 }
 
 type PolicyConfig struct {
@@ -46,15 +49,18 @@ type TranscriptConfig struct {
 
 // ServerConfig maps sub2agentd's static config.toml.
 type ServerConfig struct {
-	Listen        string            `toml:"listen"`
-	DataDir       string            `toml:"data_dir"`
-	IdleHibernate string            `toml:"idle_hibernate"`
-	SpoolBytes    int               `toml:"spool_bytes"`
-	Database      DatabaseConfig    `toml:"database"`
-	Security      SecurityConfig    `toml:"security"`
-	Admin         AdminConfig       `toml:"admin"`
-	Sandbox       SandboxConfig     `toml:"sandbox"`
-	Binaries      map[string]string `toml:"binaries"`
+	Listen        string `toml:"listen"`
+	DataDir       string `toml:"data_dir"`
+	IdleHibernate string `toml:"idle_hibernate"`
+	SpoolBytes    int    `toml:"spool_bytes"`
+	// Keepalive is how often the gateway pings an attached client; a client
+	// silent for three intervals is detached (the session lingers). Default "20s".
+	Keepalive string            `toml:"keepalive"`
+	Database  DatabaseConfig    `toml:"database"`
+	Security  SecurityConfig    `toml:"security"`
+	Admin     AdminConfig       `toml:"admin"`
+	Sandbox   SandboxConfig     `toml:"sandbox"`
+	Binaries  map[string]string `toml:"binaries"`
 	// ACPBinaries are the ACP servers for mode "acp" by agent, where the
 	// agent's own binary does not speak ACP (claude: claude-agent-acp).
 	ACPBinaries map[string]string `toml:"acp_binaries"`

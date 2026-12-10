@@ -186,7 +186,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 				writeErrAndClose(conn, "auth", "session belongs to another user")
 				return
 			}
-			existing.Attach(conn, hello.LastServerSeq, hello.Steal)
+			existing.Attach(conn, hello.LastServerSeq, hello.Steal, true)
 			return
 		}
 		writeErrAndClose(conn, "gone", "session expired or closed")
@@ -316,7 +316,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	g.sessions[sessID] = sess
 	g.mu.Unlock()
 
-	sess.Attach(conn, 0, true)
+	sess.Attach(conn, 0, true, false)
 }
 
 func writeErrAndClose(conn *websocket.Conn, code, msg string) {
@@ -622,10 +622,7 @@ func (s *Session) readPTYLoop(replies map[string]string) {
 			env, _ := proto.NewEnvelope(proto.FramePTYOut, 0, 0, "", map[string]string{
 				"data_b64": base64.StdEncoding.EncodeToString(chunk),
 			})
-			_, raw, err := s.spool.Append(env)
-			if err == nil {
-				s.sendRaw(raw)
-			}
+			s.emit(env)
 		}
 		if err != nil {
 			if errors.Is(err, syscall.EAGAIN) {
@@ -662,8 +659,7 @@ func (s *Session) waitProcessLoop() {
 		"reason":    "process_exited",
 		"exit_code": code,
 	})
-	_, raw, _ := s.spool.Append(env)
-	s.sendRaw(raw)
+	s.emit(env)
 	s.Shutdown(controlplane.ReleaseNormal)
 }
 
@@ -798,36 +794,53 @@ func (s *Session) sendControl(typ proto.FrameType, id string, payload any) {
 	if err != nil {
 		return
 	}
-	raw, err := json.Marshal(env)
+	s.emit(env)
+}
+
+// emit numbers env from the spool and sends it to the attached client, if
+// any. Numbering and sending happen under one lock, so the client sees seq in
+// order and a reattach replays exactly what it missed (dev-docs/spec.md §4.3).
+func (s *Session) emit(env proto.Envelope) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	_, raw, err := s.spool.Append(env)
 	if err != nil {
 		return
 	}
-	s.sendRaw(raw)
-}
-
-func (s *Session) sendRaw(raw []byte) {
 	s.mu.Lock()
 	c := s.conn
 	s.mu.Unlock()
-	if c == nil {
-		return
+	if c != nil {
+		s.writeLocked(c, raw)
 	}
-	s.writeMu.Lock()
-	_ = c.WriteMessage(websocket.TextMessage, raw)
-	s.writeMu.Unlock()
+}
+
+// writeLocked writes one frame with s.writeMu held. A write that cannot
+// finish in time (a tunnel that stopped reading) closes the connection, so
+// the read loop detaches it and the session lingers for a reattach.
+func (s *Session) writeLocked(c *websocket.Conn, raw []byte) {
+	_ = c.SetWriteDeadline(time.Now().Add(3 * s.gw.cfg.KeepaliveInterval()))
+	if err := c.WriteMessage(websocket.TextMessage, raw); err != nil {
+		_ = c.Close()
+	}
 }
 
 // Attach binds a client WebSocket connection to this session, replaying missed spool frames.
-func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal bool) {
+// resumed is true for a client coming back to the session (hello with a
+// session_id): it is sent a welcome and everything after lastServerSeq.
+func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resumed bool) {
+	s.writeMu.Lock()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.writeMu.Unlock()
 		writeErrAndClose(conn, "gone", "session closed")
 		return
 	}
 	if s.conn != nil {
 		if !steal {
 			s.mu.Unlock()
+			s.writeMu.Unlock()
 			writeErrAndClose(conn, "busy", "session already attached (pass --steal to take over)")
 			return
 		}
@@ -840,22 +853,49 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal bool)
 	s.conn = conn
 	s.mu.Unlock()
 
-	if lastServerSeq > 0 {
+	// A new session replays from 0 too: the CLI starts before the first
+	// Attach, and what it printed in between is only in the spool.
+	replay, ok := s.spool.ReplaySince(lastServerSeq)
+	if resumed {
 		welcome, _ := proto.NewEnvelope(proto.FrameWelcome, 0, 0, "", proto.WelcomePayload{
 			SessionID: s.id,
 			Agent:     s.agent,
 			Mode:      s.mode,
 			ShadowCwd: s.shadowDir,
 			Resumed:   true,
+			Gap:       !ok,
 		})
 		wb, _ := json.Marshal(welcome)
-		s.sendRaw(wb)
+		s.writeLocked(conn, wb)
 	}
-	if replay, ok := s.spool.ReplaySince(lastServerSeq); ok {
-		for _, raw := range replay {
-			s.sendRaw(raw)
+	for _, raw := range replay {
+		s.writeLocked(conn, raw)
+	}
+	s.writeMu.Unlock()
+
+	// Keepalive: ping every interval; a client silent (no frame, no pong)
+	// for three intervals is gone, even if a tunnel keeps its socket open.
+	every := s.gw.cfg.KeepaliveInterval()
+	alive := func() { _ = conn.SetReadDeadline(time.Now().Add(3 * every)) }
+	alive()
+	conn.SetPongHandler(func(string) error { alive(); return nil })
+	stopPing := make(chan struct{})
+	defer close(stopPing)
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopPing:
+				return
+			case <-t.C:
+				if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(every)) != nil {
+					_ = conn.Close()
+					return
+				}
+			}
 		}
-	}
+	}()
 
 	// Read loop for this attached WebSocket.
 	for {
@@ -863,6 +903,7 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal bool)
 		if err != nil {
 			break
 		}
+		alive()
 		var env proto.Envelope
 		if json.Unmarshal(raw, &env) != nil {
 			continue

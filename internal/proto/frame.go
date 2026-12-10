@@ -102,11 +102,14 @@ type HelloPayload struct {
 
 // WelcomePayload acknowledges a session start or reconnect.
 type WelcomePayload struct {
-	SessionID     string   `json:"session_id"`
-	Agent         string   `json:"agent"`
-	Mode          Mode     `json:"mode"`
-	ShadowCwd     string   `json:"shadow_cwd,omitempty"`
-	Resumed       bool     `json:"resumed,omitempty"`
+	SessionID string `json:"session_id"`
+	Agent     string `json:"agent"`
+	Mode      Mode   `json:"mode"`
+	ShadowCwd string `json:"shadow_cwd,omitempty"`
+	Resumed   bool   `json:"resumed,omitempty"`
+	// Gap is set on a resumed welcome when frames the client asked for
+	// (seq > last_server_seq) are no longer spooled: its screen is stale.
+	Gap           bool     `json:"gap,omitempty"`
 	LastClientSeq uint64   `json:"last_client_seq,omitempty"`
 	Capabilities  []string `json:"capabilities,omitempty"`
 }

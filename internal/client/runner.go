@@ -1,9 +1,11 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bayma888/sub2agent/internal/config"
@@ -101,6 +104,9 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		if err == nil {
 			defer func() { _ = term.Restore(ttyFD, oldState) }()
 		}
+		// Runs before the restore above: the remote CLI may have turned on
+		// modes cooked mode does not undo (kitty keys, bracketed paste...).
+		defer func() { _, _ = io.WriteString(opts.Out, terminalReset) }()
 	}
 
 	var writeMu sync.Mutex
@@ -156,12 +162,14 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		}
 	}
 
-	overlay := NewOverlay(opts.Out, func() {
+	// bounce makes the remote TUI repaint by nudging its size.
+	bounce := func() {
 		if cols > 1 {
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols - 1, "rows": rows})
 			_ = sendEnv(proto.FramePTYResize, "", map[string]uint16{"cols": cols, "rows": rows})
 		}
-	})
+	}
+	overlay := NewOverlay(opts.Out, bounce)
 	prompter := opts.Prompter
 	if prompter == nil {
 		prompter = overlay.Prompt
@@ -176,21 +184,13 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 	if err != nil {
 		return 1, err
 	}
-	c, resp, err := websocket.DefaultDialer.DialContext(ctx, sessionURL, hdr)
-	if err != nil {
-		if resp != nil {
-			return 1, fmt.Errorf("connect %s (HTTP %d): %w", sessionURL, resp.StatusCode, err)
-		}
-		return 1, fmt.Errorf("connect %s: %w", sessionURL, err)
-	}
-	conn = c
-	defer c.Close()
+	every := cfg.KeepaliveInterval()
 
 	shell := "bash"
 	if runtime.GOOS == "windows" {
 		shell = "powershell"
 	}
-	if err := sendEnv(proto.FrameHello, "", proto.HelloPayload{
+	hello := proto.HelloPayload{
 		Agent:       opts.Agent,
 		Model:       opts.Model,
 		Mode:        proto.ModePTY,
@@ -202,29 +202,118 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		Shell:       shell,
 		ResumeID:    opts.ResumeID,
 		Steal:       opts.Steal,
-	}); err != nil {
-		return 1, err
 	}
 
-	// Read welcome frame.
-	_, wraw, err := c.ReadMessage()
-	if err != nil {
-		return 1, fmt.Errorf("read welcome: %w", err)
+	// lastSeq is the highest server seq handled; a reattach asks for what
+	// follows it, and a frame at or below it is a replay already seen.
+	var lastSeq uint64
+
+	// dial opens a connection, sends hello and reads the welcome. The
+	// connection is not yet published to sendEnv.
+	dial := func(h proto.HelloPayload) (*websocket.Conn, proto.WelcomePayload, error) {
+		var welcome proto.WelcomePayload
+		dctx, dcancel := context.WithTimeout(ctx, 3*every)
+		defer dcancel()
+		c, resp, err := websocket.DefaultDialer.DialContext(dctx, sessionURL, hdr)
+		if err != nil {
+			if resp != nil {
+				return nil, welcome, fmt.Errorf("connect %s (HTTP %d): %w", sessionURL, resp.StatusCode, err)
+			}
+			return nil, welcome, fmt.Errorf("connect %s: %w", sessionURL, err)
+		}
+		env, err := proto.NewEnvelope(proto.FrameHello, 0, 0, "", h)
+		if err == nil {
+			raw, _ := json.Marshal(env)
+			_ = c.SetWriteDeadline(time.Now().Add(3 * every))
+			err = c.WriteMessage(websocket.TextMessage, raw)
+			_ = c.SetWriteDeadline(time.Time{})
+		}
+		if err != nil {
+			c.Close()
+			return nil, welcome, err
+		}
+		_ = c.SetReadDeadline(time.Now().Add(30*time.Second + 3*every))
+		_, wraw, err := c.ReadMessage()
+		if err != nil {
+			c.Close()
+			return nil, welcome, fmt.Errorf("read welcome: %w", err)
+		}
+		var wenv proto.Envelope
+		if err := json.Unmarshal(wraw, &wenv); err != nil {
+			c.Close()
+			return nil, welcome, err
+		}
+		if wenv.Type == proto.FrameError {
+			var pe struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(wenv.Payload, &pe)
+			c.Close()
+			return nil, welcome, &rejectedError{code: pe.Code, msg: pe.Message}
+		}
+		_ = json.Unmarshal(wenv.Payload, &welcome)
+		return c, welcome, nil
 	}
-	var wenv proto.Envelope
-	if err := json.Unmarshal(wraw, &wenv); err != nil {
+
+	// publish makes c the connection sendEnv writes to, with keepalive: a
+	// ping every interval, and a read deadline of three intervals that any
+	// frame, ping or pong pushes back. A tunnel that keeps the socket open
+	// but passes nothing is thus noticed (pinned by
+	// TestFrozenTunnelReconnectsAndReplaysOutput).
+	publish := func(c *websocket.Conn) (stop func()) {
+		alive := func() { _ = c.SetReadDeadline(time.Now().Add(3 * every)) }
+		alive()
+		c.SetPongHandler(func(string) error { alive(); return nil })
+		c.SetPingHandler(func(data string) error {
+			alive()
+			err := c.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(every))
+			if err == websocket.ErrCloseSent {
+				return nil
+			}
+			return err
+		})
+		writeMu.Lock()
+		conn = c
+		writeMu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-t.C:
+					if c.WriteControl(websocket.PingMessage, nil, time.Now().Add(every)) != nil {
+						_ = c.Close()
+						return
+					}
+				}
+			}
+		}()
+		return func() {
+			close(done)
+			writeMu.Lock()
+			if conn == c {
+				conn = nil
+			}
+			writeMu.Unlock()
+			_ = c.Close()
+		}
+	}
+
+	c, welcome, err := dial(hello)
+	if err != nil {
+		var rej *rejectedError
+		if errors.As(err, &rej) {
+			return 1, fmt.Errorf("server rejected session (%s): %s", rej.code, rej.msg)
+		}
 		return 1, err
 	}
-	if wenv.Type == proto.FrameError {
-		var pe struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(wenv.Payload, &pe)
-		return 1, fmt.Errorf("server rejected session (%s): %s", pe.Code, pe.Message)
-	}
-	var welcome proto.WelcomePayload
-	_ = json.Unmarshal(wenv.Payload, &welcome)
+	sessionID := welcome.SessionID
+	unpublish := publish(c)
+	defer func() { unpublish() }()
 
 	// Immediately push project sync bundle, local tool schemas, and optional local transcript.
 	if syncBundle != nil {
@@ -238,6 +327,33 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 				SessionID: opts.ResumeID,
 				DataB64:   base64.StdEncoding.EncodeToString(raw),
 			})
+		}
+	}
+
+	// Replies the session waits on (tool results, clipboard) are kept when
+	// the connection is down and sent once it is back.
+	var outboxMu sync.Mutex
+	var outbox []func() error
+	sendReply := func(typ proto.FrameType, id string, payload any) {
+		if sendEnv(typ, id, payload) == nil {
+			return
+		}
+		outboxMu.Lock()
+		outbox = append(outbox, func() error { return sendEnv(typ, id, payload) })
+		outboxMu.Unlock()
+	}
+	flushOutbox := func() {
+		outboxMu.Lock()
+		pending := outbox
+		outbox = nil
+		outboxMu.Unlock()
+		for i, f := range pending {
+			if f() != nil {
+				outboxMu.Lock()
+				outbox = append(pending[i:], outbox...)
+				outboxMu.Unlock()
+				return
+			}
 		}
 	}
 
@@ -270,6 +386,10 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		})
 	}
 
+	// While reconnecting, Ctrl+C or Ctrl+D gives up instead of being lost.
+	var reconnecting atomic.Bool
+	giveUp := make(chan struct{}, 1)
+
 	// Forward stdin -> overlay or pty_in (with bracketed-paste attachment staging).
 	go func() {
 		buf := make([]byte, 8192)
@@ -278,6 +398,15 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if n > 0 {
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
+				if reconnecting.Load() {
+					if bytes.ContainsAny(chunk, "\x03\x04") {
+						select {
+						case giveUp <- struct{}{}:
+						default:
+						}
+					}
+					continue
+				}
 				if overlay.FeedKey(chunk) {
 					continue
 				}
@@ -292,16 +421,8 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 		}
 	}()
 
-	exitCode := 0
-	for {
-		_, raw, err := c.ReadMessage()
-		if err != nil {
-			return exitCode, nil
-		}
-		var env proto.Envelope
-		if json.Unmarshal(raw, &env) != nil {
-			continue
-		}
+	// handle processes one server frame; done reports the session's end.
+	handle := func(env proto.Envelope) (exitCode int, done bool) {
 		switch env.Type {
 		case proto.FramePTYOut:
 			var p struct {
@@ -318,7 +439,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if json.Unmarshal(env.Payload, &call) == nil {
 				go func(call proto.MCPCallPayload) {
 					res := rt.Execute(runCtx, call, prompter)
-					_ = sendEnv(proto.FrameMCPResult, call.CallID, res)
+					sendReply(proto.FrameMCPResult, call.CallID, res)
 				}(call)
 			}
 
@@ -330,7 +451,7 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 			if json.Unmarshal(env.Payload, &req) == nil {
 				go func() {
 					mime, data, empty := ReadLocalClipboard(req.MimeTypes)
-					_ = sendEnv(proto.FrameClipResp, req.ReqID, map[string]any{
+					sendReply(proto.FrameClipResp, req.ReqID, map[string]any{
 						"req_id":    req.ReqID,
 						"mime_type": mime,
 						"data_b64":  base64.StdEncoding.EncodeToString(data),
@@ -373,7 +494,112 @@ func Run(ctx context.Context, cfg config.ClientConfig, opts RunOptions) (int, er
 				ExitCode int `json:"exit_code"`
 			}
 			_ = json.Unmarshal(env.Payload, &p)
-			return p.ExitCode, nil
+			return p.ExitCode, true
+		}
+		return 0, false
+	}
+
+	for {
+		_, raw, err := c.ReadMessage()
+		if err == nil {
+			var env proto.Envelope
+			if json.Unmarshal(raw, &env) != nil {
+				continue
+			}
+			if env.Seq != 0 {
+				if env.Seq <= lastSeq {
+					continue // replayed, already handled
+				}
+				lastSeq = env.Seq
+			}
+			if code, done := handle(env); done {
+				return code, nil
+			}
+			continue
+		}
+
+		// The connection is gone: reattach to the same session.
+		unpublish()
+		if ctx.Err() != nil {
+			return 1, ctx.Err()
+		}
+		reconnecting.Store(true)
+		writeStatus(opts.Out, "connection lost, reconnecting (Ctrl+C gives up)")
+		nc, nw, rerr := reconnect(ctx, every, giveUp, func() (*websocket.Conn, proto.WelcomePayload, error) {
+			h := hello
+			h.SessionID = sessionID
+			h.LastServerSeq = lastSeq
+			h.Steal = true // the server may not have noticed our old connection is dead
+			h.Cols, h.Rows = cols, rows
+			h.ResumeID = ""
+			return dial(h)
+		})
+		reconnecting.Store(false)
+		if rerr != nil {
+			addNotice("%v", rerr)
+			return 1, nil
+		}
+		c = nc
+		unpublish = publish(c)
+		writeStatus(opts.Out, "reconnected")
+		if nw.Gap {
+			addNotice("some output was lost while disconnected; the screen was redrawn")
+		}
+		flushOutbox()
+		bounce() // repaint over the status lines and any lost output
+	}
+}
+
+// terminalReset turns off what a remote TUI may have turned on and cooked
+// mode does not undo: kitty keyboard flags, xterm modifyOtherKeys, bracketed
+// paste, focus events, mouse reporting, the alternate screen, a hidden
+// cursor and SGR attributes (pinned by TestExitResetsTerminalModes).
+const terminalReset = "\x1b[<u\x1b[>4;0m\x1b[?2004l\x1b[?1004l" +
+	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l\x1b[?25h\x1b[0m"
+
+// rejectedError is the server's error frame in answer to a hello.
+type rejectedError struct{ code, msg string }
+
+func (e *rejectedError) Error() string { return e.code + ": " + e.msg }
+
+func writeStatus(w io.Writer, msg string) {
+	_, _ = fmt.Fprintf(w, "\r\n\x1b[2m[sub2agent] %s\x1b[0m\r\n", msg)
+}
+
+// reconnectWindow bounds how long sub keeps trying; the server keeps a
+// detached session for its idle_hibernate (default 8m).
+const reconnectWindow = 10 * time.Minute
+
+// reconnect retries dial with backoff until it succeeds, the server says the
+// session is over, the user gives up, or reconnectWindow passes.
+func reconnect(ctx context.Context, every time.Duration, giveUp <-chan struct{},
+	dial func() (*websocket.Conn, proto.WelcomePayload, error)) (*websocket.Conn, proto.WelcomePayload, error) {
+	deadline := time.Now().Add(reconnectWindow)
+	wait := every / 4
+	if wait > 500*time.Millisecond {
+		wait = 500 * time.Millisecond
+	}
+	for {
+		c, w, err := dial()
+		if err == nil {
+			return c, w, nil
+		}
+		var rej *rejectedError
+		if errors.As(err, &rej) && rej.code != "busy" {
+			return nil, w, fmt.Errorf("session ended while disconnected (%s): %s", rej.code, rej.msg)
+		}
+		if time.Now().After(deadline) {
+			return nil, w, fmt.Errorf("could not reconnect within %s: %v", reconnectWindow, err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, w, ctx.Err()
+		case <-giveUp:
+			return nil, w, errors.New("gave up reconnecting; the remote session ends on its own after the server's idle timeout")
+		case <-time.After(wait):
+		}
+		if wait *= 2; wait > 5*time.Second {
+			wait = 5 * time.Second
 		}
 	}
 }
