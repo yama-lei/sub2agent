@@ -1,6 +1,6 @@
 module github.com/yama-lei/sub2agent
 
-go 1.24.2
+go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.4.0
@@ -12,7 +12,7 @@ require (
 	github.com/muesli/cancelreader v0.2.2
 	golang.org/x/crypto v0.28.0
 	golang.org/x/net v0.30.0
-	golang.org/x/sys v0.38.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.25.0
 	modernc.org/sqlite v1.33.1
 )
