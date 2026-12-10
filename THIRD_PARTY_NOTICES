@@ -31,3 +31,11 @@ from the following open-source projects:
    License: Apache License 2.0
    The ACP message shapes in internal/acp follow its published schema; no
    code is copied.
+
+5. Lobe Icons (https://github.com/lobehub/lobe-icons, npm @lobehub/icons-static-svg 1.107.0)
+   License: MIT License
+   Copyright (c) 2023 LobeHub
+   Vendored: the agent logos in internal/admin/index.html (AGENT_ICONS:
+   claudecode-color, codex-color, antigravity-color, gemini-color, opencode,
+   pi), with only their <title> and size attributes removed. The logos are
+   trademarks of their owners and identify each vendor's CLI.
