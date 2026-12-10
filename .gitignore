@@ -1,4 +1,6 @@
 bin/
+!/npm/sub2agent/bin/
+!/npm/sub2agent-cli/bin/
 dist/
 *.log
 *.db
