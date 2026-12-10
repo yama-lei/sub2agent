@@ -79,7 +79,7 @@ tr:last-child td{border-bottom:0}
 .pill.mute{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
 .pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
 .agent{display:inline-flex;align-items:center;gap:8px;font-weight:600}
-.agent i{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-style:normal;font-size:11px;color:#fff}
+.agent i{width:22px;height:22px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);display:grid;place-items:center;font-style:normal;font-size:11px;color:#fff}
 .sub{color:var(--muted);font-size:12.5px}
 .err{color:var(--bad);font-size:12.5px;max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
@@ -134,7 +134,44 @@ tr:last-child td{border-bottom:0}
 .hero p{margin:0;color:var(--muted)}
 .login h1{font-size:20px;margin:14px 0 4px}
 .login p{color:var(--muted);margin:0 0 22px}
-@media (max-width:820px){.side{display:none}.content{padding:16px}.row{grid-template-columns:1fr}.pick{grid-template-columns:1fr}}
+/* console v2 */
+.nav .grp{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);padding:14px 12px 6px}
+.nav .grp:first-child{padding-top:0}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+.filters .in{width:auto;min-width:130px}
+.filters input.in{min-width:200px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+.mb{margin-bottom:16px}
+.chart{width:100%;height:auto;display:block}
+.chart .grid{stroke:var(--line);stroke-width:1}
+.chart .ax{fill:var(--faint);font-size:11px}
+.chart .bar{fill:var(--pri2)}
+.chart rect.hit:hover+.bar,.chart .bar.hl{fill:var(--pri)}
+.tip{position:fixed;z-index:50;pointer-events:none;background:#111827;color:#f9fafb;border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.2)}
+.tip b{display:block;font-size:12.5px}
+.bars{display:flex;flex-direction:column;gap:10px}
+.brow{display:grid;grid-template-columns:minmax(90px,38%) 1fr auto;gap:10px;align-items:center;font-size:13px}
+.brow .bl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt{height:8px;background:var(--bg);border-radius:4px;overflow:hidden}
+.bf{height:100%;background:var(--pri2);border-radius:4px;min-width:2px}
+.brow .bv{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+th.num{text-align:right}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line)}
+.pager .sub{margin-right:auto}
+.kv{display:grid;grid-template-columns:200px 1fr;gap:0}
+.kv>div{padding:10px 0;border-bottom:1px solid var(--line)}
+.kv>div:nth-last-child(-n+2){border-bottom:0}
+.kv .k{color:var(--muted)}
+.agentrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.agentrow:last-child{border-bottom:0}
+.stat .s2{color:var(--muted);font-size:12px;margin-top:2px}
+.meter{height:6px;background:var(--bg);border-radius:3px;margin-top:8px;overflow:hidden}
+.meter>div{height:100%;background:var(--pri2)}
+.meter.warn>div{background:var(--warn)}.meter.bad>div{background:var(--bad)}
+#mnav{display:none}
+@media (max-width:1000px){.grid2{grid-template-columns:1fr}}
+@media (max-width:820px){.side{display:none}#mnav{display:block;width:auto}.top{padding:0 16px}.content{padding:16px}.row{grid-template-columns:1fr}.pick{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -174,21 +211,37 @@ tr:last-child td{border-bottom:0}
   <aside class="side">
     <div class="brand"><div class="logo">S</div>sub2agent</div>
     <nav class="nav">
+      <div class="grp">Console</div>
+      <a data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Dashboard</a>
+      <a data-page="usage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Usage</a>
+      <a data-page="sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>Sessions</a>
+      <a data-page="keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>API keys</a>
       <a data-page="guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 8h8M8 12h5"/></svg>Get started</a>
-      <a data-page="keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>My keys</a>
-      <a data-page="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</a>
+      <a data-page="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</a>
+      <div class="grp admin">Administration</div>
+      <a data-page="admin" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Overview</a>
       <a data-page="accounts" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>Accounts</a>
       <a data-page="users" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></svg>Users</a>
+      <a data-page="asessions" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M7 14h4"/></svg>All sessions</a>
+      <a data-page="ausage" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-6"/></svg>All usage</a>
+      <a data-page="system" class="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>System</a>
     </nav>
     <div class="foot"><div id="whoami" style="margin-bottom:8px"></div><button class="btn sm" id="logout">Sign out</button></div>
   </aside>
   <main class="main">
-    <div class="top"><h1 id="pageTitle">Accounts</h1><div class="toolbar" id="topActs"></div></div>
+    <div class="top"><div class="toolbar"><select id="mnav" class="in" aria-label="Page"></select><h1 id="pageTitle"></h1></div><div class="toolbar" id="topActs"></div></div>
     <div class="content">
+      <section id="dashboardPage" class="hidden"></section>
+      <section id="usagePage" class="hidden"></section>
+      <section id="sessionsPage" class="hidden"></section>
+      <section id="adminPage" class="hidden"></section>
+      <section id="asessionsPage" class="hidden"></section>
+      <section id="ausagePage" class="hidden"></section>
+      <section id="systemPage" class="hidden" style="max-width:860px"></section>
       <section id="guidePage" class="hidden guide"></section>
       <section id="keysPage" class="hidden">
         <div class="card">
-          <div class="hd"><h2>My API keys</h2><button class="btn pri" id="addKey">+ New key</button></div>
+          <div class="hd"><h2>API keys</h2><button class="btn pri" id="addKey">+ New key</button></div>
           <div class="tw"><table><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th></th></tr></thead>
           <tbody id="keyRows"></tbody></table></div>
         </div>
@@ -199,17 +252,22 @@ tr:last-child td{border-bottom:0}
         <div class="stats" id="stats"></div>
         <div class="card">
           <div class="hd"><h2>Account pool</h2><div class="toolbar">
+            <input id="accSearch" class="in" style="width:200px" type="search" placeholder="Search name or email">
             <select id="agentFilter" class="in" style="width:auto"><option value="">All agents</option></select>
+            <select id="accStatus" class="in" style="width:auto"><option value="">Any status</option><option value="ready">Ready</option><option value="busy">In use</option><option value="cooling">Cooling down</option><option value="disabled">Disabled</option><option value="attention">Needs attention</option></select>
             <button class="btn" id="refresh">Refresh</button>
             <button class="btn pri" id="addAccount">+ Add account</button></div></div>
-          <div class="tw"><table><thead><tr><th>Account</th><th>Agent</th><th>Status</th><th>Sign-in</th><th>Load</th><th>Priority</th><th></th></tr></thead>
+          <div class="tw"><table><thead><tr><th>Account</th><th>Agent</th><th>Status</th><th>Sign-in</th><th>Load</th><th>Priority</th><th class="num">Today</th><th></th></tr></thead>
           <tbody id="accountRows"></tbody></table></div>
         </div>
       </section>
       <section id="usersPage" class="hidden">
         <div class="card">
-          <div class="hd"><h2>Users</h2><button class="btn pri" id="addUser">+ New user</button></div>
-          <div class="tw"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Password</th><th>Agents</th><th>Daily budget</th><th></th></tr></thead>
+          <div class="hd"><h2>Users</h2><div class="toolbar">
+            <input id="userSearch" class="in" style="width:220px" type="search" placeholder="Search name or email">
+            <select id="userRole" class="in" style="width:auto"><option value="">Any role</option><option value="admin">Admins</option><option value="user">Users</option></select>
+            <button class="btn pri" id="addUser">+ New user</button></div></div>
+          <div class="tw"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Password</th><th>Agents</th><th>Daily budget</th><th class="num">Today</th><th class="num">7 days</th><th></th></tr></thead>
           <tbody id="userRows"></tbody></table></div>
         </div>
       </section>
@@ -244,6 +302,8 @@ const IMPORT_HINT = {
 
 // ---------- tiny DOM helpers (values always go in as text) ----------
 const $ = (s) => document.querySelector(s);
+// replaceChildren would print a conditional null child as the text "null".
+Element.prototype.fill = function (...kids) { this.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); return this; };
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -287,8 +347,8 @@ function agentTag(a) {
 let onClose = null;
 function openModal(title, body, foot, closing) {
   $("#mTitle").textContent = title;
-  $("#mBody").replaceChildren(body);
-  $("#mFoot").replaceChildren(...(foot || []));
+  $("#mBody").fill(body);
+  $("#mFoot").fill(...(foot || []));
   $("#mFoot").classList.toggle("hidden", !foot || !foot.length);
   $("#modal").classList.remove("hidden");
   onClose = closing || null;
@@ -333,19 +393,330 @@ $("#spOut").onclick = async () => { try { await api("POST", "/logout"); } catch 
 $("#logout").onclick = async () => { try { await api("POST", "/logout"); } catch (_) {} showLogin(); };
 
 // ---------- pages ----------
-const PAGES = {guide: "Get started", keys: "My keys", account: "Account", accounts: "Accounts", users: "Users"};
-let page = "", me = null;
+const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", keys: "API keys", guide: "Get started", account: "Profile",
+  admin: "Overview", accounts: "Accounts", users: "Users", asessions: "All sessions", ausage: "All usage", system: "System"};
+const ADMIN_PAGES = new Set(["admin", "accounts", "users", "asessions", "ausage", "system"]);
+let page = "", me = null, params = {};
 document.querySelectorAll(".nav a").forEach((a) => a.onclick = () => go(a.dataset.page));
-function go(p) {
-  if (!PAGES[p] || (!isAdmin() && (p === "accounts" || p === "users"))) p = isAdmin() ? "accounts" : "guide";
-  page = p;
+$("#mnav").onchange = () => go($("#mnav").value);
+function go(p, opts) {
+  if (!PAGES[p] || (!isAdmin() && ADMIN_PAGES.has(p))) p = isAdmin() ? "admin" : "dashboard";
+  page = p; params = opts || {};
   if (location.hash !== "#" + p) history.replaceState(null, "", "#" + p);
   document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("on", a.dataset.page === p));
   for (const k of Object.keys(PAGES)) $("#" + k + "Page").classList.toggle("hidden", k !== p);
   $("#pageTitle").textContent = PAGES[p];
-  ({guide: renderGuide, keys: loadKeys, account: renderAccount, accounts: loadAccounts, users: loadUsers})[p]();
+  $("#mnav").value = p;
+  untip();
+  $("#topActs").fill(h("button", {class: "btn sm", title: "Reload this page's data", onclick: () => go(page, params)}, "Refresh"));
+  ({dashboard: loadDashboard, usage: loadUsage, sessions: loadSessions, guide: renderGuide, keys: loadKeys, account: renderAccount,
+    admin: loadOverview, accounts: loadAccounts, users: loadUsers, asessions: loadAdminSessions, ausage: loadAdminUsage, system: loadSystem})[p]();
 }
 function isAdmin() { return !!me && me.role === "admin"; }
+// fail reports an error, unless it only signed the user out
+function fail(e) { if (e.message !== "signed out") toast(e.message, true); }
+// stale is true once the user has left the page a load started on
+function stillOn(p) { const at = page; return () => page === at && page === p; }
+
+// ---------- formatting ----------
+function fmtN(n) {
+  n = +n || 0; const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(1) + "B";
+  if (a >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (a >= 1e4) return (n / 1e3).toFixed(1) + "k";
+  return n.toLocaleString();
+}
+const fmtUSD = (n) => "$" + (+n || 0).toFixed(2);
+const tokensOf = (t) => (t.input_tokens || 0) + (t.output_tokens || 0) + (t.cache_read || 0) + (t.cache_create || 0);
+const when = (iso) => iso ? new Date(iso).toLocaleString() : "—";
+function dur(a, b) {
+  const s = Math.max(0, ((b ? new Date(b) : Date.now()) - new Date(a)) / 1000);
+  if (s < 60) return Math.round(s) + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h " + Math.floor(s % 3600 / 60) + "m";
+  return Math.floor(s / 86400) + "d " + Math.floor(s % 86400 / 3600) + "h";
+}
+function qs(o) {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(o)) if (v !== "" && v != null) u.set(k, v);
+  const s = u.toString(); return s ? "?" + s : "";
+}
+function stat(k, v, sub, meter) {
+  return h("div", {class: "card stat"}, h("div", {class: "k"}, k), h("div", {class: "v"}, v), sub ? h("div", {class: "s2"}, sub) : null, meter || null);
+}
+function card(title, body, acts) {
+  return h("div", {class: "card mb"}, h("div", {class: "hd"}, h("h2", {}, title), acts || null), body);
+}
+const bd = (...k) => h("div", {class: "bd"}, ...k);
+function select(opts, value, onchange, label) {
+  const s = h("select", {class: "in", "aria-label": label || null, onchange: () => onchange(s.value)},
+    ...opts.map(([v, l]) => h("option", {value: v}, l)));
+  s.value = value == null ? "" : value;
+  return s;
+}
+const RANGES = [["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+function agentOpts(all) { return [["", "All agents"], ...(all || Object.keys(AGENTS)).map((a) => [a, (AGENTS[a] || {label: a}).label])]; }
+function pager(total, off, lim, onGo) {
+  return h("div", {class: "pager"}, h("span", {class: "sub"}, total ? (off + 1) + "–" + Math.min(off + lim, total) + " of " + total.toLocaleString() : "Nothing to show"),
+    h("button", {class: "btn sm", disabled: off <= 0, onclick: () => onGo(Math.max(0, off - lim))}, "‹ Prev"),
+    h("button", {class: "btn sm", disabled: off + lim >= total, onclick: () => onGo(off + lim)}, "Next ›"));
+}
+function table(head, rows, emptyText) {
+  return h("div", {class: "tw"}, h("table", {}, h("thead", {}, h("tr", {}, ...head.map((c) => h("th", {class: c.endsWith("#") ? "num" : null}, c.replace(/#$/, ""))))),
+    h("tbody", {}, ...(rows.length ? rows : [h("tr", {}, h("td", {colspan: head.length, class: "empty"}, emptyText || "Nothing here yet."))]))));
+}
+const td = (...k) => h("td", {}, ...k);
+const tdn = (...k) => h("td", {class: "num"}, ...k);
+
+// ---------- charts (inline SVG; one series, hover for the numbers) ----------
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  for (const k of kids) e.append(k);
+  return e;
+}
+function tip(ev, lines) {
+  let t = $("#tip");
+  if (!t) { t = h("div", {id: "tip", class: "tip"}); document.body.append(t); }
+  t.fill(h("b", {}, lines[0]), ...lines.slice(1).map((l) => h("div", {}, l)));
+  t.classList.remove("hidden");
+  const x = Math.min(ev.clientX + 14, innerWidth - t.offsetWidth - 8), y = Math.max(8, ev.clientY - t.offsetHeight - 10);
+  t.style.left = x + "px"; t.style.top = y + "px";
+}
+function untip() { const t = $("#tip"); if (t) t.classList.add("hidden"); }
+function niceMax(m) {
+  const p = Math.pow(10, Math.floor(Math.log10(m)));
+  for (const f of [1, 2, 2.5, 5, 10]) if (f * p >= m) return f * p;
+  return 10 * p;
+}
+// dayChart: tokens per UTC day, as bars with a 4px rounded top
+function dayChart(days) {
+  const W = 760, H = 210, L = 46, B = 24, T = 10, ih = H - T - B;
+  const vals = days.map(tokensOf), top = niceMax(Math.max(1, ...vals));
+  const svg = sv("svg", {viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": "Tokens per day"});
+  for (let i = 0; i <= 4; i++) {
+    const y = T + ih * (1 - i / 4);
+    svg.append(sv("line", {x1: L, x2: W, y1: y, y2: y, class: "grid"}), sv("text", {x: L - 8, y: y + 4, class: "ax", "text-anchor": "end"}, fmtN(top * i / 4)));
+  }
+  const bw = (W - L) / days.length, every = Math.ceil(days.length / 10);
+  days.forEach((d, i) => {
+    const v = vals[i], bh = ih * v / top, x = L + i * bw, w = Math.max(2, Math.min(36, bw - 4)), bx = x + (bw - w) / 2, r = Math.min(4, bh, w / 2);
+    const bar = v > 0 ? sv("path", {class: "bar", d: "M" + bx + "," + (T + ih) + "V" + (T + ih - bh + r) + "Q" + bx + "," + (T + ih - bh) + " " + (bx + r) + "," + (T + ih - bh) +
+      "H" + (bx + w - r) + "Q" + (bx + w) + "," + (T + ih - bh) + " " + (bx + w) + "," + (T + ih - bh + r) + "V" + (T + ih) + "Z"}) : null;
+    if (bar) svg.append(bar);
+    if (i % every === 0 || i === days.length - 1) svg.append(sv("text", {x: x + bw / 2, y: H - 6, class: "ax", "text-anchor": "middle"}, d.date.slice(5)));
+    const hit = sv("rect", {x, y: T, width: bw, height: ih, fill: "transparent"});
+    hit.addEventListener("mousemove", (e) => { if (bar) bar.classList.add("hl"); tip(e, [d.date + " (UTC)", fmtN(v) + " tokens · " + (d.turns || 0) + " turns",
+      "input " + fmtN(d.input_tokens) + " · output " + fmtN(d.output_tokens), "cache read " + fmtN(d.cache_read) + " · write " + fmtN(d.cache_create), "cost " + fmtUSD(d.cost_usd)]); });
+    hit.addEventListener("mouseleave", () => { if (bar) bar.classList.remove("hl"); untip(); });
+    svg.append(hit);
+  });
+  return svg;
+}
+// barList ranks rows by value as horizontal bars, label and number in text
+function barList(rows, label, value, fmt) {
+  if (!rows.length) return h("div", {class: "empty"}, "No usage in this range.");
+  const max = Math.max(1, ...rows.map(value));
+  return h("div", {class: "bars"}, ...rows.map((r) => h("div", {class: "brow"}, h("div", {class: "bl", title: typeof label(r) === "string" ? label(r) : null}, label(r)),
+    h("div", {class: "bt"}, h("div", {class: "bf", style: "width:" + (100 * value(r) / max).toFixed(1) + "%"})), h("div", {class: "bv"}, fmt(r)))));
+}
+const modelLabel = (m) => (AGENTS[m.agent] || {label: m.agent}).label + " · " + (m.model || "default");
+const totalsFmt = (t) => fmtN(tokensOf(t)) + " tok · " + (t.turns || 0) + " turns";
+function usageStats(t, days) {
+  return h("div", {class: "stats"},
+    stat("Turns", (t.turns || 0).toLocaleString(), days),
+    stat("Tokens", fmtN(tokensOf(t)), "input " + fmtN(t.input_tokens) + " · output " + fmtN(t.output_tokens)),
+    stat("Cache", fmtN((t.cache_read || 0) + (t.cache_create || 0)), "read " + fmtN(t.cache_read) + " · write " + fmtN(t.cache_create)),
+    stat("Cost", fmtUSD(t.cost_usd), "as charged against budgets"));
+}
+function sessionPill(s) {
+  if (s.status === "live") {
+    if (s.attached === false) return h("span", {class: "pill warn", title: "The client is disconnected; it can reconnect while the session lasts."}, h("span", {class: "dot"}), "Detached");
+    return h("span", {class: "pill ok"}, h("span", {class: "dot"}), "Live");
+  }
+  const r = s.end_reason;
+  if (r === "exited") return h("span", {class: "pill " + (s.exit_code ? "warn" : "mute")}, "Exited" + (s.exit_code != null ? " " + s.exit_code : ""));
+  if (r === "terminated") return h("span", {class: "pill bad"}, "Terminated");
+  if (r === "error") return h("span", {class: "pill bad"}, "Error");
+  if (r === "restart") return h("span", {class: "pill warn", title: "The server restarted while it ran"}, "Server restart");
+  return h("span", {class: "pill mute"}, "Closed");
+}
+const shortID = (id) => h("span", {class: "mono", title: id}, id.slice(0, 10));
+
+// ---------- dashboard ----------
+async function loadDashboard() {
+  const here = stillOn("dashboard");
+  let d;
+  try { d = await api("GET", "/dashboard"); } catch (e) { return fail(e); }
+  if (!here()) return;
+  const today = d.today || {}, budget = d.budget_usd || 0, spent = d.spent_today_usd || 0;
+  const pct = budget > 0 ? Math.min(100, 100 * spent / budget) : 0;
+  const meter = budget > 0 ? h("div", {class: "meter" + (pct >= 100 ? " bad" : pct >= 80 ? " warn" : "")}, h("div", {style: "width:" + pct.toFixed(1) + "%"})) : null;
+  const ready = d.agents.filter((a) => a.allowed && a.ready).length;
+  const agents = d.agents.filter((a) => a.allowed).map((a) => h("div", {class: "agentrow"},
+    h("div", {}, agentTag(a.name), h("div", {class: "sub mono"}, "sub " + a.name)),
+    a.ready ? h("span", {class: "pill ok"}, h("span", {class: "dot"}), "Ready") : h("span", {class: "pill warn", title: "Every account for this agent is busy, cooling down or disabled"}, h("span", {class: "dot"}), "Unavailable now")));
+  const live = (d.live_sessions || []).map((s) => h("div", {class: "agentrow"},
+    h("div", {}, h("div", {style: "font-weight:600"}, s.project || "(no project)"), h("div", {class: "sub"}, (AGENTS[s.agent] || {label: s.agent}).label + (s.model ? " · " + s.model : "") + " · started " + ago(s.started_at))),
+    sessionPill(s)));
+  $("#dashboardPage").fill(
+    h("div", {class: "stats"},
+      stat("Turns today", (today.turns || 0).toLocaleString(), "since 00:00 UTC"),
+      stat("Tokens today", fmtN(tokensOf(today)), "input " + fmtN(today.input_tokens) + " · output " + fmtN(today.output_tokens)),
+      stat("Spent today", fmtUSD(spent), budget > 0 ? "of " + fmtUSD(budget) + " daily budget" : "no daily budget", meter),
+      stat("Agents ready", ready + " / " + d.agents.filter((a) => a.allowed).length, (d.live_sessions || []).length + " session(s) running")),
+    card("Tokens per day · last 14 days", bd(dayChart(d.days)), h("a", {href: "#usage", class: "btn sm"}, "Usage details")),
+    h("div", {class: "grid2"},
+      h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Your agents")), bd(agents.length ? agents : h("div", {class: "empty"}, "No agent is enabled for you. Ask your admin."))),
+      h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Running now"), h("a", {href: "#sessions", class: "btn sm"}, "All sessions")),
+        bd(live.length ? live : h("div", {class: "empty"}, "No session is running. Start one with ", h("span", {class: "mono"}, "sub <agent>"), " in your project.")))),
+    card("Models · last 14 days", bd(barList(d.models || [], modelLabel, tokensOf, totalsFmt))));
+}
+
+// ---------- usage (mine, or everyone's for an admin) ----------
+async function loadUsage() { return usagePage(false); }
+async function loadAdminUsage() { return usagePage(true); }
+let usageState = {};
+async function usagePage(admin) {
+  const id = admin ? "ausage" : "usage", here = stillOn(id), base = admin ? "/admin/usage" : "/usage";
+  const st = usageState[id] = Object.assign({days: "7", agent: "", model: "", user_id: "", account_id: "", offset: 0, limit: 50}, usageState[id] || {}, params);
+  params = {};
+  const f = {days: st.days, agent: st.agent, model: st.model};
+  if (admin) Object.assign(f, {user_id: st.user_id, account_id: st.account_id});
+  let sum, recs, users = [], accs = [];
+  try {
+    [sum, recs] = await Promise.all([api("GET", base + qs(f)), api("GET", base + "/records" + qs({...f, limit: st.limit, offset: st.offset}))]);
+    if (admin) [users, accs] = await Promise.all([api("GET", "/users").then((r) => r.users || []), api("GET", "/accounts").then((r) => r.accounts || [])]);
+  } catch (e) { return fail(e); }
+  if (!here()) return;
+  const set = (k) => (v) => { st[k] = v; st.offset = 0; usagePage(admin); };
+  const model = h("input", {class: "in", type: "search", placeholder: "Model", value: st.model,
+    onchange: () => set("model")(model.value.trim())});
+  const filters = h("div", {class: "filters"},
+    select(RANGES, st.days, set("days"), "Range"),
+    admin ? select([["", "All users"], ...users.map((u) => [u.id, u.name + (u.email ? " · " + u.email : "")])], st.user_id, set("user_id"), "User") : null,
+    admin ? select([["", "All accounts"], ...accs.map((a) => [a.id, a.name + " · " + a.agent])], st.account_id, set("account_id"), "Account") : null,
+    select(agentOpts(), st.agent, set("agent"), "Agent"), model,
+    admin ? h("a", {class: "btn", style: "margin-left:auto", href: "/admin/api/admin/usage/records" + qs({...f, format: "csv"}), download: ""}, "Export CSV") : null);
+  const days = RANGES.find(([v]) => v === st.days)[1].toLowerCase();
+  const recRows = (recs.records || []).map((r) => {
+    const tr = h("tr", {}, td(when(r.created_at)));
+    if (admin) tr.append(td(h("div", {style: "font-weight:600"}, r.user_name || r.user_id || "—"), h("div", {class: "sub"}, r.account_name || "")));
+    tr.append(td(agentTag(r.agent), h("div", {class: "sub"}, r.model || "default")), td(r.session_id ? shortID(r.session_id) : "—"),
+      tdn(fmtN(r.input_tokens)), tdn(fmtN(r.output_tokens)), tdn(fmtN((r.cache_read || 0) + (r.cache_create || 0))), tdn(fmtUSD(r.cost_usd)));
+    return tr;
+  });
+  const head = ["Time", ...(admin ? ["User · account"] : []), "Agent · model", "Session", "Input#", "Output#", "Cache#", "Cost#"];
+  const by = [];
+  if (admin) by.push(h("div", {class: "grid2"},
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "By user")), bd(barList((sum.users || []).slice(0, 10), (u) => h("a", {href: "#", onclick: (e) => { e.preventDefault(); set("user_id")(u.user_id); }}, u.name || u.user_id), tokensOf, totalsFmt))),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "By account")), bd(barList((sum.accounts || []).slice(0, 10), (a) => h("a", {href: "#", onclick: (e) => { e.preventDefault(); set("account_id")(a.account_id); }}, (a.name || "(removed)") + " · " + a.agent), tokensOf, totalsFmt)))));
+  $("#" + id + "Page").fill(filters, usageStats(sum.totals || {}, days),
+    card("Tokens per day (UTC)", bd(dayChart(sum.days || []))), ...by,
+    card("By model", bd(barList(sum.models || [], modelLabel, tokensOf, (m) => totalsFmt(m) + " · " + fmtUSD(m.cost_usd)))),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Turns"), h("span", {class: "sub"}, "one row per agent turn, newest first")),
+      table(head, recRows, "No turns in this range."), pager(recs.total || 0, st.offset, st.limit, (o) => { st.offset = o; usagePage(admin); })));
+}
+
+// ---------- sessions (mine, or everyone's for an admin) ----------
+async function loadSessions() { return sessionsPage(false); }
+async function loadAdminSessions() { return sessionsPage(true); }
+let sessState = {};
+async function sessionsPage(admin) {
+  const id = admin ? "asessions" : "sessions", here = stillOn(id);
+  const st = sessState[id] = Object.assign({status: "", agent: "", user_id: "", offset: 0, limit: 50}, sessState[id] || {}, params);
+  params = {};
+  const f = {status: st.status, agent: st.agent, limit: st.limit, offset: st.offset};
+  if (admin) f.user_id = st.user_id;
+  let r, users = [];
+  try {
+    r = await api("GET", (admin ? "/admin/sessions" : "/sessions") + qs(f));
+    if (admin) users = (await api("GET", "/users")).users || [];
+  } catch (e) { return fail(e); }
+  if (!here()) return;
+  const set = (k) => (v) => { st[k] = v; st.offset = 0; sessionsPage(admin); };
+  const rows = (r.sessions || []).map((s) => {
+    const tr = h("tr", {}, td(h("div", {style: "font-weight:600"}, s.project || "(no project)"), h("div", {class: "sub"}, shortID(s.id), " · ", s.mode)));
+    if (admin) tr.append(td(h("a", {href: "#", onclick: (e) => { e.preventDefault(); set("user_id")(s.user_id); }}, s.user_name || s.user_id), h("div", {class: "sub"}, s.account_name || "—")));
+    tr.append(td(agentTag(s.agent), h("div", {class: "sub"}, s.model || "default")), td(sessionPill(s)),
+      td(h("div", {}, when(s.started_at)), h("div", {class: "sub"}, s.status === "live" ? "running " + dur(s.started_at) : "lasted " + dur(s.started_at, s.ended_at))),
+      tdn((s.turns || 0).toLocaleString()), tdn(fmtN(tokensOf(s))));
+    if (admin) tr.append(td(h("div", {class: "acts"}, s.status === "live" ? h("button", {class: "btn sm danger", onclick: () => terminate(s)}, "Terminate") : null)));
+    return tr;
+  });
+  const head = ["Project", ...(admin ? ["User · account"] : []), "Agent · model", "Status", "Started", "Turns#", "Tokens#", ...(admin ? [""] : [])];
+  $("#" + id + "Page").fill(
+    h("div", {class: "filters"},
+      select([["", "All sessions"], ["live", "Running"], ["ended", "Ended"]], st.status, set("status"), "Status"),
+      admin ? select([["", "All users"], ...users.map((u) => [u.id, u.name])], st.user_id, set("user_id"), "User") : null,
+      select(agentOpts(), st.agent, set("agent"), "Agent")),
+    h("div", {class: "card"}, table(head, rows, "No sessions yet."), pager(r.total || 0, st.offset, st.limit, (o) => { st.offset = o; sessionsPage(admin); })),
+    admin ? null : h("p", {class: "sub", style: "margin-top:12px"}, "A session is one run of ", h("span", {class: "mono"}, "sub <agent>"),
+      " or an editor's ACP connection. Only the project folder's name is kept, never its path. Pick one up again with ", h("span", {class: "mono"}, "sub <agent> --resume <id>"), "."));
+}
+function terminate(s) {
+  const ok = h("button", {class: "btn pri", style: "background:var(--bad)", onclick: async () => {
+    ok.disabled = true;
+    try { await api("POST", "/admin/sessions/" + encodeURIComponent(s.id) + "/terminate", {}); closeModal(); toast("Session terminated"); go(page); }
+    catch (e) { fail(e); ok.disabled = false; }
+  }}, "Terminate");
+  openModal("Terminate session", h("div", {}, "Stop ", h("b", {}, (s.user_name || s.user_id) + "'s " + (AGENTS[s.agent] || {label: s.agent}).label), " session in ",
+    h("b", {}, s.project || "(no project)"), "? The agent is stopped at once and the client is told an admin ended it. Work already written to disk stays."),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), ok]);
+}
+
+// ---------- admin overview ----------
+async function loadOverview() {
+  const here = stillOn("admin");
+  let o;
+  try { o = await api("GET", "/admin/overview"); } catch (e) { return fail(e); }
+  if (!here()) return;
+  const u = o.users || {}, today = o.today || {}, week = o.week || {};
+  const pools = (o.pools || []).map((p) => h("tr", {}, td(agentTag(p.agent)), tdn(p.total), tdn(p.ready), tdn(p.cooling), tdn(p.disabled),
+    tdn(p.in_use + " / " + p.capacity),
+    td(p.ready === 0 ? h("span", {class: "pill bad"}, h("span", {class: "dot"}), "No account ready") : p.in_use >= p.capacity ? h("span", {class: "pill warn"}, h("span", {class: "dot"}), "Full") : h("span", {class: "pill ok"}, h("span", {class: "dot"}), "Serving"))));
+  $("#adminPage").fill(
+    h("div", {class: "stats"},
+      stat("Users", (u.active_users || 0) + " active", (u.users || 0) + " in all · " + (u.admins || 0) + " admin(s) · " + (u.keys || 0) + " key(s)"),
+      stat("Sessions running", o.live_sessions || 0, (o.attached_sessions || 0) + " with a client attached"),
+      stat("Turns today", (today.turns || 0).toLocaleString(), fmtN(tokensOf(today)) + " tokens · " + fmtUSD(today.cost_usd)),
+      stat("Last 7 days", fmtN(tokensOf(week)) + " tok", (week.turns || 0).toLocaleString() + " turns · " + fmtUSD(week.cost_usd))),
+    card("Account pools", table(["Agent", "Accounts#", "Ready#", "Cooling#", "Disabled#", "In use / capacity#", "State"], pools, "No accounts yet: add one under Accounts."),
+      h("a", {href: "#accounts", class: "btn sm"}, "Manage accounts")),
+    card("Tokens per day · last 14 days, everyone", bd(dayChart(o.days || [])), h("a", {href: "#ausage", class: "btn sm"}, "All usage")),
+    h("div", {class: "grid2"},
+      h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Top users · 7 days")), bd(barList(o.top_users || [], (x) => x.name || x.user_id, tokensOf, totalsFmt))),
+      h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Top models · 7 days")), bd(barList(o.top_models || [], modelLabel, tokensOf, totalsFmt)))));
+}
+
+// ---------- system ----------
+async function loadSystem() {
+  const here = stillOn("system");
+  let r;
+  try { r = await api("GET", "/admin/system"); } catch (e) { return fail(e); }
+  if (!here()) return;
+  const s = r.system || {};
+  const kv = (k, v) => [h("div", {class: "k"}, k), h("div", {}, v)];
+  const sandbox = s.sandbox === "none" ? h("span", {class: "pill bad", title: "Agents run on this host without isolation"}, h("span", {class: "dot"}), "none — no isolation")
+    : h("span", {class: "pill ok"}, h("span", {class: "dot"}), s.sandbox || "—");
+  $("#systemPage").fill(
+    card("Server", bd(h("div", {class: "kv"},
+      ...kv("Version", h("span", {class: "mono"}, s.version || "—")),
+      ...kv("Up since", when(s.started_at) + " (" + dur(s.started_at) + ")"),
+      ...kv("Address for clients", h("span", {class: "mono"}, r.public_url || location.origin)),
+      ...kv("Gateway listens on", h("span", {class: "mono"}, s.listen || "—")),
+      ...kv("Portal listens on", h("span", {class: "mono"}, s.admin_listen || "—")),
+      ...kv("Client downloads", r.downloads ? "served from this server" : "off"),
+      ...kv("Server time (UTC)", new Date(r.now).toISOString().replace("T", " ").slice(0, 19))))),
+    card("Agents and isolation", bd(h("div", {class: "kv"},
+      ...kv("Sandbox", sandbox),
+      ...kv("Agents with a binary", (s.agents || []).length ? h("div", {style: "display:flex;gap:12px;flex-wrap:wrap"}, ...s.agents.map(agentTag)) : "none")))),
+    card("Storage", bd(h("div", {class: "kv"},
+      ...kv("Database", h("span", {class: "mono"}, s.database || "—")),
+      ...kv("Data folder", h("span", {class: "mono"}, s.data_dir || "—"))))),
+    h("p", {class: "sub"}, "Read-only. Settings live in the server's config.toml; change them there and restart sub2agentd."));
+}
 // the address clients reach this server at
 function serverURL() { return (me && me.server_url) || location.origin; }
 const CMD = {
@@ -363,9 +734,9 @@ function osTabs(panes, name) {
   if (on < 0) on = isWin ? Math.max(0, panes.findIndex(([label]) => /Windows/.test(label))) : 0;
   const tabs = h("div", {class: "tabs"}), body = h("div", {});
   const draw = () => {
-    tabs.replaceChildren(...panes.map(([label], i) => h("button", {type: "button", class: i === on ? "on" : "",
+    tabs.fill(...panes.map(([label], i) => h("button", {type: "button", class: i === on ? "on" : "",
       onclick: () => { on = i; if (name) localStorage.setItem("tab:" + name, label); draw(); }}, label)));
-    body.replaceChildren(panes[on][1]());
+    body.fill(panes[on][1]());
   };
   draw();
   return h("div", {}, tabs, body);
@@ -388,12 +759,12 @@ async function renderGuide() {
     h("p", {style: "margin-top:12px"}, "Rather download it yourself? Each file is checked against ", h("a", {href: "/download/SHA256SUMS", target: "_blank", rel: "noopener"}, "SHA256SUMS"), "."),
     dl,
   ] : [h("div", {class: "note warn"}, "This server doesn't host client downloads. Ask your admin for the sub2agent client for your system.")];
-  $("#guidePage").replaceChildren(
+  $("#guidePage").fill(
     h("div", {class: "card hero"}, h("h2", {}, "Welcome, " + me.name), h("p", {}, "Run real Claude Code, Codex and Antigravity sessions from your own terminal. The agent runs here; it reads, edits and runs commands in your project, on your machine, after you approve.")),
     h("div", {class: "card"}, h("div", {class: "bd"},
       step(1, "Install the client", ...install),
       step(2, "Connect it with your key",
-        h("p", {}, "Open ", h("a", {href: "#keys", onclick: (e) => { e.preventDefault(); go("keys"); }}, "My keys"), " and press ", h("b", {}, "Use key"),
+        h("p", {}, "Open ", h("a", {href: "#keys", onclick: (e) => { e.preventDefault(); go("keys"); }}, "API keys"), " and press ", h("b", {}, "Use key"),
           ": it gives you one command that installs the client and sets your key, or sets the key on a machine that has the client. By hand:"),
         cmdBox(CMD.init("")),
         h("div", {class: "sub"}, "This writes ~/.config/sub2agent/config.toml (on Windows, under your user folder), readable only by you. Run it again with another key to switch; your other settings stay.")),
@@ -409,13 +780,13 @@ async function renderGuide() {
       step(5, "Good to know",
         h("ul", {style: "margin:0;padding-left:18px;color:var(--muted)"},
           h("li", {}, "Your files never leave your machine except what the agent reads to do its work. Commands run locally, in your project folder."),
-          h("li", {}, "Treat a key like a password. If one leaks, make a new key and revoke the old one in My keys."),
+          h("li", {}, "Treat a key like a password. If one leaks, make a new key and revoke the old one under API keys."),
           me.daily_budget_usd > 0 ? h("li", {}, "Your daily budget is $" + me.daily_budget_usd.toFixed(2) + ".") : null)))));
   if (me.downloads) {
     try {
       const sums = await (await fetch("/download/SHA256SUMS", {credentials: "same-origin"})).text();
       const label = {linux: "Linux", darwin: "macOS", windows: "Windows"}, cpu = {amd64: "x86-64", arm64: "ARM64"};
-      dl.replaceChildren(...sums.trim().split("\n").map((l) => l.trim().split(/\s+/)[1]).filter(Boolean).map((n) => {
+      dl.fill(...sums.trim().split("\n").map((l) => l.trim().split(/\s+/)[1]).filter(Boolean).map((n) => {
         const m = /^sub2agent-(\w+)-(\w+)/.exec(n) || [];
         return h("a", {href: "/download/" + encodeURIComponent(n)}, h("b", {}, (label[m[1]] || m[1]) + " · " + (cpu[m[2]] || m[2])), h("span", {class: "sub mono"}, n));
       }));
@@ -440,7 +811,7 @@ function renderAccount() {
     try { await api("POST", "/account/email", {current_password: cur2.value, email: email.value}); cur2.value = ""; toast("Email changed"); me = await api("GET", "/me"); renderAccount(); }
     catch (e) { if (e.message !== "signed out") toast(e.message, true); }
   }}, "Change email");
-  $("#accountPage").replaceChildren(
+  $("#accountPage").fill(
     h("div", {class: "card", style: "margin-bottom:16px"}, h("div", {class: "bd"},
       h("div", {style: "font-weight:600;font-size:16px"}, me.name),
       h("div", {class: "sub"}, (me.email || "no email") + " · " + me.role))),
@@ -454,7 +825,7 @@ function renderAccount() {
 async function loadKeys() {
   let keys;
   try { keys = (await api("GET", "/keys")).keys || []; } catch (e) { if (e.message !== "signed out") toast(e.message, true); return; }
-  $("#keyRows").replaceChildren(...(keys.length ? keys.map((k) => h("tr", {},
+  $("#keyRows").fill(...(keys.length ? keys.map((k) => h("tr", {},
     h("td", {}, k.name ? h("div", {style: "font-weight:600"}, k.name) : h("div", {class: "sub", style: "font-weight:600"}, "Unnamed key"),
       h("div", {class: "sub mono"}, k.id)),
     h("td", {}, h("span", {class: "mono"}, k.prefix + "…")),
@@ -463,7 +834,7 @@ async function loadKeys() {
     h("td", {}, h("div", {class: "acts"},
       h("button", {class: "btn sm pri", onclick: () => useKey(k)}, "Use key"),
       h("details", {class: "more"}, h("summary", {class: "btn sm", title: "More"}, "⋯"),
-        h("div", {class: "menu"}, h("button", {class: "danger", onclick: () => revokeKey(k)}, "Revoke"))))))) :
+        h("div", {class: "menu"}, h("button", {onclick: () => renameKey(k)}, "Rename"), h("button", {class: "danger", onclick: () => revokeKey(k)}, "Revoke"))))))) :
     [h("tr", {}, h("td", {colspan: 5, class: "empty"}, "No keys."))]));
 }
 async function useKey(k) {
@@ -502,6 +873,16 @@ function newKey() {
   setTimeout(() => name.focus(), 0);
 }
 $("#addKey").onclick = newKey;
+function renameKey(k) {
+  const name = h("input", {class: "in", value: k.name || "", maxlength: 64});
+  const save = h("button", {class: "btn pri", onclick: async () => {
+    try { await api("PATCH", "/keys/" + encodeURIComponent(k.id), {name: name.value}); closeModal(); toast("Renamed"); loadKeys(); }
+    catch (e) { fail(e); }
+  }}, "Save");
+  openModal("Rename key", h("div", {class: "field"}, h("label", {}, "Name"), name, h("div", {class: "hint"}, "Only a label; the key itself stays the same.")),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), save]);
+  setTimeout(() => name.select(), 0);
+}
 function revokeKey(k) {
   const ok = h("button", {class: "btn pri", style: "background:var(--bad)", onclick: async () => {
     try { await api("DELETE", "/keys/" + encodeURIComponent(k.id)); closeModal(); toast("Revoked"); loadKeys(); }
@@ -511,10 +892,21 @@ function revokeKey(k) {
     [h("button", {class: "btn", onclick: closeModal}, "Cancel"), ok]);
 }
 
-let accounts = [];
+let accounts = [], accToday = {};
 async function loadAccounts() {
-  try { accounts = (await api("GET", "/accounts")).accounts || []; } catch (e) { if (e.message !== "signed out") toast(e.message, true); return; }
+  try {
+    const [a, u] = await Promise.all([api("GET", "/accounts"), api("GET", "/admin/usage?days=1")]);
+    accounts = a.accounts || [];
+    accToday = Object.fromEntries((u.accounts || []).map((x) => [x.account_id, x]));
+  } catch (e) { return fail(e); }
   renderAccounts();
+}
+$("#accSearch").oninput = () => renderAccounts();
+$("#accStatus").onchange = () => renderAccounts();
+function accState(a) {
+  if (a.status !== "active") return "disabled";
+  if (a.cooldown_until) return "cooling";
+  return a.active_leases > 0 ? "busy" : "ready";
 }
 $("#refresh").onclick = loadAccounts;
 $("#agentFilter").onchange = renderAccounts;
@@ -527,10 +919,11 @@ function statusPill(a) {
   return h("span", {class: "pill ok"}, h("span", {class: "dot"}), "Ready");
 }
 function renderAccounts() {
-  const f = $("#agentFilter").value;
-  const list = accounts.filter((a) => !f || a.agent === f);
+  const f = $("#agentFilter").value, q = $("#accSearch").value.trim().toLowerCase(), st = $("#accStatus").value;
+  const list = accounts.filter((a) => (!f || a.agent === f) && (!q || [a.name, a.email, a.id].some((v) => (v || "").toLowerCase().includes(q))) &&
+    (!st || (st === "attention" ? a.status !== "active" || !!a.last_error : accState(a) === st)));
   const n = (p) => accounts.filter(p).length;
-  $("#stats").replaceChildren(
+  $("#stats").fill(
     stat("Accounts", accounts.length),
     stat("Ready", n((a) => a.status === "active" && !a.cooldown_until)),
     stat("In use", accounts.reduce((s, a) => s + (a.active_leases || 0), 0)),
@@ -545,19 +938,20 @@ function renderAccounts() {
       h("div", {class: "sub"}, a.has_proxy ? "own proxy · " : "", (isVendorKey(a.method) ? "key saved " : "renewed ") + ago(a.renewed_at))),
     h("td", {}, (a.active_leases || 0) + " / " + a.max_concurrency),
     h("td", {}, a.priority),
+    tdn(accToday[a.id] ? h("div", {}, (accToday[a.id].turns || 0) + " turns", h("div", {class: "sub"}, fmtN(tokensOf(accToday[a.id])) + " tok")) : h("span", {class: "sub"}, "—")),
     h("td", {}, h("div", {class: "acts"},
       h("button", {class: "btn sm", onclick: () => editAccount(a)}, "Edit"),
       isVendorKey(a.method) ? h("button", {class: "btn sm", onclick: () => replaceVendorKey(a)}, "Replace API key") :
         a.has_credentials || a.method ? h("button", {class: "btn sm", onclick: () => addAccount(a)}, "Sign in again") : null,
       h("details", {class: "more"}, h("summary", {class: "btn sm", title: "More"}, "⋯"),
         h("div", {class: "menu"},
+          h("button", {onclick: () => go("ausage", {account_id: a.id, user_id: "", agent: ""})}, "View usage"),
           h("button", {onclick: () => setStatus(a, a.status === "active" ? "disabled" : "active")}, a.status === "active" ? "Disable" : "Enable"),
           h("button", {class: "danger", onclick: () => removeAccount(a)}, "Remove"))))),
   ));
-  $("#accountRows").replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", {colspan: 7, class: "empty"},
-    "No accounts yet. ", h("a", {href: "#", onclick: (e) => { e.preventDefault(); addAccount(); }}, "Add the first one")))]));
+  $("#accountRows").fill(...(rows.length ? rows : [h("tr", {}, h("td", {colspan: 8, class: "empty"},
+    accounts.length ? "No account matches the filters." : ["No accounts yet. ", h("a", {href: "#", onclick: (e) => { e.preventDefault(); addAccount(); }}, "Add the first one")]))]));
 }
-function stat(k, v) { return h("div", {class: "card stat"}, h("div", {class: "k"}, k), h("div", {class: "v"}, v)); }
 
 async function setStatus(a, status) {
   try { await api("PATCH", "/accounts/" + encodeURIComponent(a.id), {status}); toast(status === "active" ? "Enabled" : "Disabled"); loadAccounts(); }
@@ -615,10 +1009,10 @@ async function addAccount(again) {
   const explain = h("div", {});
   const textField = h("div", {class: "field"}, h("label", {id: "textLabel"}), text, h("div", {class: "hint", id: "textHint"}));
   function draw() {
-    agentPick.replaceChildren(...Object.keys(methods).map((a) => h("button", {type: "button", class: a === agent ? "on" : "",
+    agentPick.fill(...Object.keys(methods).map((a) => h("button", {type: "button", class: a === agent ? "on" : "",
       disabled: again && a !== again.agent, onclick: () => { agent = a; method = methods[a][0]; key.value = ""; draw(); }},
       h("b", {}, (AGENTS[a] || {label: a}).label), h("span", {}, (AGENTS[a] || {}).blurb || ""))));
-    tabs.replaceChildren(...methods[agent].filter((m) => !again || !isVendorKey(m)).map((m) => h("button", {type: "button", class: m === method ? "on" : "",
+    tabs.fill(...methods[agent].filter((m) => !again || !isVendorKey(m)).map((m) => h("button", {type: "button", class: m === method ? "on" : "",
       onclick: () => { method = m; key.value = ""; draw(); }}, METHODS[m] || m)));
     keyField.classList.toggle("hidden", !isVendorKey(method));
     const needsText = method === "import" || method === "setup-token";
@@ -626,7 +1020,7 @@ async function addAccount(again) {
     textField.querySelector("#textLabel").textContent = method === "setup-token" ? "Setup-token" : "Credential file";
     textField.querySelector("#textHint").textContent = method === "setup-token" ? "" : IMPORT_HINT[agent] || "";
     text.placeholder = method === "setup-token" ? "sk-ant-oat01-…" : "{ … }";
-    explain.replaceChildren(h("div", {class: "note" + (method === "import" ? " warn" : "")}, methodNote(agent, method)));
+    explain.fill(h("div", {class: "note" + (method === "import" ? " warn" : "")}, methodNote(agent, method)));
   }
   draw();
   const body = h("div", {},
@@ -709,7 +1103,7 @@ function showFlow(st) {
           "code-or-address": "the address your browser ended on (http://localhost…, it fails to load), or the code Claude's page shows"}[st.paste] || "what the page shows";
         const box = h("textarea", {class: "in", spellcheck: "false", placeholder: st.paste === "code" ? "code#state" : "http://localhost:…/…?code=…&state=…"});
         const send = h("button", {class: "btn pri", onclick: async () => {
-          send.disabled = true; send.replaceChildren(h("span", {class: "spin"}), " Finishing…");
+          send.disabled = true; send.fill(h("span", {class: "spin"}), " Finishing…");
           try { render(await api("POST", "/signin/" + st.id + "/submit", {text: box.value})); }
           catch (e) { if (e.data && e.data.signin && e.data.signin.state !== "waiting") render(e.data.signin); else render(st, e.message); }
         }}, "Finish sign-in");
@@ -745,19 +1139,55 @@ function showOneTime(title, who, pw) {
       h("button", {class: "btn sm", onclick: () => copy(pw)}, "Copy"))),
     [h("button", {class: "btn pri", onclick: closeModal}, "Done")]);
 }
+let users = [], userToday = {}, userWeek = {};
 async function loadUsers() {
-  let users;
-  try { users = (await api("GET", "/users")).users || []; } catch (e) { if (e.message !== "signed out") toast(e.message, true); return; }
-  $("#userRows").replaceChildren(...users.map((u) => h("tr", {},
+  try {
+    const [l, d, w] = await Promise.all([api("GET", "/users"), api("GET", "/admin/usage?days=1"), api("GET", "/admin/usage?days=7")]);
+    users = l.users || [];
+    userToday = Object.fromEntries((d.users || []).map((x) => [x.user_id, x]));
+    userWeek = Object.fromEntries((w.users || []).map((x) => [x.user_id, x]));
+  } catch (e) { return fail(e); }
+  renderUsers();
+}
+$("#userSearch").oninput = () => renderUsers();
+$("#userRole").onchange = () => renderUsers();
+function usageCell(t) { return t ? h("div", {}, fmtUSD(t.cost_usd), h("div", {class: "sub"}, (t.turns || 0) + " turns · " + fmtN(tokensOf(t)) + " tok")) : h("span", {class: "sub"}, "—"); }
+function renderUsers() {
+  const q = $("#userSearch").value.trim().toLowerCase(), role = $("#userRole").value;
+  const list = users.filter((u) => (!q || [u.name, u.email, u.id].some((v) => (v || "").toLowerCase().includes(q))) && (!role || (u.role || "user") === role));
+  $("#userRows").fill(...(list.length ? [] : [h("tr", {}, h("td", {colspan: 9, class: "empty"}, "No user matches."))]), ...list.map((u) => h("tr", {},
     h("td", {}, h("div", {style: "font-weight:600"}, u.name), h("div", {class: "sub"}, u.email || "no email")),
     h("td", {}, h("span", {class: "pill " + (u.role === "admin" ? "info" : "mute")}, u.role || "user")),
     h("td", {}, h("span", {class: "pill " + (u.status === "active" ? "ok" : "bad")}, h("span", {class: "dot"}), u.status)),
     h("td", {}, u.must_change_password ? h("span", {class: "pill warn"}, "one-time") : u.has_password ? h("span", {class: "sub"}, "set") : h("span", {class: "pill mute"}, "none")),
     h("td", {}, (u.allowed_agents && u.allowed_agents.length) ? u.allowed_agents.join(", ") : h("span", {class: "sub"}, "all")),
     h("td", {}, u.daily_budget_usd > 0 ? "$" + u.daily_budget_usd.toFixed(2) : h("span", {class: "sub"}, "unlimited")),
-    h("td", {}, u.id === me.user_id ? h("span", {class: "sub"}, "you") : h("div", {class: "acts"},
-      h("button", {class: "btn sm", onclick: () => editUser(u)}, "Edit"),
-      h("button", {class: "btn sm", onclick: () => resetPassword(u)}, "Reset password"))))));
+    tdn(usageCell(userToday[u.id])), tdn(usageCell(userWeek[u.id])),
+    h("td", {}, h("div", {class: "acts"},
+      u.id === me.user_id ? h("span", {class: "sub"}, "you") : h("button", {class: "btn sm", onclick: () => editUser(u)}, "Edit"),
+      h("details", {class: "more"}, h("summary", {class: "btn sm", title: "More"}, "⋯"),
+        h("div", {class: "menu"},
+          h("button", {onclick: () => userKeys(u)}, "API keys"),
+          h("button", {onclick: () => go("ausage", {user_id: u.id, account_id: ""})}, "Usage"),
+          h("button", {onclick: () => go("asessions", {user_id: u.id})}, "Sessions"),
+          u.id === me.user_id ? null : h("button", {onclick: () => resetPassword(u)}, "Reset password"))))))));
+}
+async function userKeys(u) {
+  let keys;
+  try { keys = (await api("GET", "/users/" + encodeURIComponent(u.id) + "/keys")).keys || []; } catch (e) { return fail(e); }
+  const rows = keys.map((k) => h("tr", {},
+    td(h("div", {style: "font-weight:600"}, k.name || "Unnamed key"), h("div", {class: "sub mono"}, k.prefix + "…")),
+    td(ago(k.created_at)), td(k.last_used_at ? ago(k.last_used_at) : h("span", {class: "sub"}, "never")),
+    td(h("div", {class: "acts"}, h("button", {class: "btn sm danger", onclick: async (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Click again to revoke"; return; }
+      try { await api("DELETE", "/users/" + encodeURIComponent(u.id) + "/keys/" + encodeURIComponent(k.id), {}); toast("Revoked"); userKeys(u); }
+      catch (err) { fail(err); }
+    }}, "Revoke")))));
+  openModal(u.name + "'s API keys", h("div", {},
+    h("p", {class: "sub", style: "margin-top:0"}, "Revoking a key stops every machine using it at once. Keys are never shown here; the user makes and reveals their own."),
+    table(["Key", "Created", "Last used", ""], rows, "No keys.")),
+    [h("button", {class: "btn pri", onclick: closeModal}, "Done")]);
 }
 function editUser(u) {
   const email = h("input", {class: "in", type: "email", value: u.email || ""});
@@ -828,7 +1258,8 @@ async function boot() {
   if (me.must_change_password) { showSetPw(); return; }
   oneTimePw = "";
   $("#whoami").textContent = (me.email || me.name) + " · " + me.role;
-  document.querySelectorAll(".nav a.admin").forEach((a) => a.classList.toggle("hidden", !isAdmin()));
+  document.querySelectorAll(".nav .admin").forEach((a) => a.classList.toggle("hidden", !isAdmin()));
+  $("#mnav").fill(...Object.entries(PAGES).filter(([k]) => isAdmin() || !ADMIN_PAGES.has(k)).map(([k, v]) => h("option", {value: k}, (ADMIN_PAGES.has(k) ? "Admin · " : "") + v)));
   showView("appView");
   go(page || location.hash.slice(1));
 }

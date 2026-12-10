@@ -175,6 +175,10 @@ func OpenSQLite(dsn string, box *crypto.Box) (*SQLiteProvider, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
+	if _, err := db.Exec(reportsSchemaSQL); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
 	if _, err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email != ''`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)

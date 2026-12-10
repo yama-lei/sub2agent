@@ -317,3 +317,53 @@ func TestResetLeavesAltScreenOnlyIfAgentEnteredIt(t *testing.T) {
 		t.Errorf("left the alternate screen the agent never entered:\n%q", got)
 	}
 }
+
+// TestGivingUpAfterADroppedConnectionDoesNotPanic pins a crash seen as a
+// flaky TestRefreshedTokenSurvivesSession: when the connection dropped, sub
+// unpublished it, then returned without reconnecting (cancelled, or the
+// session was gone), and the deferred unpublish closed the keepalive channel
+// a second time: "panic: close of closed channel".
+func TestGivingUpAfterADroppedConnectionDoesNotPanic(t *testing.T) {
+	tmp := t.TempDir()
+	script := filepath.Join(tmp, "agent.py")
+	if err := os.WriteFile(script, []byte("#!/usr/bin/env python3\nimport time\nprint('UP', flush=True)\ntime.sleep(30)\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := startTestServer(t, map[string]string{"fakeagent": script}, func(c *config.ServerConfig) {
+		c.Keepalive = "100ms"
+	})
+	proxy := startFreezeProxy(t, strings.TrimPrefix(strings.TrimSuffix(srv.URL, "/v1/session"), "ws://"))
+
+	cfg := config.DefaultClient()
+	cfg.Server = proxy.URL()
+	cfg.Token = srv.Key
+	cfg.Keepalive = "100ms"
+
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	out := &syncBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Run(ctx, cfg, client.RunOptions{
+			Agent: "fakeagent", Cwd: tmp, In: pr, Out: out, Notices: io.Discard,
+		})
+		done <- err
+	}()
+
+	waitOutput(t, out, "UP", 10*time.Second)
+	proxy.FreezeAll()
+	proxy.ln.Close()                   // and no way back: every reconnect fails
+	time.Sleep(600 * time.Millisecond) // well past the keepalive: sub is reconnecting
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("sub did not stop after being cancelled while disconnected")
+	}
+}

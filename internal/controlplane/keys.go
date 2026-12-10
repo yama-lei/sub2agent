@@ -133,3 +133,16 @@ func (p *SQLiteProvider) User(ctx context.Context, id string) (UserSummary, erro
 	}
 	return UserSummary{}, ErrUnauthorized
 }
+
+// RenameKey renames one of the user's unrevoked keys.
+func (p *SQLiteProvider) RenameKey(ctx context.Context, userID, keyID, name string) error {
+	res, err := p.db.ExecContext(ctx, `UPDATE api_keys SET name = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+		name, keyID, userID)
+	if err != nil {
+		return err
+	}
+	if c, _ := res.RowsAffected(); c == 0 {
+		return ErrKeyNotFound
+	}
+	return nil
+}

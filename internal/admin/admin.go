@@ -79,6 +79,11 @@ type Server struct {
 	// PublicURL is the server address the portal's commands name; empty:
 	// the address the portal was opened at.
 	PublicURL string
+	// Live, when set, is the gateway beside the portal: it marks which
+	// sessions a client is attached to and lets an admin stop one.
+	Live Live
+	// Info is the System page.
+	Info SystemInfo
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -112,6 +117,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/api/keys", s.authed(s.createKey))
 	mux.HandleFunc("POST /admin/api/keys/{id}/reveal", s.authed(s.revealKey))
 	mux.HandleFunc("DELETE /admin/api/keys/{id}", s.authed(s.revokeKey))
+	mux.HandleFunc("PATCH /admin/api/keys/{id}", s.authed(s.renameKey))
+	mux.HandleFunc("GET /admin/api/dashboard", s.authed(s.dashboard))
+	mux.HandleFunc("GET /admin/api/usage", s.authed(s.usage(false)))
+	mux.HandleFunc("GET /admin/api/usage/records", s.authed(s.usageRecords(false)))
+	mux.HandleFunc("GET /admin/api/sessions", s.authed(s.sessionList(false)))
+	mux.HandleFunc("GET /admin/api/admin/overview", s.adminOnly(s.overview))
+	mux.HandleFunc("GET /admin/api/admin/usage", s.adminOnly(s.usage(true)))
+	mux.HandleFunc("GET /admin/api/admin/usage/records", s.adminOnly(s.usageRecords(true)))
+	mux.HandleFunc("GET /admin/api/admin/sessions", s.adminOnly(s.sessionList(true)))
+	mux.HandleFunc("POST /admin/api/admin/sessions/{id}/terminate", s.adminOnly(s.terminateSession))
+	mux.HandleFunc("GET /admin/api/admin/system", s.adminOnly(s.system))
+	mux.HandleFunc("GET /admin/api/users/{id}/keys", s.adminOnly(s.userKeys))
+	mux.HandleFunc("DELETE /admin/api/users/{id}/keys/{kid}", s.adminOnly(s.revokeUserKey))
 	mux.HandleFunc("GET /admin/api/accounts", s.adminOnly(s.accounts))
 	mux.HandleFunc("PATCH /admin/api/accounts/{id}", s.adminOnly(s.patchAccount))
 	mux.HandleFunc("DELETE /admin/api/accounts/{id}", s.adminOnly(s.deleteAccount))

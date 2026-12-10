@@ -137,6 +137,12 @@ func runServe(args []string) {
 	cfg, cp := openStore(*cfgPath)
 	defer cp.Close()
 	firstAdmin(cp)
+	startedAt := time.Now()
+	if n, err := cp.EndStaleSessions(context.Background()); err != nil {
+		log.Fatalf("session history: %v", err)
+	} else if n > 0 {
+		log.Printf("sub2agentd: %d session(s) from the last run marked ended", n)
+	}
 
 	gw, err := server.NewGateway(cfg, cp)
 	if err != nil {
@@ -193,6 +199,9 @@ func runServe(args []string) {
 	if cfg.Admin.Listen != "" {
 		portal := admin.New(cp, m)
 		portal.PublicURL = publicURL
+		portal.Live = liveSessions{gw}
+		portal.Info = admin.SystemInfo{Version: version, StartedAt: startedAt, Listen: cfg.Listen, AdminListen: cfg.Admin.Listen,
+			Sandbox: cfg.Sandbox.Engine, Agents: gw.Agents(), Database: cfg.Database.DSN, DataDir: cfg.DataDir}
 		if downloads != nil {
 			portal.Downloads = downloads
 		}
@@ -511,3 +520,16 @@ func setOneTimePassword(cp *controlplane.SQLiteProvider, uid, email string) stri
 	}
 	return pw
 }
+
+// liveSessions shows the portal the gateway's running sessions.
+type liveSessions struct{ gw *server.Gateway }
+
+func (l liveSessions) Sessions() []admin.LiveSession {
+	var out []admin.LiveSession
+	for _, s := range l.gw.LiveSessions() {
+		out = append(out, admin.LiveSession{ID: s.ID, UserID: s.UserID, Attached: s.Attached})
+	}
+	return out
+}
+
+func (l liveSessions) Terminate(id string) bool { return l.gw.TerminateSession(id) }
