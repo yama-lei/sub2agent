@@ -234,6 +234,46 @@ func TestAdminPageIsServed(t *testing.T) {
 	}
 }
 
+// The portal lives at / now: the root must serve the page (this was a
+// 404 when Caddy sent / to the gateway), /admin/ stays as an alias, and
+// /api mirrors /admin/api.
+func TestPortalRootServesPageInsteadOf404(t *testing.T) {
+	p, _, _ := newPortal(t)
+	for _, path := range []string{"/", "/admin/"} {
+		res, err := http.Get(p.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(string(b), "sub2agent") {
+			t.Fatalf("GET %s = %d", path, res.StatusCode)
+		}
+	}
+	// /admin keeps working but canonicalizes to /.
+	noRedirect := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := noRedirect.Get(p.srv.URL + "/admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusFound || res.Header.Get("Location") != "/" {
+		t.Fatalf("GET /admin = %d location %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	if code, _ := p.do("GET", "/api/accounts", nil); code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/accounts without signing in = %d, want 401", code)
+	}
+	if code, out := p.do("POST", "/api/login", asRoot); code != 200 {
+		t.Fatalf("POST /api/login = %d %v", code, out)
+	}
+	if code, out := p.do("GET", "/api/me", nil); code != 200 || out["role"] != "admin" {
+		t.Fatalf("GET /api/me = %d %v", code, out)
+	}
+	if code, out := p.do("GET", "/admin/api/me", nil); code != 200 || out["role"] != "admin" {
+		t.Fatalf("GET /admin/api/me = %d %v", code, out)
+	}
+}
+
 // A user who isn't an admin signs in to their own view: their keys, each
 // of which they can see again to set up a machine, but none of the
 // admin's pages.

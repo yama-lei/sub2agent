@@ -211,7 +211,7 @@ func runServe(args []string) {
 			ReadHeaderTimeout: 15 * time.Second,
 		}
 		go func() {
-			log.Printf("sub2agentd: admin portal on http://%s/admin/", cfg.Admin.Listen)
+			log.Printf("sub2agentd: admin portal on http://%s/", cfg.Admin.Listen)
 			if err := adminSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				log.Fatalf("admin listen: %v", err)
 			}
@@ -276,7 +276,7 @@ func firstAdmin(cp *controlplane.SQLiteProvider) {
 		login = strings.ToLower(strings.TrimSpace(email))
 	}
 	if oneTime {
-		log.Printf("sub2agentd: first start: made the admin. Sign in to the portal (/admin/) as %q with the one-time password %s ; you'll set your own then.", login, pw)
+		log.Printf("sub2agentd: first start: made the admin. Sign in to the portal (/) as %q with the one-time password %s ; you'll set your own then.", login, pw)
 	} else {
 		log.Printf("sub2agentd: first start: made the admin %q with the password from SUB2AGENTD_ADMIN_PASSWORD.", login)
 	}

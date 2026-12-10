@@ -1,10 +1,14 @@
 # Caddy site for sub2agentd (import it from the main Caddyfile).
 # Caddy terminates TLS; WebSocket upgrades pass through reverse_proxy.
+# Portal at /, gateway only on /v1/* and /healthz.
 sub2agent.rayama.site {
-	handle /admin* {
-		reverse_proxy 127.0.0.1:8444
+	handle /v1/* {
+		reverse_proxy 127.0.0.1:8443
+	}
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8443
 	}
 	handle {
-		reverse_proxy 127.0.0.1:8443
+		reverse_proxy 127.0.0.1:8444
 	}
 }

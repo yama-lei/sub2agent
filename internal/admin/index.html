@@ -330,10 +330,12 @@ function toast(msg, bad) {
   const t = $("#toast"); t.textContent = msg; t.className = "toast" + (bad ? " bad" : "");
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add("hidden"), 3500);
 }
+// The portal lives at / now; /admin/ stays as an alias for old bookmarks.
+const API_BASE = location.pathname.startsWith("/admin/") ? "/admin/api" : "/api";
 async function api(method, path, body) {
   const opt = {method, headers: {}, credentials: "same-origin"};
   if (method !== "GET") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body || {}); }
-  const res = await fetch("/admin/api" + path, opt);
+  const res = await fetch(API_BASE + path, opt);
   let data = {};
   try { data = await res.json(); } catch (_) {}
   if (res.status === 401 && path !== "/login") { showLogin(); throw new Error("signed out"); }
@@ -610,7 +612,7 @@ async function usagePage(admin) {
     admin ? select([["", "All users"], ...users.map((u) => [u.id, u.name + (u.email ? " · " + u.email : "")])], st.user_id, set("user_id"), "User") : null,
     admin ? select([["", "All accounts"], ...accs.map((a) => [a.id, a.name + " · " + a.agent])], st.account_id, set("account_id"), "Account") : null,
     select(agentOpts(), st.agent, set("agent"), "Agent"), model,
-    admin ? h("a", {class: "btn", style: "margin-left:auto", href: "/admin/api/admin/usage/records" + qs({...f, format: "csv"}), download: ""}, "Export CSV") : null);
+    admin ? h("a", {class: "btn", style: "margin-left:auto", href: API_BASE + "/admin/usage/records" + qs({...f, format: "csv"}), download: ""}, "Export CSV") : null);
   const days = RANGES.find(([v]) => v === st.days)[1].toLowerCase();
   const recRows = (recs.records || []).map((r) => {
     const tr = h("tr", {}, td(when(r.created_at)));

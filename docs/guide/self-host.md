@@ -15,7 +15,7 @@ docker compose logs sub2agentd | grep -i password
 
 - 如果没有现成的发布镜像，第一次 `up` 会从源码构建镜像，需要几分钟。
 - 自带的 Caddy 会自动探测本机公网 IP，并申请 Let's Encrypt 的 IP 证书。客户端连接 `wss://<公网 IP>`。
-- 首次启动会创建管理员 `admin`，一次性密码打印在日志里，就是上面 `grep` 出来的那一行。打开 `https://<公网 IP>/admin/` 登录，按提示改密码，然后按下文[添加 Agent 账户和团队用户](#添加-agent-账户和团队用户)。
+- 首次启动会创建管理员 `admin`，一次性密码打印在日志里，就是上面 `grep` 出来的那一行。打开 `https://<公网 IP>/` 登录，按提示改密码，然后按下文[添加 Agent 账户和团队用户](#添加-agent-账户和团队用户)。
 
 想改默认值时，把 `.env.example` 复制为 `.env`，取消注释对应的行，再执行一次 `docker compose up -d`：
 
@@ -61,7 +61,7 @@ client_dir = "./bin/clients"
 
 ## 添加 Agent 账户和团队用户
 
-1. 在服务主机上打开 `http://127.0.0.1:8444/admin/`，用首次启动创建的管理员登录。如果用了临时密码，先按提示更改。
+1. 在服务主机上打开 `http://127.0.0.1:8444/`，用首次启动创建的管理员登录。如果用了临时密码，先按提示更改。
 2. 在 **Accounts** 添加一个 Agent 账户，按门户提示完成登录。门户提供 Claude、Codex 和 Antigravity 的登录流程，实际可运行的 Agent 还取决于主机安装的 CLI。
 3. 在 **Users** 创建团队用户并选择允许使用的 Agent。把服务地址和用户的登录信息交给用户，再按[快速开始](./quickstart.md)在自己的终端连接。
 
@@ -85,7 +85,7 @@ client_dir = "./bin/clients"
 
 ## 手动部署时提供 HTTPS 入口
 
-对团队开放时，用现有的 HTTPS 代理终止 TLS，把 `/admin*` 路由到门户监听器，把其余请求路由到服务监听器。保留 `/v1/session` 的 WebSocket 升级，并把 `public_url` 设为团队实际访问的 HTTPS 地址，让门户生成对应的安装和连接命令。代理配置可以参考仓库里的 [Caddy 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy)。
+对团队开放时，用现有的 HTTPS 代理终止 TLS，把 `/`（门户）路由到门户监听器，只把 `/v1/*` 和 `/healthz` 路由到服务监听器。保留 `/v1/session` 的 WebSocket 升级，并把 `public_url` 设为团队实际访问的 HTTPS 地址，让门户生成对应的安装和连接命令。代理配置可以参考仓库里的 [Caddy 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy)。
 
 维护服务时，备份 SQLite 数据库、加密主密钥和归档数据。如果用环境变量提供主密钥，请确保恢复时能提供同一把密钥。
 
