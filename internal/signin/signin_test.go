@@ -580,3 +580,57 @@ func TestClaudeCLISignIn(t *testing.T) {
 }
 
 func errorsAs(err error, target any) bool { return errors.As(err, target) }
+
+// A vendor API key may be spent at a custom endpoint. It travels with the
+// account in the vendor's own base-URL variable, the same way the key does,
+// so every session of that account reaches the relay instead of the vendor.
+func TestVendorAPIKeyTakesACustomEndpoint(t *testing.T) {
+	codexKey := "sk-proj-" + strings.Repeat("A", 45)
+	claudeKey := "sk-ant-api03-" + strings.Repeat("B", 45)
+
+	codex, err := apiKeySignIn("codex", codexKey, "https://relay.example/v1/")
+	if err != nil {
+		t.Fatalf("codex: %v", err)
+	}
+	if codex.Env["OPENAI_BASE_URL"] != "https://relay.example/v1" {
+		t.Fatalf("codex endpoint = %v", codex.Env)
+	}
+	if len(codex.Credentials[CodexAuthFile]) == 0 || codex.Env["OPENAI_API_KEY"] != "" {
+		t.Fatalf("a custom endpoint changed how codex keeps its key: %v", codex)
+	}
+
+	claude, err := apiKeySignIn("claude", claudeKey, "http://127.0.0.1:4000/v1")
+	if err != nil {
+		t.Fatalf("claude: %v", err)
+	}
+	if claude.Env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:4000/v1" || claude.Env["ANTHROPIC_API_KEY"] != claudeKey {
+		t.Fatalf("claude env = %v", claude.Env)
+	}
+
+	plain, err := apiKeySignIn("codex", codexKey, "")
+	if err != nil || len(plain.Env) != 0 {
+		t.Fatalf("no endpoint should keep the vendor's own: %v, %v", plain.Env, err)
+	}
+
+	// The endpoint carries the key, so a plain-http one anywhere but this
+	// machine is refused before anything is stored.
+	if _, err := apiKeySignIn("claude", claudeKey, "http://relay.example/v1"); err == nil {
+		t.Fatal("a plain-http endpoint on another host was taken")
+	}
+	if _, err := apiKeySignIn("codex", codexKey, "https://user:pass@relay.example"); err == nil {
+		t.Fatal("an endpoint with credentials in it was taken")
+	}
+}
+
+// The endpoint belongs to API key accounts; a subscription sign-in that
+// names one is refused rather than having it silently ignored.
+func TestCustomEndpointGoesWithAnAPIKeySignInOnly(t *testing.T) {
+	m := testManager(t, openStore(t), DefaultEndpoints)
+	_, err := m.Start("claude", MethodSetupToken, Options{
+		Text:     "sk-ant-oat01-" + strings.Repeat("C", 40),
+		Endpoint: "https://relay.example/v1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Fatalf("setup-token with an endpoint = %v", err)
+	}
+}

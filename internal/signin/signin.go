@@ -9,7 +9,8 @@
 //   - agy: Google's sign-in under Antigravity's OAuth client;
 //   - claude: Claude Code's own `claude auth login`, run by the server in
 //     a scratch config dir, or a `claude setup-token` token;
-//   - codex and claude can also sign in with a vendor API key;
+//   - codex and claude can also sign in with a vendor API key, at the
+//     vendor's endpoint or one the admin names;
 //   - any of them: a credential file pasted whole (an import).
 //
 // It also renews the stored sign-ins (renew.go), so a refresh token that
@@ -86,6 +87,7 @@ type Options struct {
 	MaxConcurrency int
 	Priority       int
 	Text           string // a key, setup-token or imported file
+	Endpoint       string // API key accounts: a custom API endpoint ("" = the vendor's)
 	ReplaceID      string // existing account to receive a replacement API key
 }
 
@@ -165,6 +167,9 @@ func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 	if opt.ReplaceID != "" && !controlplane.IsAPIKeyMethod(method) {
 		return State{}, errors.New("replacing a credential by account ID requires an API key sign-in")
 	}
+	if strings.TrimSpace(opt.Endpoint) != "" && !controlplane.IsAPIKeyMethod(method) {
+		return State{}, errors.New("a custom API endpoint goes with an API key sign-in only")
+	}
 	text := opt.Text
 	opt.Text = ""
 	m.mu.Lock()
@@ -186,7 +191,7 @@ func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 	var err error
 	switch {
 	case controlplane.IsAPIKeyMethod(method):
-		err = f.finishWith(apiKeySignIn(agent, text))
+		err = f.finishWith(apiKeySignIn(agent, text, opt.Endpoint))
 	case method == MethodImport:
 		err = f.finishWith(importSignIn(agent, text))
 	case agent == "claude" && method == MethodSetupToken:

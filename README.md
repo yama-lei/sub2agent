@@ -79,7 +79,9 @@ make install    # into ~/.local/bin; PREFIX=/usr/local copies with sudo
 
 In the admin portal, open **Accounts → Add account**, select **Codex** or **Claude Code**, and select **API key**. Use an OpenAI Platform key for Codex or a Claude Console key for Claude Code. These accounts use vendor API billing. They share the agent's pool with subscription accounts, ordered by priority.
 
-From the server CLI, pipe a key on stdin to `sub2agentd account add --agent codex --method codex-apikey --name openai-production` or `sub2agentd account add --agent claude --method claude-apikey --name anthropic-production`. Use **Replace API key** in the portal, or pass `--replace ACCOUNT_ID` in place of `--name` to update the credential for new sessions. `sub2agentd account ls` shows account IDs and methods.
+Both kinds of API-key account can be pointed at a custom endpoint (a relay, a gateway, a self-hosted proxy) in the **Endpoint** field; leave it empty to use the vendor's own API. The endpoint must be `https://` (plain `http://` is accepted only for this machine), and every session of the account sends its key there. Replacing the key keeps the account's endpoint unless the replacement names a new one.
+
+From the server CLI, pipe a key on stdin to `sub2agentd account add --agent codex --method codex-apikey --name openai-production` or `sub2agentd account add --agent claude --method claude-apikey --name anthropic-production`. Add `--endpoint https://relay.example/v1` to spend the key at that endpoint. Use **Replace API key** in the portal, or pass `--replace ACCOUNT_ID` in place of `--name` to update the credential for new sessions. `sub2agentd account ls` shows account IDs and methods.
 
 ## Server Sandbox
 

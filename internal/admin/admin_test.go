@@ -562,7 +562,7 @@ func TestPortalAddsAndRotatesVendorAPIKeys(t *testing.T) {
 			create := func(key, name string) string {
 				t.Helper()
 				code, st := p.do("POST", "/admin/api/signin", map[string]any{
-					"agent": agent, "method": method, "text": key, "name": name,
+					"agent": agent, "method": method, "text": key, "name": name, "endpoint": "https://relay.example/v1",
 					"max_concurrency": 3, "priority": 87, "proxy_url": "socks5://proxy.example:1080",
 				})
 				id, _ := st["account_id"].(string)
@@ -598,11 +598,29 @@ func TestPortalAddsAndRotatesVendorAPIKeys(t *testing.T) {
 			}
 			if agent == "codex" {
 				var auth map[string]string
-				if err := json.Unmarshal(stored.Credentials[signin.CodexAuthFile], &auth); err != nil || auth["auth_mode"] != "apikey" || auth["OPENAI_API_KEY"] != replacement || len(stored.Env) != 0 {
+				if err := json.Unmarshal(stored.Credentials[signin.CodexAuthFile], &auth); err != nil || auth["auth_mode"] != "apikey" || auth["OPENAI_API_KEY"] != replacement {
 					t.Fatal("rotated Codex credential was not saved in native API key format")
 				}
 			} else if stored.Env["ANTHROPIC_API_KEY"] != replacement || len(stored.Credentials) != 0 {
 				t.Fatal("rotated Claude API key was not saved as an environment credential")
+			}
+			// A replacement key keeps the account's endpoint...
+			if got := stored.Env["OPENAI_BASE_URL"] + stored.Env["ANTHROPIC_BASE_URL"]; got != "https://relay.example/v1" {
+				t.Fatalf("rotation changed the endpoint: %q", got)
+			}
+			// ...unless it names a new one.
+			code, st = p.do("POST", "/admin/api/signin", map[string]any{
+				"agent": agent, "method": method, "text": replacement, "account_id": id,
+				"endpoint": "https://relay2.example/v1",
+			})
+			if code != http.StatusOK {
+				t.Fatalf("rotation with a new endpoint: %d", code)
+			}
+			if stored, err = p.store.SignInOf(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			if got := stored.Env["OPENAI_BASE_URL"] + stored.Env["ANTHROPIC_BASE_URL"]; got != "https://relay2.example/v1" {
+				t.Fatalf("rotation ignored the new endpoint: %q", got)
 			}
 			rows, err := p.store.ListAccounts(ctx)
 			if err != nil {
