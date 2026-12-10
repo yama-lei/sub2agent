@@ -17,6 +17,7 @@ import (
 
 	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // Mode is how a launched session is shown.
@@ -47,6 +48,10 @@ type LoginFunc func(ctx context.Context, server, token, password string) (string
 // HealthFunc reports whether the configured server answers.
 type HealthFunc func(ctx context.Context, server string) error
 
+// MeFunc reads GET /v1/me; UsageFunc reads GET /v1/usage?days=N (§3.6).
+type MeFunc func(ctx context.Context, server, token string) (*proto.MeResponse, error)
+type UsageFunc func(ctx context.Context, server, token string, days int) (*proto.UsageResponse, error)
+
 // Options parameterizes Run. Zero values select the real behavior.
 type Options struct {
 	ConfigPath string
@@ -62,6 +67,8 @@ type Options struct {
 	Launch LaunchFunc
 	Login  LoginFunc
 	Health HealthFunc
+	Me     MeFunc
+	Usage  UsageFunc
 	// ACPC is the acpc executable; "" looks it up, and none found leaves
 	// acpc mode unavailable.
 	ACPC string
@@ -96,6 +103,12 @@ func Run(ctx context.Context, opts Options) (int, error) {
 	}
 	if opts.Health == nil {
 		opts.Health = checkHealth
+	}
+	if opts.Me == nil {
+		opts.Me = client.FetchMe
+	}
+	if opts.Usage == nil {
+		opts.Usage = client.FetchUsage
 	}
 	if opts.Cwd == "" {
 		opts.Cwd, _ = os.Getwd()

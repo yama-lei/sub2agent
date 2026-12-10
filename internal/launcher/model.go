@@ -33,10 +33,11 @@ type tab int
 const (
 	tabLaunch tab = iota
 	tabSettings
+	tabUsage
 	tabCount
 )
 
-var tabNames = [tabCount]string{"Launch", "Settings"}
+var tabNames = [tabCount]string{"Launch", "Settings", "Usage"}
 
 type editKind int
 
@@ -78,6 +79,7 @@ type model struct {
 	status    string
 	statusErr bool
 	health    string // "checking", "ok", or why not
+	acct      account
 	width     int
 
 	choice *Choice // set when the user launches; nil when they quit
@@ -128,7 +130,7 @@ func (m *model) reload() error {
 
 func (m *model) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
 
-func (m *model) Init() tea.Cmd { return m.healthCmd() }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.healthCmd(), m.meCmd()) }
 
 func (m *model) healthCmd() tea.Cmd {
 	if strings.TrimSpace(m.cfg.Server) == "" {
@@ -152,6 +154,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.health = "ok"
 		}
+		return m, nil
+	case meMsg, usageMsg:
+		m.acct.update(msg)
 		return m, nil
 	case loginMsg:
 		if msg.err != nil {
@@ -184,19 +189,25 @@ func (m *model) updateKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "tab":
 		m.tab = (m.tab + 1) % tabCount
-		return m, nil
+		return m, m.openUsage()
 	case "shift+tab":
 		m.tab = (m.tab + tabCount - 1) % tabCount
-		return m, nil
+		return m, m.openUsage()
 	case "1":
 		m.tab = tabLaunch
 		return m, nil
 	case "2":
 		m.tab = tabSettings
 		return m, nil
+	case "3":
+		m.tab = tabUsage
+		return m, m.openUsage()
 	}
-	if m.tab == tabLaunch {
+	switch m.tab {
+	case tabLaunch:
 		return m.updateLaunch(k)
+	case tabUsage:
+		return m.updateUsage(k)
 	}
 	return m.updateSettings(k)
 }
@@ -397,8 +408,10 @@ func (m *model) commitEdit(e *editState) tea.Cmd {
 		m.cwd = dir
 	case editField:
 		m.saveField(e.field, v, "")
-		if e.field == 0 { // server changed: check the new one
-			return m.healthCmd()
+		if k := m.fields[e.field]; k.env == "SUB2AGENT_SERVER" || k.env == "SUB2AGENT_TOKEN" {
+			// server or key changed: check the new one, and forget the old account
+			m.resetAccount()
+			return tea.Batch(m.healthCmd(), m.meCmd())
 		}
 	case editPassword:
 		if v == "" {
@@ -484,9 +497,12 @@ func (m *model) View() string {
 		b.WriteString("   ")
 	}
 	b.WriteString("\n\n")
-	if m.tab == tabLaunch {
+	switch m.tab {
+	case tabLaunch:
 		b.WriteString(m.viewLaunch())
-	} else {
+	case tabUsage:
+		b.WriteString(m.viewUsage(inner))
+	default:
 		b.WriteString(m.viewSettings())
 	}
 	b.WriteString("\n")
@@ -550,6 +566,7 @@ func (m *model) viewLaunch() string {
 		if a.name == m.file.DefaultAgent {
 			line += stDim.Render("  (default)")
 		}
+		line += m.acct.agentMark(a.name)
 		b.WriteString(line + "\n")
 	}
 	b.WriteString("\n")
@@ -623,18 +640,21 @@ func (m *model) viewSettings() string {
 }
 
 func (m *model) help() string {
-	if m.tab == tabLaunch {
-		return "↑↓ agent · enter launch · m model · d dir · a mode · tab settings · q quit"
+	switch m.tab {
+	case tabLaunch:
+		return "↑↓ agent · enter launch · m model · d dir · a mode · tab next · q quit"
+	case tabUsage:
+		return "←→ range · r refresh · tab next · q quit"
 	}
 	switch m.fields[m.row].kind {
 	case kindChoice:
-		return "↑↓ move · ←→ change · tab launch · q quit"
+		return "↑↓ move · ←→ change · tab next · q quit"
 	case kindBool:
-		return "↑↓ move · enter toggle · tab launch · q quit"
+		return "↑↓ move · enter toggle · tab next · q quit"
 	case kindLogin:
-		return "↑↓ move · enter sign in · x turn off · tab launch · q quit"
+		return "↑↓ move · enter sign in · x turn off · tab next · q quit"
 	}
-	return "↑↓ move · enter edit · tab launch · q quit"
+	return "↑↓ move · enter edit · tab next · q quit"
 }
 
 func tildePath(p string) string {

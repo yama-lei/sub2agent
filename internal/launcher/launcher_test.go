@@ -15,7 +15,9 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
 // term drives the launcher on a real pty: keys go in through the master
@@ -58,6 +60,14 @@ func startTerm(t *testing.T, opts Options) *term {
 	}
 	if opts.Health == nil {
 		opts.Health = func(context.Context, string) error { return nil }
+	}
+	if opts.Me == nil {
+		opts.Me = func(context.Context, string, string) (*proto.MeResponse, error) { return nil, client.ErrNoAccountData }
+	}
+	if opts.Usage == nil {
+		opts.Usage = func(context.Context, string, string, int) (*proto.UsageResponse, error) {
+			return nil, client.ErrNoAccountData
+		}
 	}
 	if opts.Cwd == "" {
 		opts.Cwd = t.TempDir()
@@ -254,7 +264,7 @@ func TestNoKeyOpensSettingsAndSetupThere(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("config mode %v, %v", st.Mode(), err)
 	}
-	tm.press(keyTab, keyEnter)
+	tm.press("1", keyEnter) // tab from Settings now goes on to Usage
 	if got := <-launched; got.Agent != "claude" {
 		t.Fatalf("launched %+v", got)
 	}
