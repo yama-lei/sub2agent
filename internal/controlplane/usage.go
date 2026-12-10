@@ -40,7 +40,7 @@ func (p *SQLiteProvider) AgentReady(ctx context.Context, agent string, now time.
 // UsageSince totals the user's usage from since on, by UTC day (only days
 // with rows; YYYY-MM-DD) and by agent and model, costliest first.
 func (p *SQLiteProvider) UsageSince(ctx context.Context, userID string, since time.Time) (map[string]proto.UsageTotals, []proto.UsageModel, error) {
-	const sums = `COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+	const sums = `COALESCE(SUM(turns),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
 		COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_create),0), COALESCE(SUM(cost_usd),0)`
 	rows, err := p.db.QueryContext(ctx, `
 		SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS day, `+sums+`

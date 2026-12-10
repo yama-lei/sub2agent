@@ -64,6 +64,7 @@ func newCredRig(t *testing.T, script string, ttl time.Duration) *credRig {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultServer()
+	cfg.QuotaAfterUse = "off" // a test that wants it turns it on
 	cfg.Sandbox.Engine = "none"
 	cfg.Binaries["fakeagent"] = cli
 	gw, err := server.NewGateway(cfg, cp)

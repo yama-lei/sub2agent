@@ -98,6 +98,7 @@ print("MCP_RESULT=" + r3["result"]["content"][0]["text"], flush=True)
 	}
 
 	srvCfg := config.DefaultServer()
+	srvCfg.QuotaAfterUse = "off"
 	srvCfg.Sandbox.Engine = "none" // dev/test loopback mode
 	srvCfg.Binaries["fakeagent"] = fakeCLI
 	gw, err := server.NewGateway(srvCfg, cp)

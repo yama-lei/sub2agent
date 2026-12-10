@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,10 @@ func accountURL(server, path string) (string, error) {
 }
 
 func getAccount(ctx context.Context, server, token, path string, query url.Values, out any) error {
+	return callAccount(ctx, http.MethodGet, server, token, path, query, nil, 10*time.Second, out)
+}
+
+func callAccount(ctx context.Context, method, server, token, path string, query url.Values, body any, timeout time.Duration, out any) error {
 	if token == "" {
 		return fmt.Errorf("no API token: run `sub init` first")
 	}
@@ -48,13 +53,24 @@ func getAccount(ctx context.Context, server, token, path string, query url.Value
 	if len(query) > 0 {
 		addr += "?" + query.Encode()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, addr, rd)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -65,6 +81,8 @@ func getAccount(ctx context.Context, server, token, path string, query url.Value
 	case http.StatusOK:
 	case http.StatusUnauthorized:
 		return fmt.Errorf("the server refused the API token")
+	case http.StatusForbidden:
+		return fmt.Errorf("%s", strings.TrimSpace(string(raw)))
 	case http.StatusNotFound:
 		return ErrNoAccountData
 	default:
@@ -94,6 +112,26 @@ func FetchUsage(ctx context.Context, server, token string, days int) (*proto.Usa
 	var out proto.UsageResponse
 	q := url.Values{"days": {strconv.Itoa(days)}}
 	if err := getAccount(ctx, server, token, proto.UsagePath, q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// FetchQuota reads GET /v1/quota: the last quota reading of the accounts
+// of the agents the key may run.
+func FetchQuota(ctx context.Context, server, token string) (*proto.QuotaResponse, error) {
+	var out proto.QuotaResponse
+	if err := getAccount(ctx, server, token, proto.QuotaPath, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// RefreshQuota asks POST /v1/quota/refresh (an admin key) to read the
+// accounts' quotas now, each with its agent's own CLI, and waits for them.
+func RefreshQuota(ctx context.Context, server, token string, req proto.QuotaRefreshRequest) (*proto.QuotaResponse, error) {
+	var out proto.QuotaResponse
+	if err := callAccount(ctx, http.MethodPost, server, token, proto.QuotaRefreshPath, nil, req, 4*time.Minute, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

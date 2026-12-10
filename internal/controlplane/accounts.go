@@ -27,6 +27,7 @@ func IsAPIKeyMethod(method string) bool {
 
 // columns added after the first schema; each is added when missing.
 var addedColumns = []struct{ table, name, decl string }{
+	{"usage_logs", "turns", "INTEGER NOT NULL DEFAULT 1"},
 	{"accounts", "env_enc", "BLOB"},
 	{"accounts", "identity", "TEXT NOT NULL DEFAULT ''"},
 	{"accounts", "method", "TEXT NOT NULL DEFAULT ''"},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -27,6 +28,18 @@ type account struct {
 	usageErr     error
 	usageLoading bool
 	rangeIdx     int
+
+	quota        *proto.QuotaResponse
+	quotaErr     error
+	quotaLoading bool
+	quotaReading bool // an admin's read-now in flight
+}
+
+type quotaMsg struct {
+	gen  int
+	q    *proto.QuotaResponse
+	err  error
+	read bool // answer to a read-now
 }
 
 type meMsg struct {
@@ -50,6 +63,16 @@ func (a *account) update(msg tea.Msg) {
 	case usageMsg:
 		if msg.gen == a.gen {
 			a.usage, a.usageErr, a.usageLoading = msg.u, msg.err, false
+		}
+	case quotaMsg:
+		if msg.gen == a.gen {
+			if msg.q != nil || !msg.read {
+				a.quota = msg.q
+			}
+			a.quotaErr, a.quotaLoading = msg.err, false
+			if msg.read {
+				a.quotaReading = false
+			}
 		}
 	}
 }
@@ -84,18 +107,45 @@ func (m *model) usageCmd() tea.Cmd {
 	}
 }
 
+func (m *model) quotaCmd() tea.Cmd {
+	if !m.hasKey() {
+		return nil
+	}
+	m.acct.quotaLoading = true
+	gen, server, token, fetch := m.acct.gen, m.cfg.Server, m.cfg.Token, m.opts.Quota
+	return func() tea.Msg {
+		q, err := fetch(context.Background(), server, token)
+		return quotaMsg{gen: gen, q: q, err: err}
+	}
+}
+
+// readQuotaCmd has the server read every account's quota now (admin).
+func (m *model) readQuotaCmd() tea.Cmd {
+	if !m.hasKey() || m.acct.quotaReading || m.acct.me == nil || !m.acct.me.Admin {
+		return nil
+	}
+	m.acct.quotaReading = true
+	gen, server, token, read := m.acct.gen, m.cfg.Server, m.cfg.Token, m.opts.RefreshQuota
+	return func() tea.Msg {
+		q, err := read(context.Background(), server, token, proto.QuotaRefreshRequest{})
+		return quotaMsg{gen: gen, q: q, err: err, read: true}
+	}
+}
+
 // openUsage loads the Usage tab the first time it is shown.
 func (m *model) openUsage() tea.Cmd {
 	if m.tab != tabUsage || m.acct.usage != nil || m.acct.usageLoading {
 		return nil
 	}
-	return tea.Batch(m.usageCmd(), m.meCmd())
+	return tea.Batch(m.usageCmd(), m.meCmd(), m.quotaCmd())
 }
 
 func (m *model) updateUsage(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k.String() {
 	case "r":
-		return m, tea.Batch(m.usageCmd(), m.meCmd())
+		return m, tea.Batch(m.usageCmd(), m.meCmd(), m.quotaCmd())
+	case "u":
+		return m, m.readQuotaCmd()
 	case "left", "h":
 		m.acct.rangeIdx = (m.acct.rangeIdx + len(usageRanges) - 1) % len(usageRanges)
 		return m, m.usageCmd()
@@ -159,6 +209,8 @@ func (m *model) viewUsage(inner int) string {
 	case a.meErr != nil:
 		b.WriteString(stErr.Render(accountErr(a.meErr)) + "\n\n")
 	}
+
+	b.WriteString(a.viewQuota(time.Now()))
 
 	days := usageRanges[a.rangeIdx]
 	title := fmt.Sprintf("Last %d days", days)
@@ -234,6 +286,89 @@ func (m *model) viewUsage(inner int) string {
 		}
 	}
 	return b.String()
+}
+
+// viewQuota is the accounts' last quota readings: each window's use and
+// when it resets. Nothing from a server that keeps no quota.
+func (a *account) viewQuota(now time.Time) string {
+	if errors.Is(a.quotaErr, client.ErrNoAccountData) || (a.quota == nil && a.quotaErr == nil && !a.quotaReading) {
+		return ""
+	}
+	var b strings.Builder
+	title := "Account quota"
+	if a.quotaReading {
+		title += stDim.Render("  reading with each agent's CLI…")
+	}
+	b.WriteString(stSection.Render(title) + "\n")
+	if a.quotaErr != nil {
+		b.WriteString(stErr.Render("quota unavailable: "+firstLine(a.quotaErr.Error())) + "\n")
+	}
+	if a.quota != nil && len(a.quota.Accounts) == 0 {
+		b.WriteString(stDim.Render("no account of your agents") + "\n")
+	}
+	if a.quota != nil {
+		for _, q := range a.quota.Accounts {
+			head := stBold.Render(q.Agent) + " " + q.Account
+			switch {
+			case q.ReadAt == 0 && q.Error == "":
+				head += stDim.Render("  not read yet")
+			case q.ReadAt > 0:
+				head += stDim.Render("  read " + ago(now, q.ReadAt))
+			}
+			b.WriteString(head + "\n")
+			if q.Error != "" && q.TriedAt >= q.ReadAt {
+				b.WriteString("  " + stErr.Render(truncate(firstLine(q.Error), 70)) + "\n")
+			}
+			for _, w := range q.Windows {
+				name := w.Name
+				if w.Group != "" {
+					name = shortGroup(w.Group) + " " + name
+				}
+				st := stOK
+				if w.UsedPercent >= 90 {
+					st = stErr
+				}
+				line := "  " + fmt.Sprintf("%-14s", truncate(name, 14)) + st.Render(bar(w.UsedPercent/100, 16)) +
+					fmt.Sprintf(" %3.0f%%", w.UsedPercent)
+				if w.ResetsAt > now.Unix() {
+					line += stDim.Render("  resets in " + span(time.Unix(w.ResetsAt, 0).Sub(now)))
+				}
+				b.WriteString(line + "\n")
+			}
+		}
+	}
+	return b.String() + "\n"
+}
+
+// shortGroup names an agy model group in a word.
+func shortGroup(g string) string {
+	switch g {
+	case "Gemini Models":
+		return "gemini"
+	case "Claude and GPT models":
+		return "claude/gpt"
+	}
+	return strings.ToLower(strings.Fields(g + " ?")[0])
+}
+
+func ago(now time.Time, unix int64) string {
+	d := now.Sub(time.Unix(unix, 0))
+	if d < time.Minute {
+		return "just now"
+	}
+	return span(d) + " ago"
+}
+
+// span is d as 3d4h, 2h05m or 7m.
+func span(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	switch {
+	case m >= 24*60:
+		return fmt.Sprintf("%dd%dh", m/(24*60), m%(24*60)/60)
+	case m >= 60:
+		return fmt.Sprintf("%dh%02dm", m/60, m%60)
+	}
+	return fmt.Sprintf("%dm", max(m, 1))
 }
 
 func accountErr(err error) string {

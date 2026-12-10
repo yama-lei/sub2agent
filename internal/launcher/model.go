@@ -155,7 +155,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.health = "ok"
 		}
 		return m, nil
-	case meMsg, usageMsg:
+	case meMsg, usageMsg, quotaMsg:
 		m.acct.update(msg)
 		return m, nil
 	case loginMsg:
@@ -644,6 +644,9 @@ func (m *model) help() string {
 	case tabLaunch:
 		return "↑↓ agent · enter launch · m model · d dir · a mode · tab next · q quit"
 	case tabUsage:
+		if m.acct.me != nil && m.acct.me.Admin {
+			return "←→ range · r refresh · u read quotas now · tab next · q quit"
+		}
 		return "←→ range · r refresh · tab next · q quit"
 	}
 	switch m.fields[m.row].kind {
