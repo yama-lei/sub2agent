@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,7 +93,14 @@ func TestPredictHelperEditor(t *testing.T) {
 			}
 			col := caret()
 			line = append(line, r)
-			fmt.Fprintf(out, "\x1b[?25l\x1b[%d;%dH%c\x1b[%d;%dH\x1b[?25h", row, col, r, row, caret())
+			fmt.Fprintf(out, "\x1b[?25l\x1b[%d;%dH%c\x1b[%d;%dH", row, col, r, row, caret())
+			if mode == "split-redraw" && r == 'c' {
+				// The ARM runner caught up to the displayed text before the
+				// editor restored its cursor. Exercise that split explicitly.
+				out.Flush()
+				time.Sleep(100 * time.Millisecond)
+			}
+			fmt.Fprint(out, "\x1b[?25h")
 		}
 		out.Flush()
 	}
@@ -130,15 +139,16 @@ func (w *screenWriter) Write(b []byte) (int, error) {
 }
 
 type snapshot struct {
-	rows   []string
-	cy, cx int
-	pen    string
+	rows    []string
+	cy, cx  int
+	pen     string
+	visible bool
 }
 
 func snap(mu *sync.Mutex, s *vtScreen) snapshot {
 	mu.Lock()
 	defer mu.Unlock()
-	sn := snapshot{cy: s.cy, cx: s.cx, pen: s.pen.sgr()}
+	sn := snapshot{cy: s.cy, cx: s.cx, pen: s.pen.sgr(), visible: s.cursorVisible}
 	for r := 0; r < 8; r++ {
 		sn.rows = append(sn.rows, strings.TrimRight(rowText(s, r), " "))
 	}
@@ -159,7 +169,7 @@ type predictRig struct {
 }
 
 // startPredictRig runs a real client against a loopback WSS server that
-// holds each frame for oneWay in both directions and drives a real PTY.
+// holds each frame for oneWay in both directions and drives a child editor.
 func startPredictRig(t *testing.T, editorMode string, oneWay time.Duration) *predictRig {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -183,11 +193,37 @@ func startPredictRig(t *testing.T, editorMode string, oneWay time.Duration) *pre
 		cmd := exec.Command(os.Args[0], "-test.run=^TestPredictHelperEditor$")
 		cmd.Env = append(os.Environ(), editorEnv+"="+editorMode)
 		ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 120, Rows: 40})
-		if err != nil {
+		var editorIn io.Writer
+		var editorOut io.Reader
+		switch {
+		case errors.Is(err, pty.ErrUnsupported):
+			// The stand-in already speaks raw bytes and emits its own VT
+			// sequences, so real process pipes also work on Windows.
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Errorf("editor stdin: %v", err)
+				return
+			}
+			defer stdin.Close()
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Errorf("editor stdout: %v", err)
+				return
+			}
+			defer stdout.Close()
+			if err := cmd.Start(); err != nil {
+				t.Errorf("start editor: %v", err)
+				return
+			}
+			editorIn, editorOut = stdin, stdout
+		case err != nil:
 			t.Errorf("pty: %v", err)
 			return
+		default:
+			defer ptmx.Close()
+			editorIn, editorOut = ptmx, ptmx
 		}
-		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); ptmx.Close() }()
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 
 		toPTY := newDelayLine(oneWay)
 		toClient := newDelayLine(oneWay)
@@ -200,7 +236,7 @@ func startPredictRig(t *testing.T, editorMode string, oneWay time.Duration) *pre
 		go func() {
 			buf := make([]byte, 4096)
 			for {
-				n, err := ptmx.Read(buf)
+				n, err := editorOut.Read(buf)
 				if n > 0 {
 					data := append([]byte(nil), buf[:n]...)
 					toClient(func() {
@@ -233,7 +269,7 @@ func startPredictRig(t *testing.T, editorMode string, oneWay time.Duration) *pre
 			}
 			_ = json.Unmarshal(env.Payload, &p)
 			data, _ := base64.StdEncoding.DecodeString(p.DataB64)
-			toPTY(func() { _, _ = ptmx.Write(data) })
+			toPTY(func() { _, _ = editorIn.Write(data) })
 		}
 	}))
 	t.Cleanup(ts.Close)
@@ -296,13 +332,13 @@ func (r *predictRig) waitRow(row int, want string) {
 	r.t.Fatalf("row %d never became %q: terminal %q", row, want, r.terminal().rows)
 }
 
-// converge waits until the terminal shows exactly the server's screen.
+// converge also waits for the editor to show its cursor again after a redraw.
 func (r *predictRig) converge() snapshot {
 	r.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		a, b := r.terminal(), r.server()
-		if a.equal(b) {
+		if a.visible && a.equal(b) {
 			return a
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -326,7 +362,7 @@ func (r *predictRig) unchangedFor(before snapshot, d time.Duration, what string)
 const e2eOneWay = 150 * time.Millisecond // 300 ms round trip
 
 func TestPredictE2ETypedCharsAppearBeforeEcho(t *testing.T) {
-	rig := startPredictRig(t, "plain", e2eOneWay)
+	rig := startPredictRig(t, "split-redraw", e2eOneWay)
 	rig.typeKeys("1") // first epoch: tentative until this echo confirms it
 	rig.waitRow(0, "> 1")
 	rig.converge()

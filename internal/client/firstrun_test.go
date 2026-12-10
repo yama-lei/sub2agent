@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,22 +16,28 @@ import (
 	"github.com/yama-lei/sub2agent/internal/config"
 )
 
-// runOnTTY runs a session with a real pty as stdin, so Run takes the
-// interactive path (raw mode, terminal reset), and returns what it wrote.
-func runOnTTY(t *testing.T, cfg config.ClientConfig) (string, int, error) {
+// runBeforeSession captures the client's output, using a real TTY on platforms
+// where the PTY library supports opening one.
+func runBeforeSession(t *testing.T, cfg config.ClientConfig) (string, int, error) {
 	t.Helper()
 	ptmx, tty, err := pty.Open()
-	if err != nil {
+	var input io.Reader = strings.NewReader("")
+	switch {
+	case err == nil:
+		defer ptmx.Close()
+		defer tty.Close()
+		go io.Copy(io.Discard, ptmx)
+		input = tty
+	case errors.Is(err, pty.ErrUnsupported):
+		// The setup and dial diagnostics also apply to redirected input.
+	default:
 		t.Fatal(err)
 	}
-	defer ptmx.Close()
-	defer tty.Close()
-	go io.Copy(io.Discard, ptmx)
 	out := &strings.Builder{}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	code, err := Run(ctx, cfg, RunOptions{
-		Agent: "claude", Cwd: t.TempDir(), In: tty, Out: out, Notices: io.Discard,
+		Agent: "claude", Cwd: t.TempDir(), In: input, Out: out, Notices: io.Discard,
 		ConfigPath: "/home/u/.config/sub2agent/config.toml",
 	})
 	return out.String(), code, err
@@ -40,7 +47,7 @@ func runOnTTY(t *testing.T, cfg config.ClientConfig) (string, int, error) {
 // ws://127.0.0.1:8443, printed a screenful of blank lines and
 // "connect: connection refused", and said nothing about how to set it up.
 func TestEmptyConfigExplainsSetupInsteadOfDialing(t *testing.T) {
-	out, code, err := runOnTTY(t, config.DefaultClient())
+	out, code, err := runBeforeSession(t, config.DefaultClient())
 	if err == nil || code == 0 {
 		t.Fatalf("Run with no server or key succeeded (code %d)", code)
 	}
@@ -70,7 +77,7 @@ func TestFailedConnectLeavesTerminalAlone(t *testing.T) {
 	cfg := config.DefaultClient()
 	cfg.Server = "ws://" + addr
 	cfg.Token = "sub_k_test"
-	out, _, err := runOnTTY(t, cfg)
+	out, _, err := runBeforeSession(t, cfg)
 	if err == nil {
 		t.Fatal("Run against a closed port succeeded")
 	}
@@ -94,7 +101,7 @@ func TestRejectedKeyExplainsHowToFix(t *testing.T) {
 	cfg := config.DefaultClient()
 	cfg.Server = srv.URL
 	cfg.Token = "sub_k_revoked"
-	out, _, err := runOnTTY(t, cfg)
+	out, _, err := runBeforeSession(t, cfg)
 	if err == nil {
 		t.Fatal("Run with a rejected key succeeded")
 	}

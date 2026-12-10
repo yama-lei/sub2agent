@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -29,7 +30,9 @@ func TestAPIKeyAndBox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat keyfile: %v", err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	// On Windows, os.Stat reports the read-only bit, and access is
+	// governed by ACLs. The mode assertion applies to Unix key files.
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("expected 0600 keyfile, got %o", fi.Mode().Perm())
 	}
 	box2, err := LoadOrCreateMasterKey("", keyPath)
