@@ -7,7 +7,8 @@
 set -euo pipefail
 
 pkgdir=$(cd "${1:?usage: npm-smoke.sh DIST_NPM_DIR}" && pwd)
-version=$(node -p "require('$pkgdir/sub2agent/package.json').version")
+# Git Bash paths are for the shell. Node resolves this from its native cwd.
+version=$(cd "$pkgdir/sub2agent" && node -p 'require("./package.json").version')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
