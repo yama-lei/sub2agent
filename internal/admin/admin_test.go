@@ -538,3 +538,92 @@ func TestAdminManagesUsers(t *testing.T) {
 		t.Fatal("a disabled user's key still works")
 	}
 }
+
+func TestPortalAddsAndRotatesVendorAPIKeys(t *testing.T) {
+	p, _, _ := newPortal(t)
+	if code, _ := p.do("POST", "/admin/api/login", asRoot); code != http.StatusOK {
+		t.Fatalf("admin login: %d", code)
+	}
+	ctx := context.Background()
+	for _, agent := range []string{"codex", "claude"} {
+		t.Run(agent, func(t *testing.T) {
+			p := *p
+			p.t = t
+			method := agent + "-apikey"
+			prefix := "sk-proj-"
+			if agent == "claude" {
+				prefix = "sk-ant-api03-"
+			}
+			original := prefix + strings.Repeat("A", 45)
+			replacement := prefix + strings.Repeat("B", 45)
+			create := func(key, name string) string {
+				t.Helper()
+				code, st := p.do("POST", "/admin/api/signin", map[string]any{
+					"agent": agent, "method": method, "text": key, "name": name,
+					"max_concurrency": 3, "priority": 87, "proxy_url": "socks5://proxy.example:1080",
+				})
+				id, _ := st["account_id"].(string)
+				if code != http.StatusOK || st["state"] != "done" || id == "" {
+					t.Fatalf("add %s key: status %d, state %v", agent, code, st["state"])
+				}
+				return id
+			}
+			id := create(original, agent+" metered")
+			other := prefix + strings.Repeat("C", 45)
+			create(other, agent+" spare")
+			if code, _ := p.do("PATCH", "/admin/api/accounts/"+id, map[string]string{"status": "disabled"}); code != http.StatusOK {
+				t.Fatalf("disable: %d", code)
+			}
+			rotate := func(key, target string) (int, map[string]any) {
+				return p.do("POST", "/admin/api/signin", map[string]any{
+					"agent": agent, "method": method, "text": key, "account_id": target,
+				})
+			}
+			if code, _ := rotate(other, id); code != http.StatusBadRequest {
+				t.Fatalf("rotation using a key in another row returned %d", code)
+			}
+			if code, _ := rotate(replacement, "missing"); code != http.StatusBadRequest {
+				t.Fatalf("rotation of a missing account returned %d", code)
+			}
+			code, st := rotate(replacement, id)
+			if code != http.StatusOK || st["account_id"] != id || st["existed"] != true {
+				t.Fatalf("rotation: status %d, account %v, existed %v", code, st["account_id"], st["existed"])
+			}
+			stored, err := p.store.SignInOf(ctx, id)
+			if err != nil || stored.Status != "disabled" || stored.ProxyURL != "socks5://proxy.example:1080" {
+				t.Fatalf("rotation changed proxy or status: %v", err)
+			}
+			if agent == "codex" {
+				var auth map[string]string
+				if err := json.Unmarshal(stored.Credentials[signin.CodexAuthFile], &auth); err != nil || auth["auth_mode"] != "apikey" || auth["OPENAI_API_KEY"] != replacement || len(stored.Env) != 0 {
+					t.Fatal("rotated Codex credential was not saved in native API key format")
+				}
+			} else if stored.Env["ANTHROPIC_API_KEY"] != replacement || len(stored.Credentials) != 0 {
+				t.Fatal("rotated Claude API key was not saved as an environment credential")
+			}
+			rows, err := p.store.ListAccounts(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.ID == id {
+					found = true
+					if row.Method != method || row.Name != agent+" metered" || row.Priority != 87 || row.MaxConcurrency != 3 {
+						t.Fatal("rotation changed pool metadata")
+					}
+				}
+			}
+			if !found {
+				t.Fatal("rotated row is missing")
+			}
+			_, list := p.do("GET", "/admin/api/accounts", nil)
+			for _, response := range []map[string]any{st, list} {
+				raw, _ := json.Marshal(response)
+				if bytes.Contains(raw, []byte(original)) || bytes.Contains(raw, []byte(replacement)) {
+					t.Fatal("admin API disclosed a vendor key")
+				}
+			}
+		})
+	}
+}

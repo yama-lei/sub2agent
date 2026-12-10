@@ -9,6 +9,7 @@
 //   - agy: Google's sign-in under Antigravity's OAuth client;
 //   - claude: Claude Code's own `claude auth login`, run by the server in
 //     a scratch config dir, or a `claude setup-token` token;
+//   - codex and claude can also sign in with a vendor API key;
 //   - any of them: a credential file pasted whole (an import).
 //
 // It also renews the stored sign-ins (renew.go), so a refresh token that
@@ -50,9 +51,9 @@ const (
 // Methods lists what each agent can be signed in with, the first being
 // the one to offer first.
 var Methods = map[string][]string{
-	"codex":  {MethodDevice, MethodBrowser, MethodImport},
+	"codex":  {MethodDevice, MethodBrowser, MethodImport, controlplane.MethodCodexAPIKey},
 	"agy":    {MethodGoogle, MethodImport},
-	"claude": {MethodSetupToken, MethodCLI, MethodImport},
+	"claude": {MethodSetupToken, MethodCLI, MethodImport, controlplane.MethodClaudeAPIKey},
 }
 
 // Endpoints are the vendors' sign-in addresses; tests point them elsewhere.
@@ -84,7 +85,8 @@ type Options struct {
 	ProxyURL       string // the account's proxy; the sign-in goes through it too
 	MaxConcurrency int
 	Priority       int
-	Text           string // setup-token or import: the token or file
+	Text           string // a key, setup-token or imported file
+	ReplaceID      string // existing account to receive a replacement API key
 }
 
 // State is a sign-in as the web page shows it.
@@ -148,7 +150,7 @@ func (m *Manager) Client(proxy string) (*http.Client, error) {
 	return netproxy.Client(proxy, m.AllowPrivate, 30*time.Second)
 }
 
-// Start begins a sign-in. Setup-token and import sign-ins finish at once.
+// Start begins a sign-in. API keys, setup-tokens and imports finish at once.
 func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 	if method == "" && len(Methods[agent]) > 0 {
 		method = Methods[agent][0]
@@ -160,6 +162,11 @@ func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 	if !ok {
 		return State{}, fmt.Errorf("sub2agent can't sign in to %s with %q", agent, method)
 	}
+	if opt.ReplaceID != "" && !controlplane.IsAPIKeyMethod(method) {
+		return State{}, errors.New("replacing a credential by account ID requires an API key sign-in")
+	}
+	text := opt.Text
+	opt.Text = ""
 	m.mu.Lock()
 	if m.flows == nil {
 		m.flows = map[string]*flow{}
@@ -178,10 +185,12 @@ func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 
 	var err error
 	switch {
+	case controlplane.IsAPIKeyMethod(method):
+		err = f.finishWith(apiKeySignIn(agent, text))
 	case method == MethodImport:
-		err = f.finishWith(importSignIn(agent, opt.Text))
+		err = f.finishWith(importSignIn(agent, text))
 	case agent == "claude" && method == MethodSetupToken:
-		err = f.finishWith(setupTokenSignIn(opt.Text))
+		err = f.finishWith(setupTokenSignIn(text))
 	case agent == "claude" && method == MethodCLI:
 		err = startClaudeCLI(f)
 	case agent == "codex" && method == MethodDevice:
@@ -319,7 +328,7 @@ func (f *flow) finishWith(s controlplane.SignedIn, err error) error {
 	defer cancel()
 	id, existed, err := f.m.Save.SaveSignIn(ctx, controlplane.SaveSignInParams{
 		SignedIn: s, Name: f.opt.Name, ProxyURL: f.opt.ProxyURL,
-		MaxConcurrency: f.opt.MaxConcurrency, Priority: f.opt.Priority,
+		MaxConcurrency: f.opt.MaxConcurrency, Priority: f.opt.Priority, ReplaceID: f.opt.ReplaceID,
 	})
 	if err != nil {
 		err = fmt.Errorf("the account couldn't be kept: %w", err)

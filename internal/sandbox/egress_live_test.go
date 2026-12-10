@@ -57,7 +57,7 @@ func TestRealCLIReachesVendorThroughEgress(t *testing.T) {
 			if err := os.MkdirAll(shadow, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := SeedAccountHome(home, shadow, c.configDir, c.agent, nil); err != nil {
+			if err := SeedAccountHome(home, shadow, c.configDir, c.agent, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := PrepareShadow(shadow, "/home/tenant/project", c.agent, "/bin/true", filepath.Join(root, "clip"), nil); err != nil {

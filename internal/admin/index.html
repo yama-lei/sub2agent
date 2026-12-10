@@ -233,8 +233,9 @@ const AGENTS = {
 };
 const METHODS = {
   device: "Device code", browser: "Browser", google: "Google sign-in", cli: "Claude sign-in",
-  "setup-token": "Setup-token", import: "Import file",
+  "setup-token": "Setup-token", import: "Import file", "codex-apikey": "API key", "claude-apikey": "API key",
 };
+function isVendorKey(method) { return method === "codex-apikey" || method === "claude-apikey"; }
 const IMPORT_HINT = {
   codex: "Paste ~/.codex/auth.json from a machine where `codex login` was done. Signing in here (device code) is better: a copied auth.json shares a refresh token with that machine, and the two will sign each other out.",
   agy: "Paste ~/.gemini/antigravity-cli/antigravity-oauth-token, or the keyring's item (Linux: secret-tool lookup service gemini username antigravity).",
@@ -541,12 +542,13 @@ function renderAccounts() {
     h("td", {}, agentTag(a.agent), a.plan ? h("div", {class: "sub"}, a.plan) : null),
     h("td", {}, statusPill(a)),
     h("td", {}, h("div", {}, METHODS[a.method] || (a.config_dir ? "Config dir" : a.method || "—")),
-      h("div", {class: "sub"}, a.has_proxy ? "own proxy · " : "", "renewed " + ago(a.renewed_at))),
+      h("div", {class: "sub"}, a.has_proxy ? "own proxy · " : "", (isVendorKey(a.method) ? "key saved " : "renewed ") + ago(a.renewed_at))),
     h("td", {}, (a.active_leases || 0) + " / " + a.max_concurrency),
     h("td", {}, a.priority),
     h("td", {}, h("div", {class: "acts"},
       h("button", {class: "btn sm", onclick: () => editAccount(a)}, "Edit"),
-      a.has_credentials || a.method ? h("button", {class: "btn sm", onclick: () => addAccount(a)}, "Sign in again") : null,
+      isVendorKey(a.method) ? h("button", {class: "btn sm", onclick: () => replaceVendorKey(a)}, "Replace API key") :
+        a.has_credentials || a.method ? h("button", {class: "btn sm", onclick: () => addAccount(a)}, "Sign in again") : null,
       h("details", {class: "more"}, h("summary", {class: "btn sm", title: "More"}, "⋯"),
         h("div", {class: "menu"},
           h("button", {onclick: () => setStatus(a, a.status === "active" ? "disabled" : "active")}, a.status === "active" ? "Disable" : "Enable"),
@@ -600,22 +602,25 @@ async function addAccount(again) {
   }
   let agent = again ? again.agent : "codex";
   if (!methods[agent]) agent = Object.keys(methods)[0];
-  let method = methods[agent][0];
+  let method = methods[agent].includes(again?.method) ? again.method : methods[agent][0];
   const name = h("input", {class: "in", placeholder: "from the account's email", value: again ? again.name : ""});
   const proxy = h("input", {class: "in mono", placeholder: "http://user:pass@host:port or socks5://… (optional)"});
   const conc = h("input", {class: "in", type: "number", min: 1, max: 64, value: again ? again.max_concurrency : 1});
   const prio = h("input", {class: "in", type: "number", value: again ? again.priority : 100});
   const text = h("textarea", {class: "in", spellcheck: "false"});
+  const key = h("input", {class: "in mono", type: "password", autocomplete: "off", id: "vendorAPIKey"});
+  const keyField = h("div", {class: "field"}, h("label", {for: "vendorAPIKey"}, "API key"), key);
   const agentPick = h("div", {class: "pick"});
   const tabs = h("div", {class: "tabs"});
   const explain = h("div", {});
   const textField = h("div", {class: "field"}, h("label", {id: "textLabel"}), text, h("div", {class: "hint", id: "textHint"}));
   function draw() {
     agentPick.replaceChildren(...Object.keys(methods).map((a) => h("button", {type: "button", class: a === agent ? "on" : "",
-      disabled: again && a !== again.agent, onclick: () => { agent = a; method = methods[a][0]; draw(); }},
+      disabled: again && a !== again.agent, onclick: () => { agent = a; method = methods[a][0]; key.value = ""; draw(); }},
       h("b", {}, (AGENTS[a] || {label: a}).label), h("span", {}, (AGENTS[a] || {}).blurb || ""))));
-    tabs.replaceChildren(...methods[agent].map((m) => h("button", {type: "button", class: m === method ? "on" : "",
-      onclick: () => { method = m; draw(); }}, METHODS[m] || m)));
+    tabs.replaceChildren(...methods[agent].filter((m) => !again || !isVendorKey(m)).map((m) => h("button", {type: "button", class: m === method ? "on" : "",
+      onclick: () => { method = m; key.value = ""; draw(); }}, METHODS[m] || m)));
+    keyField.classList.toggle("hidden", !isVendorKey(method));
     const needsText = method === "import" || method === "setup-token";
     textField.classList.toggle("hidden", !needsText);
     textField.querySelector("#textLabel").textContent = method === "setup-token" ? "Setup-token" : "Credential file";
@@ -626,7 +631,7 @@ async function addAccount(again) {
   draw();
   const body = h("div", {},
     again ? h("div", {class: "note"}, "Signing ", h("b", {}, again.name), " in again: sign in as the same account and its stored sign-in is replaced.") : null,
-    agentPick, tabs, explain, textField,
+    agentPick, tabs, explain, textField, keyField,
     h("div", {class: "row"},
       h("div", {class: "field"}, h("label", {}, "Name"), name),
       h("div", {class: "field"}, h("label", {}, "Proxy"), proxy)),
@@ -637,11 +642,27 @@ async function addAccount(again) {
     start.disabled = true;
     try {
       const st = await api("POST", "/signin", {agent, method, name: name.value, proxy_url: proxy.value,
-        max_concurrency: +conc.value || 1, priority: +prio.value || 0, text: text.value});
+        max_concurrency: +conc.value || 1, priority: +prio.value || 0, text: isVendorKey(method) ? key.value : text.value});
+      key.value = "";
       showFlow(st);
     } catch (e) { toast(e.message, true); start.disabled = false; }
   }}, "Continue");
   openModal(again ? "Sign in again" : "Add account", body, [h("button", {class: "btn", onclick: closeModal}, "Cancel"), start]);
+}
+function replaceVendorKey(a) {
+  const key = h("input", {class: "in mono", type: "password", autocomplete: "off", id: "replacementAPIKey"});
+  const save = h("button", {class: "btn pri", onclick: async () => {
+    save.disabled = true;
+    try {
+      await api("POST", "/signin", {agent: a.agent, method: a.method, account_id: a.id, text: key.value});
+      key.value = "";
+      closeModal(); toast("API key replaced"); loadAccounts();
+    } catch (e) { toast(e.message, true); save.disabled = false; }
+  }}, "Replace key");
+  openModal("Replace API key", h("div", {},
+    h("div", {class: "note"}, "New sessions on ", h("b", {}, a.name), " use the replacement key."),
+    h("div", {class: "field"}, h("label", {for: "replacementAPIKey"}, "New API key"), key)),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), save]);
 }
 function methodNote(agent, m) {
   switch (m) {
@@ -650,6 +671,8 @@ function methodNote(agent, m) {
     case "google": return "You get a link: sign in with the Google account. Your browser then ends on a localhost address that fails to load; copy that address and paste it back here.";
     case "cli": return "The server runs Claude Code's own sign-in. You get a link: sign in to Claude there. Your browser then ends on a localhost address that fails to load (or Claude shows a code); paste that back here.";
     case "setup-token": return "Run `claude setup-token` anywhere and paste the token it prints. It lasts a year, is used only for running Claude Code, and nothing else holds a copy that could rotate it: the best way to pool a Claude subscription.";
+    case "codex-apikey": return "Enter an OpenAI Platform API key. Sessions are billed to its OpenAI API project.";
+    case "claude-apikey": return "Enter a Claude Console API key. Sessions are billed to its Anthropic API workspace.";
     case "import": return "Paste a credential file taken from a machine where this agent is signed in.";
   }
   return "";

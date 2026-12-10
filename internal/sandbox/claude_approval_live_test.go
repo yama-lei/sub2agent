@@ -99,7 +99,7 @@ func TestClaudeRemoteShellToolWaitsForApproval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, ".credentials.json"), []byte("unused"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(home, shadow, src, "claude", nil); err != nil {
+	if err := SeedAccountHome(home, shadow, src, "claude", nil, nil); err != nil {
 		t.Fatalf("seed home: %v", err)
 	}
 	if _, err := PrepareShadow(shadow, "/home/tenant/project", "claude", "/bin/true", filepath.Join(root, "clip"), nil); err != nil {

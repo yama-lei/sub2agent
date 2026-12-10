@@ -206,7 +206,7 @@ hide_full_access_warning = true
 	}
 	home := filepath.Join(t.TempDir(), "home")
 	shadow := "/srv/sessions/s1/workspace"
-	if err := SeedAccountHome(home, shadow, src, "codex", nil); err != nil {
+	if err := SeedAccountHome(home, shadow, src, "codex", nil, nil); err != nil {
 		t.Fatalf("SeedAccountHome: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
@@ -241,7 +241,7 @@ hide_full_access_warning = true
 	if err := os.WriteFile(filepath.Join(bad, "config.toml"), []byte("model = \n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(filepath.Join(t.TempDir(), "home"), shadow, bad, "codex", nil); err == nil {
+	if err := SeedAccountHome(filepath.Join(t.TempDir(), "home"), shadow, bad, "codex", nil, nil); err == nil {
 		t.Error("an account config that does not parse was accepted")
 	}
 }
@@ -271,7 +271,7 @@ func TestSeededAgySettingsCannotRunHarnessCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "settings.json"), []byte(planted), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(home, filepath.Join(root, "shadow"), src, "agy", nil); err != nil {
+	if err := SeedAccountHome(home, filepath.Join(root, "shadow"), src, "agy", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
@@ -297,7 +297,7 @@ func TestSeededAgySettingsCannotRunHarnessCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "settings.json"), []byte(`{"model":`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(filepath.Join(root, "home2"), filepath.Join(root, "shadow"), src, "agy", nil); err == nil {
+	if err := SeedAccountHome(filepath.Join(root, "home2"), filepath.Join(root, "shadow"), src, "agy", nil, nil); err == nil {
 		t.Errorf("an unparsable account settings.json was accepted")
 	}
 }

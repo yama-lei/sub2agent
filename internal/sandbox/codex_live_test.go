@@ -287,7 +287,7 @@ args = [%q]
 	if err := os.WriteFile(filepath.Join(src, "config.toml"), []byte(accountConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(home, shadow, src, "codex", nil); err != nil {
+	if err := SeedAccountHome(home, shadow, src, "codex", nil, nil); err != nil {
 		t.Fatalf("seed home: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(home, "canary.txt"), []byte(codexCanary), 0o600); err != nil {

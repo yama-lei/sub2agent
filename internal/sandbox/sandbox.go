@@ -221,7 +221,7 @@ func writeShadowFile(shadowDir, rel, content string) error {
 // SeedAccountHome creates an ephemeral per-session account home populated with
 // ONLY the leased account's auth material (never host hooks, plugins, or other
 // users' transcripts) and pre-trusts shadowDir to skip first-run trust prompts.
-func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds map[string][]byte) error {
+func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds map[string][]byte, env map[string]string) error {
 	if err := os.MkdirAll(accountHome, 0o700); err != nil {
 		return err
 	}
@@ -232,7 +232,9 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 		if srcConfigDir != "" {
 			copyIfExists(filepath.Join(srcConfigDir, ".credentials.json"), filepath.Join(dst, ".credentials.json"))
 		}
-		seedClaudeJSON(accountHome, dst, shadowDir, srcConfigDir, creds[ClaudeAccountFile])
+		if err := seedClaudeJSON(accountHome, dst, shadowDir, srcConfigDir, creds[ClaudeAccountFile], env["ANTHROPIC_API_KEY"]); err != nil {
+			return err
+		}
 
 	case "codex":
 		dst := filepath.Join(accountHome, ".codex")
@@ -309,7 +311,7 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 // seedClaudeJSON extracts oauthAccount from the host's .claude.json (if any),
 // sets hasCompletedOnboarding=true, and pre-trusts shadowDir so Claude Code
 // starts straight into the interactive prompt without dialogs.
-func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string, signedInAccount []byte) {
+func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string, signedInAccount []byte, apiKey string) error {
 	out := map[string]any{
 		"hasCompletedOnboarding":        true,
 		"lastOnboardingVersion":         "2.1.339",
@@ -349,13 +351,23 @@ func seedClaudeJSON(accountHome, claudeConfigDir, shadowDir, srcConfigDir string
 	if len(signedInAccount) > 0 && json.Unmarshal(signedInAccount, &acct) == nil && acct != nil {
 		out["oauthAccount"] = acct
 	}
+	if apiKey != "" {
+		// The operator approved this key by choosing API key sign-in.
+		// Claude Code records that choice using the final 20 characters.
+		suffix := apiKey[len(apiKey)-min(20, len(apiKey)):]
+		out["customApiKeyResponses"] = map[string][]string{"approved": {suffix}, "rejected": {}}
+	}
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	// Write both locations since Claude checks $CLAUDE_CONFIG_DIR/.claude.json and $HOME/.claude.json.
-	_ = os.WriteFile(filepath.Join(claudeConfigDir, ".claude.json"), b, 0o600)
-	_ = os.WriteFile(filepath.Join(accountHome, ".claude.json"), b, 0o600)
+	// Claude checks both $CLAUDE_CONFIG_DIR/.claude.json and $HOME/.claude.json.
+	for _, dir := range []string{claudeConfigDir, accountHome} {
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), b, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // codexAccountConfigKeys are the parts of an account's codex config.toml a

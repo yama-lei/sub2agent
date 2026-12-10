@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -395,14 +396,35 @@ func runAccount(args []string) {
 		fs := flag.NewFlagSet("account add", flag.ExitOnError)
 		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
 		agent := fs.String("agent", "", "agent name (claude|codex|gemini|pi|opencode|agy)")
-		name := fs.String("name", "", "account label (required)")
+		name := fs.String("name", "", "account label (required when adding)")
+		method := fs.String("method", "", "codex-apikey or claude-apikey (read the key from stdin)")
+		replace := fs.String("replace", "", "replace the API key of this account ID")
 		dir := fs.String("config-dir", "", "host credential directory for this account")
 		proxyURL := fs.String("proxy", "", "outbound proxy URL (http:// or socks5://, encrypted at rest)")
 		conc := fs.Int("concurrency", 1, "max concurrent active sessions")
 		prio := fs.Int("priority", 100, "scheduling priority (higher preferred)")
 		_ = fs.Parse(args[1:])
-		if *agent == "" || *name == "" {
-			log.Fatal("--agent and --name are required")
+		if *agent == "" || (*replace == "" && *name == "") {
+			log.Fatal("--agent is required, and --name is required unless replacing a key")
+		}
+		if *method != "" || *replace != "" {
+			if !controlplane.IsAPIKeyMethod(*method) || *method != *agent+"-apikey" || *dir != "" {
+				log.Fatal("use --agent codex --method codex-apikey or --agent claude --method claude-apikey without --config-dir")
+			}
+			key, err := io.ReadAll(io.LimitReader(os.Stdin, 4098))
+			if err != nil || len(key) == 4098 {
+				log.Fatal("could not read a single API key from stdin")
+			}
+			_, cp := openStore(*cfgPath)
+			defer cp.Close()
+			st, err := signin.New(cp).Start(*agent, *method, signin.Options{
+				Name: *name, ProxyURL: *proxyURL, MaxConcurrency: *conc, Priority: *prio, Text: string(key), ReplaceID: *replace,
+			})
+			if err != nil {
+				log.Fatalf("save API key: %v", err)
+			}
+			fmt.Printf("Saved %s (id=%s)\n", st.Method, st.Account)
+			return
 		}
 		_, cp := openStore(*cfgPath)
 		defer cp.Close()
@@ -430,13 +452,13 @@ func runAccount(args []string) {
 			log.Fatalf("list accounts: %v", err)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tAGENT\tNAME\tSTATUS\tCONC\tPRIO\tPROXY\tCOOLDOWN")
+		fmt.Fprintln(w, "ID\tAGENT\tNAME\tMETHOD\tSTATUS\tCONC\tPRIO\tPROXY\tCOOLDOWN")
 		for _, a := range accs {
 			cd := "-"
 			if time.Now().Before(a.CooldownUntil) {
 				cd = time.Until(a.CooldownUntil).Round(time.Second).String()
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%v\t%s\n", a.ID, a.Agent, a.Name, a.Status, a.MaxConcurrency, a.Priority, a.HasProxy, cd)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%v\t%s\n", a.ID, a.Agent, a.Name, a.Method, a.Status, a.MaxConcurrency, a.Priority, a.HasProxy, cd)
 		}
 		_ = w.Flush()
 

@@ -76,7 +76,7 @@ func runClaudeAgainstMock(t *testing.T, mkBundle func(sessRoot string) *proto.Sy
 	if err := os.WriteFile(filepath.Join(src, ".credentials.json"), []byte(credential), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SeedAccountHome(home, shadow, src, "claude", nil); err != nil {
+	if err := SeedAccountHome(home, shadow, src, "claude", nil, nil); err != nil {
 		t.Fatalf("seed home: %v", err)
 	}
 	// A plain file next to the credential: Claude Code guards .credentials.json

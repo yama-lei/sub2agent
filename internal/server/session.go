@@ -66,7 +66,7 @@ func (g *Gateway) acquire(ctx context.Context, req controlplane.LeaseRequest) (*
 	rn, ok := g.cp.(SignInRenewer)
 	for tries := 0; ; tries++ {
 		lease, err := g.cp.AcquireLease(ctx, req)
-		if err != nil || g.renew == nil || !ok || len(lease.Credentials) == 0 {
+		if err != nil || g.renew == nil || !ok || len(lease.Credentials) == 0 || controlplane.IsAPIKeyMethod(lease.Method) {
 			return lease, err
 		}
 		creds, err := rn.RenewSignIn(ctx, lease.AccountID, g.renew)
@@ -417,11 +417,13 @@ func (g *Gateway) startSession(
 		firstAttach: make(chan struct{}),
 	}
 
-	if err := sandbox.SeedAccountHome(accountHome, shadowDir, lease.ConfigDir, hello.Agent, lease.Credentials); err != nil {
+	if err := sandbox.SeedAccountHome(accountHome, shadowDir, lease.ConfigDir, hello.Agent, lease.Credentials, lease.Env); err != nil {
 		cancel()
 		return nil, err
 	}
-	s.creds = sandbox.WatchCredentials(accountHome, hello.Agent, lease.Credentials)
+	if !controlplane.IsAPIKeyMethod(lease.Method) {
+		s.creds = sandbox.WatchCredentials(accountHome, hello.Agent, lease.Credentials)
+	}
 
 	// The project's recent sessions, where the harness resumes them from.
 	if err := ts.mount(filepath.Join(accountHome, ".claude", "projects", encodeShadowProject(shadowDir))); err != nil {
