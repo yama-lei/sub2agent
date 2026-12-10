@@ -42,6 +42,9 @@ func main() {
 		case "login":
 			runLogin(prog, os.Args[2:])
 			return
+		case "sync":
+			runSync(prog, os.Args[2:])
+			return
 		case "ui":
 			runUI(prog, os.Args[2:])
 			return
@@ -293,11 +296,12 @@ Usage:
   %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
   %s acpc [claude|codex] [--model <m>] [--cwd <dir>] [-- <acpc args>]   (optional acpc terminal UI)
   %s login   (portal password -> transcript key: sync sessions with the server, encrypted)
+  %s sync [--yes] [--cwd <dir>] [<session id>...]   (upload this project's local sessions)
   %s --version
 
 Config:
   ~/.config/sub2agent/config.toml (override with --config or SUB2AGENT_CONFIG)
-`, prog, prog, prog, prog, prog, prog, prog, prog, prog)
+`, prog, prog, prog, prog, prog, prog, prog, prog, prog, prog)
 }
 
 // runLogin saves the transcript key the portal password derives, so the
@@ -338,6 +342,107 @@ func runLogin(prog string, args []string) {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "Transcript key saved to %s: this project's sessions now sync with the server.\n", *cfgPath)
+}
+
+// runSync uploads the project's local claude sessions the archive lacks
+// (dev-docs/spec.md §7.6). Sessions sync themselves only as far as they
+// are used through sub2agent; this is for history made elsewhere.
+func runSync(prog string, args []string) {
+	fs := flag.NewFlagSet("sync", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
+	cwd := fs.String("cwd", "", "project directory (default: current dir)")
+	yes := fs.Bool("yes", false, "upload without asking")
+	_ = fs.Parse(args)
+	fail := func(err error) {
+		fmt.Fprintf(os.Stderr, "%s sync: %v\n", prog, err)
+		os.Exit(1)
+	}
+	cfg, err := config.LoadClient(*cfgPath)
+	if err != nil {
+		fail(err)
+	}
+	dir := *cwd
+	if dir == "" {
+		if dir, err = os.Getwd(); err != nil {
+			fail(err)
+		}
+	}
+	p, err := client.NewPusher(cfg, dir)
+	if err != nil {
+		fail(err)
+	}
+	ctx := context.Background()
+	plan, err := p.Plan(ctx)
+	if err != nil {
+		fail(err)
+	}
+	if ids := fs.Args(); len(ids) > 0 {
+		want := map[string]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		var picked []client.PushSession
+		for _, s := range plan {
+			if want[s.ID] {
+				picked = append(picked, s)
+				delete(want, s.ID)
+			}
+		}
+		for id := range want {
+			fmt.Fprintf(os.Stderr, "%s: nothing to upload (already archived, or not a session of %s)\n", id, p.Cwd)
+		}
+		plan = picked
+	}
+	if len(plan) == 0 {
+		fmt.Fprintln(os.Stderr, "Nothing to upload: the archive has every local session of this project.")
+		return
+	}
+	var total int64
+	for _, s := range plan {
+		total += s.Bytes
+		title := s.Title
+		if title == "" {
+			title = "(no prompt)"
+		}
+		fmt.Fprintf(os.Stderr, "  %s  %s  %8s  %s\n", s.ID, s.MTime.Format("2006-01-02 15:04"), humanBytes(s.Bytes), title)
+	}
+	fmt.Fprintf(os.Stderr, "%d sessions, %s before compression.\n", len(plan), humanBytes(total))
+	if !*yes {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			fail(fmt.Errorf("not a terminal: pass --yes to upload"))
+		}
+		fmt.Fprint(os.Stderr, "Upload them? [y/N] ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			return
+		}
+	}
+	failed := 0
+	for i, s := range plan {
+		err := p.Push(ctx, s, func(sent int64) {
+			fmt.Fprintf(os.Stderr, "\r[%d/%d] %s  %s / %s   ", i+1, len(plan), s.ID[:min(8, len(s.ID))], humanBytes(sent), humanBytes(s.Bytes))
+		})
+		fmt.Fprintf(os.Stderr, "\r[%d/%d] %s  ", i+1, len(plan), s.ID)
+		if err != nil {
+			failed++
+			fmt.Fprintf(os.Stderr, "failed: %v\n", err)
+			continue
+		}
+		fmt.Fprintln(os.Stderr, "done")
+	}
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", n)
 }
 
 // progName is the name the user typed. The npm launcher runs the binary by

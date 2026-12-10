@@ -122,3 +122,38 @@ func TestAgyStepsCountedOnceWhenDone(t *testing.T) {
 }
 
 func sprintf(format string, a ...any) string { return fmt.Sprintf(format, a...) }
+
+// Turns a background transcript upload appends to a mounted file ran on the
+// user's machine: the session must not be billed for them, while what the
+// CLI writes around them still is.
+func TestBackgroundUploadedTurnsAreNotCounted(t *testing.T) {
+	home := t.TempDir()
+	tr := filepath.Join(home, ".claude", "projects", "-w", "s1.jsonl")
+	appendFile(t, tr, `{"type":"user","message":{"role":"user","content":"hi"}}`+"\n")
+	m := New("claude", home)
+	m.Skip()
+	uploaded := `{"type":"assistant","requestId":"req_up","message":{"id":"msg_up","model":"claude-opus-5-5","usage":{"input_tokens":7,"output_tokens":900}}}` + "\n"
+	ok := m.Exclude(tr, func() ([]byte, error) {
+		appendFile(t, tr, uploaded)
+		return []byte(uploaded), nil
+	})
+	if !ok {
+		t.Fatal("Exclude refused a file the meter is at the end of")
+	}
+	appendFile(t, tr, sprintf(claudeMsg, 5))
+	recs, _ := m.Pass()
+	want := Record{Model: "claude-opus-5-5", Input: 2, Output: 5, CacheRead: 9000, CacheWrite: 100}
+	if got := sum(recs); got != want {
+		t.Fatalf("counted %+v, want only the CLI's own turn %+v", got, want)
+	}
+	// A fork repeating the uploaded message is not counted either.
+	appendFile(t, filepath.Join(home, ".claude", "projects", "-w", "s2.jsonl"), uploaded)
+	if recs, _ := m.Pass(); sum(recs).Output != 0 {
+		t.Fatalf("fork of an uploaded turn counted: %+v", sum(recs))
+	}
+	// The CLI wrote half a line: Exclude must not interleave with it.
+	appendFile(t, tr, `{"type":"assistant","message":{"id":"msg_3"`)
+	if m.Exclude(tr, func() ([]byte, error) { t.Fatal("wrote mid-line"); return nil, nil }) {
+		t.Fatal("Exclude accepted a file the meter has not read to the end")
+	}
+}

@@ -73,6 +73,34 @@ func New(agent, home string) *Meter {
 // message they hold that a new file repeats (a fork) is not counted again.
 func (m *Meter) Skip() { m.Pass() }
 
+// Exclude appends lines the CLI did not write to a file the meter follows,
+// with write, and takes them as already counted: a background transcript
+// upload adds turns that were paid for elsewhere. The file must be exactly
+// where the meter has read to; otherwise nothing is written and Exclude
+// returns false.
+func (m *Meter) Exclude(path string, write func() ([]byte, error)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f := m.files[path]
+	if f == nil || f.dead {
+		return false
+	}
+	if st, err := os.Stat(path); err != nil || st.Size() != f.off {
+		return false
+	}
+	data, err := write()
+	if err != nil {
+		return false
+	}
+	f.off += int64(len(data))
+	if m.agent == "claude" {
+		for _, line := range bytes.Split(data, []byte{'\n'}) {
+			m.claudeLine(line) // remembered, so a fork repeating them is not counted
+		}
+	}
+	return true
+}
+
 // Pass reads what the CLI appended since the last pass, whole lines only.
 // quota is the newest rate-limit reading among them (codex), nil if none.
 func (m *Meter) Pass() (recs []Record, quota []proto.QuotaWindow) {

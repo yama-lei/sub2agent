@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -24,6 +27,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/password"
 	"github.com/yama-lei/sub2agent/internal/proto"
+	"github.com/yama-lei/sub2agent/internal/usage"
 )
 
 // Transcript cloud sync (dev-docs/spec.md §7): the server keeps each
@@ -103,7 +107,8 @@ type tfile struct {
 	local    int64  // bytes in the client's form: archived, and what the client has once synced
 	sandbox  int64  // bytes of the sandbox file read so far
 	mtime    int64
-	dead     bool // a line too long to sync: the file is no longer followed
+	dead     bool   // a line too long to sync: the file is no longer followed
+	path     string // its sandbox file, once mounted
 }
 
 type tupload struct {
@@ -111,6 +116,7 @@ type tupload struct {
 	cloud []byte // the archive's copy, which the upload continues
 	got   []byte
 	done  bool
+	later bool // uploaded while the session runs; the cloud copy is mounted
 }
 
 // transcripts is a session's transcript sync.
@@ -124,7 +130,11 @@ type transcripts struct {
 	toSandbox pathMap
 	strip     bool // remote tool names lose their mcp__remote__ prefix
 
-	need    []proto.TranscriptNeed
+	need    []proto.TranscriptNeed // uploads before launch
+	later   []proto.TranscriptNeed // uploads while the session runs
+	resume  string                 // the session hello.resume_id names
+	upMu    sync.Mutex             // uploads arrive on whichever connection is attached
+	meter   *usage.Meter           // the session's usage meter, once started
 	pending map[string]*tupload
 	known   map[string]*tfile // by key, until mounted
 	mounts  map[string][]byte // by key: client-form bytes to place in the sandbox
@@ -180,39 +190,50 @@ func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *pro
 	if th == nil || th.Key == "" || th.Project == "" || hello.Agent != "claude" || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
 		return t
 	}
-	keys, ok := g.cp.(TranscriptKeys)
-	if !ok {
+	box, userDir, status := g.archiveKey(ctx, userID, th.Key)
+	if box == nil {
+		t.status = status
 		return t
 	}
-	kek, err := base64.StdEncoding.DecodeString(th.Key)
-	if err != nil || len(kek) != crypto.KeySize {
-		t.status = proto.TranscriptsKeyStale
-		return t
-	}
-	dek, gen, err := keys.TranscriptDEK(ctx, userID, kek)
-	if errors.Is(err, controlplane.ErrTranscriptKeyStale) {
-		t.status = proto.TranscriptsKeyStale
-		return t
-	}
-	if err != nil {
-		log.Printf("transcripts: user %s: archive key: %v", userID, err)
-		return t
-	}
-	box, err := crypto.NewBox(dek)
-	if err != nil {
-		log.Printf("transcripts: user %s: archive key: %v", userID, err)
-		return t
-	}
-	userDir := filepath.Join(g.cfg.DataDir, "transcripts", userID)
-	dropOtherGenerations(userDir, gen)
 	t.status, t.box, t.project = proto.TranscriptsOn, box, th.Project
-	t.dir = filepath.Join(userDir, strconv.Itoa(gen), hello.Agent, th.Project)
+	t.dir = filepath.Join(userDir, hello.Agent, th.Project)
 	limit := g.cfg.Transcript.MountRecent
 	if limit <= 0 {
 		limit = 50
 	}
+	t.resume = hello.ResumeID
 	t.plan(th.Files, hello.ResumeID, limit)
 	return t
+}
+
+// archiveKey opens a user's archive with the key `sub login` saved. It
+// returns the box and the archive's directory for the current generation,
+// or nil and the status to report (off, or key_stale).
+func (g *Gateway) archiveKey(ctx context.Context, userID, keyB64 string) (*crypto.Box, string, string) {
+	keys, ok := g.cp.(TranscriptKeys)
+	if !ok || keyB64 == "" || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
+		return nil, "", proto.TranscriptsOff
+	}
+	kek, err := base64.StdEncoding.DecodeString(keyB64)
+	if err != nil || len(kek) != crypto.KeySize {
+		return nil, "", proto.TranscriptsKeyStale
+	}
+	dek, gen, err := keys.TranscriptDEK(ctx, userID, kek)
+	if errors.Is(err, controlplane.ErrTranscriptKeyStale) {
+		return nil, "", proto.TranscriptsKeyStale
+	}
+	if err != nil {
+		log.Printf("transcripts: user %s: archive key: %v", userID, err)
+		return nil, "", proto.TranscriptsOff
+	}
+	box, err := crypto.NewBox(dek)
+	if err != nil {
+		log.Printf("transcripts: user %s: archive key: %v", userID, err)
+		return nil, "", proto.TranscriptsOff
+	}
+	userDir := filepath.Join(g.cfg.DataDir, "transcripts", userID)
+	dropOtherGenerations(userDir, gen)
+	return box, filepath.Join(userDir, strconv.Itoa(gen)), proto.TranscriptsOn
 }
 
 // dropOtherGenerations deletes archives a key reset made unreadable.
@@ -279,6 +300,14 @@ func (t *transcripts) plan(files []proto.TranscriptFile, resumeID string, limit 
 		return nil
 	})
 
+	// The archive holds the sessions sub2agent has run; a session only on
+	// this machine is uploaded only to be resumed (else `sub sync`).
+	for k, e := range entries {
+		if !e.inArchive && e.sid != resumeID {
+			delete(entries, k)
+		}
+	}
+
 	// Most recent sessions first; a session's files go together.
 	recent := map[string]int64{}
 	for _, e := range entries {
@@ -337,6 +366,14 @@ func (t *transcripts) planFile(e *tentry) {
 		if cl > 0 {
 			n.PrefixSHA256 = hexSHA(cloud)
 		}
+		if e.inArchive && e.sid != t.resume {
+			// Not needed to start: mount what the archive has, take the
+			// rest in the background.
+			t.mounts[key] = cloud
+			t.later = append(t.later, n)
+			t.pending[key] = &tupload{f: f, cloud: cloud, later: true}
+			return
+		}
 		t.need = append(t.need, n)
 		t.pending[key] = &tupload{f: f, cloud: cloud}
 	case e.local > cl:
@@ -382,13 +419,14 @@ func (t *transcripts) queueCatchup(f *tfile, cloud []byte, from int64) {
 
 // welcome is the welcome's answer to hello.transcripts.
 func (t *transcripts) welcome() *proto.TranscriptWelcome {
-	return &proto.TranscriptWelcome{Status: t.status, Need: t.need}
+	return &proto.TranscriptWelcome{Status: t.status, Need: t.need, Later: t.later, Gzip: t.status == proto.TranscriptsOn}
 }
 
+// pendingLeft counts the uploads the launch waits for.
 func (t *transcripts) pendingLeft() int {
 	n := 0
 	for _, u := range t.pending {
-		if !u.done {
+		if !u.done && !u.later {
 			n++
 		}
 	}
@@ -396,8 +434,11 @@ func (t *transcripts) pendingLeft() int {
 }
 
 // upload takes one transcript_upload frame. An error is a frame the
-// server did not ask for, which ends the session before it starts.
+// server did not ask for: before launch it ends the session, while the
+// session runs it drops that upload.
 func (t *transcripts) upload(tu *proto.TranscriptUploadPayload) error {
+	t.upMu.Lock()
+	defer t.upMu.Unlock()
 	if tu.Agent != t.agent {
 		return fmt.Errorf("transcript upload for agent %q in a %q session", tu.Agent, t.agent)
 	}
@@ -411,26 +452,30 @@ func (t *transcripts) upload(tu *proto.TranscriptUploadPayload) error {
 		u.done = true
 		return nil
 	}
-	data, err := base64.StdEncoding.DecodeString(tu.DataB64)
+	data, err := decodeUpload(tu, maxTranscriptBytes-int64(len(u.cloud)+len(u.got)))
 	if err != nil {
+		u.done = true
 		return fmt.Errorf("transcript upload %s: %w", key, err)
 	}
 	have := int64(len(u.cloud) + len(u.got))
 	if tu.Offset != have {
+		u.done = true
 		return fmt.Errorf("transcript upload %s at offset %d, want %d", key, tu.Offset, have)
-	}
-	if have+int64(len(data)) > maxTranscriptBytes {
-		return fmt.Errorf("transcript upload %s exceeds %d bytes", key, maxTranscriptBytes)
 	}
 	u.got = append(u.got, data...)
 	if !tu.Final {
 		return nil
 	}
 	u.done = true
+	cloudLen := int64(len(u.cloud))
 	full := append(u.cloud, u.got...)
 	u.cloud, u.got = nil, nil
 	if hexSHA(full) != tu.SHA256 {
 		log.Printf("transcripts: %s: upload does not match its checksum; not archived", t.aadName(tu.SessionID, tu.Subpath))
+		return nil
+	}
+	if u.later {
+		t.finishLater(key, u.f, cloudLen, full)
 		return nil
 	}
 	f := u.f
@@ -447,6 +492,96 @@ func (t *transcripts) upload(tu *proto.TranscriptUploadPayload) error {
 	f.mtime = time.Now().Unix()
 	t.mounts[key] = full
 	return nil
+}
+
+// finishLater archives a background upload and, when the harness has not
+// touched the file since it was mounted, appends the new lines to it so a
+// later /resume sees them. A file the harness wrote to meanwhile went on
+// here too: the upload is dropped, as a diverged file would be.
+func (t *transcripts) finishLater(key string, f *tfile, cloudLen int64, full []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	added := full[cloudLen:]
+	if f.arch == "" || f.local != cloudLen || len(added) == 0 {
+		return
+	}
+	if f.path == "" {
+		// Arrived before the mount: archive it and mount it whole.
+		if _, ok := t.mounts[key]; !ok {
+			return
+		}
+		encLen, err := appendArchive(t.box, f.arch, t.aadName(f.sid, f.sub), f.encLen, f.local, added)
+		if err != nil {
+			log.Printf("transcripts: %s: %v", t.aadName(f.sid, f.sub), err)
+			f.arch = ""
+			return
+		}
+		f.encLen, f.local = encLen, int64(len(full))
+		t.mounts[key] = full
+		return
+	}
+	if st, err := os.Stat(f.path); err != nil || st.Size() != f.sandbox {
+		return
+	}
+	encLen, err := appendArchive(t.box, f.arch, t.aadName(f.sid, f.sub), f.encLen, f.local, added)
+	if err != nil {
+		log.Printf("transcripts: %s: %v", t.aadName(f.sid, f.sub), err)
+		f.arch = ""
+		return
+	}
+	f.encLen, f.local = encLen, int64(len(full))
+	sb := []byte(t.toSandbox.apply(string(added)))
+	write := func() ([]byte, error) {
+		fh, err := os.OpenFile(f.path, os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		defer fh.Close()
+		if _, err := fh.Write(sb); err != nil {
+			return nil, err
+		}
+		f.sandbox += int64(len(sb))
+		return sb, nil
+	}
+	// The added turns ran on the user's machine: never this session's usage.
+	if t.meter != nil {
+		t.meter.Exclude(f.path, write)
+		return
+	}
+	_, _ = write()
+}
+
+// maxUploadChunk bounds one decoded transcript_upload frame.
+const maxUploadChunk = 16 << 20
+
+// decodeUpload returns a frame's data, gunzipped when it says so, and
+// refuses more than limit bytes (or maxUploadChunk).
+func decodeUpload(tu *proto.TranscriptUploadPayload, limit int64) ([]byte, error) {
+	raw, err := base64.StdEncoding.DecodeString(tu.DataB64)
+	if err != nil {
+		return nil, err
+	}
+	if limit > maxUploadChunk {
+		limit = maxUploadChunk
+	}
+	switch tu.Encoding {
+	case "":
+	case "gzip":
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		raw, err = io.ReadAll(io.LimitReader(zr, limit+1))
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("encoding %q", tu.Encoding)
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("chunk over %d bytes", limit)
+	}
+	return raw, nil
 }
 
 // mount writes the transcripts to place in the sandbox, in the sandbox's
@@ -475,9 +610,15 @@ func (t *transcripts) mount(projDir string) error {
 			_ = os.Chtimes(dst, m, m)
 		}
 		f.sandbox = int64(len(sb))
+		f.path = dst
 		t.files[dst] = f
 	}
-	t.mounts, t.known, t.pending = nil, nil, nil
+	for key, u := range t.pending {
+		if !u.later {
+			delete(t.pending, key)
+		}
+	}
+	t.mounts, t.known = nil, nil
 	return nil
 }
 
