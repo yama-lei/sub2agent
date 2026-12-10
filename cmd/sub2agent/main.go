@@ -33,6 +33,9 @@ func main() {
 		case "acp":
 			runACP(prog, os.Args[2:])
 			return
+		case "acpc":
+			runACPC(prog, os.Args[2:])
+			return
 		}
 	}
 
@@ -124,6 +127,58 @@ func runACP(prog string, args []string) {
 	}
 }
 
+// runACPC opens the optional acpc terminal UI on `sub acp <agent>`.
+// Arguments after "--" go to acpc itself (--yolo, a first prompt, resume).
+func runACPC(prog string, args []string) {
+	agentArg := ""
+	if len(args) > 0 && len(args[0]) > 0 && args[0][0] != '-' {
+		agentArg = args[0]
+		args = args[1:]
+	}
+	var acpcArgs []string
+	for i, a := range args {
+		if a == "--" {
+			acpcArgs = args[i+1:]
+			args = args[:i]
+			break
+		}
+	}
+	fs := flag.NewFlagSet("acpc", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
+	serverURL := fs.String("server", "", "override server address")
+	token := fs.String("token", "", "override API token (or set SUB2AGENT_TOKEN)")
+	model := fs.String("model", "", "model override")
+	cwd := fs.String("cwd", "", "local workspace directory (default: current dir)")
+	bin := fs.String("acpc", "", "acpc executable (default: $SUB2AGENT_ACPC, next to sub, or PATH)")
+	_ = fs.Parse(args)
+	if agentArg == "" && fs.NArg() > 0 {
+		agentArg = fs.Arg(0)
+	}
+	cfg, err := config.LoadClient(*cfgPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s acpc: %v\n", prog, err)
+		os.Exit(1)
+	}
+	// acpc starts `sub acp` as its agent, which reads the config file again:
+	// overrides reach it through the environment, not its command line.
+	if *serverURL != "" {
+		cfg.Server = *serverURL
+		os.Setenv("SUB2AGENT_SERVER", *serverURL)
+	}
+	if *token != "" {
+		cfg.Token = *token
+		os.Setenv("SUB2AGENT_TOKEN", *token)
+	}
+	code, err := client.RunACPC(cfg, client.ACPCOptions{
+		Agent: agentArg, Model: *model, Cwd: *cwd, Binary: *bin,
+		Args: acpcArgs, ConfigPath: *cfgPath,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s acpc: %v\n", prog, err)
+	}
+	os.Exit(code)
+}
+
 // runInit points the client at a server with a key, changing only what
 // it is given: run again with another key to switch keys. The key comes
 // from --token or, kept off the command line, SUB2AGENT_TOKEN.
@@ -168,9 +223,10 @@ Usage:
   %s init [--server https://host] [--token sub_k_...] [--agent claude]
   %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>]
   %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
+  %s acpc [claude|codex] [--model <m>] [--cwd <dir>] [-- <acpc args>]   (optional acpc terminal UI)
   %s --version
 
 Config:
   ~/.config/sub2agent/config.toml (override with --config or SUB2AGENT_CONFIG)
-`, prog, prog, prog, prog, prog)
+`, prog, prog, prog, prog, prog, prog)
 }
