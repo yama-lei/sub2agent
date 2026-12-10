@@ -21,6 +21,18 @@ curl -fsSL https://<your-server>/install.sh | sh
 
 Every release on GitHub carries the same binaries with a `SHA256SUMS` file and build provenance (`gh attestation verify <file> -R yama-lei/sub2agent`). The server image is `ghcr.io/yama-lei/sub2agentd:<version>`.
 
+## Deploy the server
+
+On a Linux host with Docker, ports 80 and 443 open to the internet:
+
+```sh
+git clone https://github.com/yama-lei/sub2agent && cd sub2agent/deploy/docker
+docker compose up -d
+docker compose logs sub2agentd | grep -i password   # the admin's one-time password
+```
+
+No configuration is needed: Caddy finds the host's public IP and gets a Let's Encrypt certificate for it, and the image is built from the checkout when no release image is available. Open `https://<public IP>/admin/` and sign in as `admin`. For a domain, a proxy, or the admin's own email and password, copy `.env.example` to `.env` (see [自建服务](https://yama-lei.github.io/sub2agent/guide/self-host)).
+
 ## Releasing
 
 Tag a commit on `main` with `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds every binary once (`make dist`), tests them on Linux, macOS and Windows, and publishes the same files to the GitHub Release, npm and ghcr.io. A tag such as `v0.2.0-rc.1` makes a pre-release, published on npm under the `next` dist-tag.

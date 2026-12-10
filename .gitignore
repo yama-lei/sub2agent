@@ -8,3 +8,6 @@ dist/
 config.toml
 .worktrees
 /dev-docs/
+/deploy/docker/.env
+/deploy/docker/proxy/
+/deploy/docker/agy/
