@@ -1,44 +1,54 @@
-# sub2agentd behind Caddy, reaching vendors through a mihomo sidecar.
+# sub2agent in one command, no configuration needed:
 #
-#   cd deploy/docker
-#   ./mihomo-config.sh subscription.yaml > proxy/config.yaml
+#   git clone https://github.com/yama-lei/sub2agent && cd sub2agent/deploy/docker
 #   docker compose up -d
+#   docker compose logs sub2agentd | grep -i password   # the admin's first password
 #
-# Nothing is published beyond the host's loopback.
+# Then open https://<this host's public IP>/admin/ and sign in as "admin"
+# with that password. Ports 80 and 443 must be reachable from the
+# internet: Caddy gets a Let's Encrypt certificate for the address.
+#
+# Everything is optional, set in a .env file beside this one (see
+# .env.example): SUB2AGENT_HOST for a domain, the admin's own email and
+# password, the proxy profile for vendors this host cannot reach directly.
 name: sub2agent
 
 services:
-  mihomo:
-    image: metacubex/mihomo:latest
-    restart: unless-stopped
-    volumes:
-      - ./proxy:/root/.config/mihomo
-    # Also the host's own proxy (image builds, CLI installs), loopback only.
-    ports:
-      - "127.0.0.1:7890:7890"
-    networks: [egress]
-    mem_limit: 256m
-
   sub2agentd:
-    image: ${SUB2AGENTD_IMAGE:-sub2agentd:latest}
+    # The release image when there is one; otherwise built from this
+    # checkout (the first `up` then takes several minutes).
+    image: ${SUB2AGENTD_IMAGE:-ghcr.io/yama-lei/sub2agentd:latest}
+    build:
+      context: ../..
+      # A proxy on the host's loopback (HTTP(S)_PROXY, or mihomo's 7890)
+      # is then reachable from the build.
+      network: host
+    pull_policy: missing
     restart: unless-stopped
-    depends_on: [mihomo]
     environment:
       # The host proxy for sign-ins, renewals and every session's egress
-      # proxy (an account's own proxy takes precedence).
-      HTTPS_PROXY: http://mihomo:7890
+      # (an account's own proxy takes precedence). Empty: direct. Every
+      # spelling is set so a proxy Docker injects from the host's
+      # ~/.docker/config.json (often a loopback one) cannot leak in.
+      HTTPS_PROXY: ${SUB2AGENTD_PROXY:-}
+      https_proxy: ${SUB2AGENTD_PROXY:-}
+      HTTP_PROXY: ${SUB2AGENTD_PROXY:-}
+      http_proxy: ${SUB2AGENTD_PROXY:-}
+      ALL_PROXY: ""
+      all_proxy: ""
       # First start only (no users yet): the admin's email and password.
       # Without a password, a one-time one is printed in the log
       # (docker compose logs sub2agentd) and must be changed at sign-in.
       SUB2AGENTD_ADMIN_EMAIL: ${SUB2AGENTD_ADMIN_EMAIL:-}
       SUB2AGENTD_ADMIN_PASSWORD: ${SUB2AGENTD_ADMIN_PASSWORD:-}
       SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET: ${SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET:-}
-    ports:
-      - "127.0.0.1:8443:8443"
-      - "127.0.0.1:8444:8444"
+    depends_on:
+      mihomo:
+        condition: service_started
+        required: false
     volumes:
       - data:/data
-      # agy has no public Linux package; put its binary here.
+      # agy has no public Linux package; put its binary in ./agy/agy.
       - ${AGY_DIR:-./agy}:/opt/agy:ro
     # bwrap creates user, mount and pid namespaces and mounts a new /proc.
     # TODO: a narrowed seccomp profile instead of unconfined.
@@ -49,8 +59,50 @@ services:
     networks: [egress]
     mem_limit: ${SUB2AGENTD_MEM:-1g}
 
+  # The one public entry: TLS, /admin* to the portal, the rest to the gateway.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [sub2agentd]
+    entrypoint: ["/bin/sh", "/etc/caddy/caddy-start.sh"]
+    environment:
+      SUB2AGENT_HOST: ${SUB2AGENT_HOST:-}
+      # Reach sub2agentd directly, never through a proxy Docker injects.
+      HTTPS_PROXY: ""
+      https_proxy: ""
+      HTTP_PROXY: ""
+      http_proxy: ""
+      ALL_PROXY: ""
+      all_proxy: ""
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-start.sh:/etc/caddy/caddy-start.sh:ro
+      - caddy:/data
+    networks: [egress]
+    mem_limit: 256m
+
+  # Optional: vendors through a proxy subscription (a host in mainland
+  # China needs it). COMPOSE_PROFILES=proxy and
+  # SUB2AGENTD_PROXY=http://mihomo:7890 in .env, and first:
+  #   ./mihomo-config.sh subscription.yaml > proxy/config.yaml
+  mihomo:
+    image: metacubex/mihomo:latest
+    profiles: [proxy]
+    restart: unless-stopped
+    volumes:
+      - ./proxy:/root/.config/mihomo
+    # Also the host's own proxy (image builds, CLI installs), loopback only.
+    ports:
+      - "127.0.0.1:7890:7890"
+    networks: [egress]
+    mem_limit: 256m
+
 networks:
   egress: {}
 
 volumes:
   data: {}
+  caddy: {}

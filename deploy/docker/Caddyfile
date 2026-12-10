@@ -1,0 +1,33 @@
+# The public front of compose.yaml: TLS for SUB2AGENT_HOST, /admin* to the
+# portal and everything else (WebSocket upgrades included) to the gateway.
+# caddy-start.sh picks SUB2AGENT_HOST (the host's public IP when unset) and
+# SUB2AGENT_TLS: auto (a domain), ip (Let's Encrypt's short-lived IP
+# certificate) or internal (localhost, a self-signed one).
+{
+	admin off
+	# Go and Python clients send no SNI for an IP address.
+	default_sni {$SUB2AGENT_HOST}
+}
+
+(tls-auto) {
+}
+(tls-ip) {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+}
+(tls-internal) {
+	tls internal
+}
+
+{$SUB2AGENT_HOST} {
+	import tls-{$SUB2AGENT_TLS}
+	handle /admin* {
+		reverse_proxy sub2agentd:8444
+	}
+	handle {
+		reverse_proxy sub2agentd:8443
+	}
+}

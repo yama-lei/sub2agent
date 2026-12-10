@@ -9,10 +9,10 @@
 #
 # and point the tunnel at http://localhost:${TUNNEL_PORT:-8317}.
 #
-# That one loopback port is all the stack publishes: a Caddy here routes
-# /admin* to the portal and the rest to the gateway, as sub2agent.caddy
-# does on a host with TLS. The base file's 7890/8443/8444 are dropped, so
-# a shared host's own proxies and services on those ports are left alone.
+# That one loopback port is all the stack publishes: the base file's Caddy
+# serves plain HTTP there (the tunnel holds the certificate), and its
+# 80/443 and mihomo's 7890 are dropped, so a shared host's own proxies and
+# services on those ports are left alone.
 # On a host in mainland China, copy mihomo's geo files (ASN.mmdb,
 # geoip.metadb, GeoSite.dat) into ./proxy from a host that has them:
 # mihomo downloads them at first start and stalls there otherwise.
@@ -21,18 +21,13 @@ services:
     ports: !reset []
 
   sub2agentd:
-    ports: !reset []
     volumes:
       # public_url pins the address the portal and /install.sh hand out.
       - ./config.toml:/etc/sub2agent/config.toml:ro
 
   caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on: [sub2agentd]
+    entrypoint: !override ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     volumes:
       - ./tunnel.caddy:/etc/caddy/Caddyfile:ro
-    ports:
+    ports: !override
       - "127.0.0.1:${TUNNEL_PORT:-8317}:8317"
-    networks: [egress]
-    mem_limit: 256m
