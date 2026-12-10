@@ -1,0 +1,46 @@
+# 自建服务
+
+下面以一台 Linux 主机为例，先在回环地址启动服务，再通过 HTTPS 提供给团队。准备 Go 1.22 或更新版本、`make`、Bubblewrap（`bwrap`）以及至少一个打算提供的 Agent CLI。CLI 要能在沙箱中启动，例如安装在 `/usr/local/bin`。
+
+## 构建客户端和服务端
+
+进入仓库根目录执行以下命令。`make clients` 会构建用于门户分发的 macOS、Linux 和 Windows 客户端。
+
+```sh
+make build
+make clients
+```
+
+在 Debian 或 Ubuntu 上可以通过 `sudo apt install bubblewrap` 安装 Bubblewrap。服务启动时会探测沙箱。如果日志显示无法创建用户命名空间，请查阅[常见问题](./troubleshooting.md)。
+
+## 初始化配置并启动
+
+对一个新的配置路径执行 `init`，然后在生成的 TOML 顶层添加 `client_dir`。`init` 会覆盖目标文件，后续调整请直接编辑生成的文件。服务器示例见[配置参考](../reference/configuration.md)。
+
+```sh
+./bin/sub2agentd init --config ./config.toml
+```
+
+```toml
+client_dir = "./bin/clients"
+```
+
+```sh
+./bin/sub2agentd serve --config ./config.toml
+```
+
+默认服务监听 `127.0.0.1:8443`，门户监听 `127.0.0.1:8444`。从另一个终端运行 `curl -fsS http://127.0.0.1:8443/healthz` 检查服务是否可达。首次启动时，服务日志会显示管理员登录方式。如果你没有设置 `SUB2AGENTD_ADMIN_PASSWORD`，日志里也会给出一次性密码。
+
+## 添加 Agent 账户和团队用户
+
+1. 在服务主机上打开 `http://127.0.0.1:8444/admin/`，用首次启动创建的管理员登录。如果用了临时密码，先按提示更改。
+2. 在 **Accounts** 添加一个 Agent 账户，按门户提示完成登录。门户提供 Claude、Codex 和 Antigravity 的登录流程，实际可运行的 Agent 还取决于主机安装的 CLI。
+3. 在 **Users** 创建团队用户并选择允许使用的 Agent。把服务地址和用户的登录信息交给用户，再按[快速开始](./quickstart.md)在自己的终端连接。
+
+使用 Antigravity 的 Google 登录或服务端自动续期时，请在 `sub2agentd` 的进程环境设置 `SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET`。仓库的 Compose 配置会把同名变量传给容器。
+
+## 提供 HTTPS 入口
+
+对团队开放时，用现有的 HTTPS 代理终止 TLS，把 `/admin*` 路由到门户监听器，把其余请求路由到服务监听器。保留 `/v1/session` 的 WebSocket 升级，并把 `public_url` 设为团队实际访问的 HTTPS 地址，让门户生成对应的安装和连接命令。代理配置可以参考仓库里的 [Caddy 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy)。
+
+使用容器部署时，可从仓库的 [Dockerfile](https://github.com/yama-lei/sub2agent/blob/main/Dockerfile) 和 [Compose 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/compose.yaml) 开始。维护服务时，备份 SQLite 数据库、加密主密钥和归档数据。如果用环境变量提供主密钥，请确保恢复时能提供同一把密钥。

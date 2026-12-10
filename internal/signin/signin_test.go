@@ -325,12 +325,35 @@ func TestCodexRenewalOnlyWhenDue(t *testing.T) {
 	}
 }
 
+func TestAntigravityGoogleOAuthRequiresClientSecret(t *testing.T) {
+	const envName = "SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET"
+	t.Setenv(envName, "")
+	store := openStore(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("Google got a request without a configured client secret")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	m := testManager(t, store, Endpoints{GoogleToken: srv.URL})
+	if _, err := m.Start("agy", MethodGoogle, Options{}); err == nil || !strings.Contains(err.Error(), envName) {
+		t.Errorf("Google sign-in error = %v, want a configuration error for %s", err, envName)
+	}
+	stored := controlplane.StoredSignIn{Agent: "agy", Credentials: map[string][]byte{
+		AgyTokenFile: []byte(`{"token":{"refresh_token":"test-refresh"}}`),
+	}}
+	if _, err := m.Renewer(true)(context.Background(), stored); err == nil || !strings.Contains(err.Error(), envName) {
+		t.Errorf("Google refresh error = %v, want a configuration error for %s", err, envName)
+	}
+}
+
 // fakeGoogle is Google's token and userinfo endpoints.
 func fakeGoogle(t *testing.T, refuseRefresh bool) Endpoints {
+	const testSecret = "antigravity-test"
+	t.Setenv(antigravityClientSecretEnv, testSecret)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
-		if r.PostForm.Get("client_id") != antigravityApp.clientID || r.PostForm.Get("client_secret") != antigravityApp.clientSecret {
+		if r.PostForm.Get("client_id") != antigravityApp.clientID || r.PostForm.Get("client_secret") != testSecret {
 			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 			return
 		}

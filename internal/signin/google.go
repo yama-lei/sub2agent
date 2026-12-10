@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -20,8 +21,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/sandbox"
 )
 
-// googleApp is a Google OAuth client an agent signs in under. An
-// installed app's "secret" ships in the CLI and is no secret.
+// googleApp is a Google OAuth client an agent signs in under.
 type googleApp struct {
 	clientID, clientSecret string
 	scopes                 []string
@@ -30,8 +30,7 @@ type googleApp struct {
 
 // antigravityApp is the OAuth client agy (Antigravity CLI) signs in under.
 var antigravityApp = googleApp{
-	clientID:     "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
-	clientSecret: "ANTIGRAVITY_CLIENT_SECRET_REMOVED",
+	clientID: "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
 	scopes: []string{"https://www.googleapis.com/auth/cloud-platform",
 		"https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile",
 		"https://www.googleapis.com/auth/cclog", "https://www.googleapis.com/auth/experimentsandconfigs"},
@@ -41,10 +40,26 @@ var antigravityApp = googleApp{
 // AgyTokenFile is where agy keeps its sign-in in the sandbox.
 const AgyTokenFile = sandbox.AgyTokenFile
 
-// startGoogle is Google's sign-in under app. Google sends the browser to
+const antigravityClientSecretEnv = "SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET"
+
+func antigravityClientSecret() (string, error) {
+	secret := strings.TrimSpace(os.Getenv(antigravityClientSecretEnv))
+	if secret == "" {
+		return "", fmt.Errorf("Antigravity Google OAuth requires %s on the server", antigravityClientSecretEnv)
+	}
+	return secret, nil
+}
+
+// startGoogle begins Antigravity's Google sign-in. Google sends the browser to
 // a loopback port the server doesn't have; the address the browser ends
 // on, pasted, finishes it.
-func startGoogle(f *flow, app googleApp) error {
+func startGoogle(f *flow) error {
+	app := antigravityApp
+	secret, err := antigravityClientSecret()
+	if err != nil {
+		return err
+	}
+	app.clientSecret = secret
 	c, err := f.m.Client(f.opt.ProxyURL)
 	if err != nil {
 		return err
@@ -218,14 +233,18 @@ func renewAgy(ctx context.Context, c *http.Client, tokenURL string, raw []byte) 
 	if refresh == "" {
 		return nil, &controlplane.Refused{Msg: "the stored agy sign-in has no refresh token; sign in to it again"}
 	}
+	secret, err := antigravityClientSecret()
+	if err != nil {
+		return nil, err
+	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh},
-		"client_id": {antigravityApp.clientID}, "client_secret": {antigravityApp.clientSecret}}
+		"client_id": {antigravityApp.clientID}, "client_secret": {secret}}
 	var fresh struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int64  `json:"expires_in"`
 		TokenType   string `json:"token_type"`
 	}
-	err := postToken(ctx, c, tokenURL, "application/x-www-form-urlencoded", nil, []byte(form.Encode()), &fresh)
+	err = postToken(ctx, c, tokenURL, "application/x-www-form-urlencoded", nil, []byte(form.Encode()), &fresh)
 	var refused *tokenRefused
 	switch {
 	case errors.As(err, &refused) && refused.status >= 400 && refused.status < 500:

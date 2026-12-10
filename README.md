@@ -25,6 +25,24 @@ Every release on GitHub carries the same binaries with a `SHA256SUMS` file and b
 
 Tag a commit on `main` with `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds every binary once (`make dist`), tests them on Linux, macOS and Windows, and publishes the same files to the GitHub Release, npm and ghcr.io. A tag such as `v0.2.0-rc.1` makes a pre-release, published on npm under the `next` dist-tag.
 
+## 文档
+
+[在线文档](https://yama-lei.github.io/sub2agent/)
+
+- [快速开始](docs/guide/quickstart.md)安装客户端
+- [自建服务](docs/guide/self-host.md)
+- [CLI 命令](docs/reference/cli.md)
+- [配置文件](docs/reference/configuration.md)
+
+使用 Node.js 24 在本地预览文档站。
+
+```sh
+npm --prefix docs ci
+npm --prefix docs run dev
+```
+
+GitHub Actions 的 **Docs** 工作流会构建文档 PR。首次启用时，在 GitHub 仓库的 **Settings → Pages → Build and deployment** 中把 **Source** 设为 **GitHub Actions**。此后，`main` 上的文档变更会触发部署，也可以从 **Actions → Docs** 手动发布 `main`。
+
 ## Quick Start (Dev)
 
 `make` alone lists every command and the variables it takes.

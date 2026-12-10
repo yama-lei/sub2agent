@@ -189,7 +189,7 @@ func (m *Manager) Start(agent, method string, opt Options) (State, error) {
 	case agent == "codex" && method == MethodBrowser:
 		err = startCodexBrowser(f)
 	case agent == "agy" && method == MethodGoogle:
-		err = startGoogle(f, antigravityApp)
+		err = startGoogle(f)
 	}
 	if err != nil {
 		cancel()

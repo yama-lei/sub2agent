@@ -32,6 +32,7 @@ services:
       # (docker compose logs sub2agentd) and must be changed at sign-in.
       SUB2AGENTD_ADMIN_EMAIL: ${SUB2AGENTD_ADMIN_EMAIL:-}
       SUB2AGENTD_ADMIN_PASSWORD: ${SUB2AGENTD_ADMIN_PASSWORD:-}
+      SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET: ${SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:8443:8443"
       - "127.0.0.1:8444:8444"
