@@ -143,3 +143,34 @@ func TestTerminalPredictDefaultsAndRejectsUnknown(t *testing.T) {
 		t.Fatalf("unknown predict mode accepted: %v", err)
 	}
 }
+
+// A writer that sets a value the loader would refuse must fail and leave
+// the file as it was: the launcher's settings tab writes through here.
+func TestUpdateClientRefusesInvalidAndKeepsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := UpdateClient(path, func(c *ClientConfig) { c.Token = "sub_k_x" }); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	err := UpdateClient(path, func(c *ClientConfig) { c.Policy.Shell = "ask"; c.Token = "changed" })
+	if err == nil || !strings.Contains(err.Error(), "shell") {
+		t.Fatalf("invalid shell written: %v", err)
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Fatalf("file changed after a refused update:\n%s", after)
+	}
+	if err := UpdateClient(path, func(c *ClientConfig) { c.Terminal.Predict = "sometimes" }); err == nil {
+		t.Fatal("invalid predict written")
+	}
+	for _, ok := range []string{"", "20s", "1m30s"} {
+		if err := ValidKeepalive(ok); err != nil {
+			t.Errorf("ValidKeepalive(%q) = %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"20", "-1s", "0s", "soon"} {
+		if ValidKeepalive(bad) == nil {
+			t.Errorf("ValidKeepalive(%q) accepted", bad)
+		}
+	}
+}

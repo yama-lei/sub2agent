@@ -12,6 +12,7 @@ import (
 
 	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
+	"github.com/yama-lei/sub2agent/internal/launcher"
 	"golang.org/x/term"
 )
 
@@ -41,6 +42,9 @@ func main() {
 		case "login":
 			runLogin(prog, os.Args[2:])
 			return
+		case "ui":
+			runUI(prog, os.Args[2:])
+			return
 		}
 	}
 
@@ -65,6 +69,11 @@ func main() {
 		agentArg = fs.Arg(0)
 	}
 
+	if wantLauncher(agentArg, *resumeID, *steal, isTerminal(os.Stdin), isTerminal(os.Stdout)) {
+		launch(prog, *cfgPath, *serverURL, *token, *model, *cwd)
+		return
+	}
+
 	cfg, err := config.LoadClient(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
@@ -86,6 +95,58 @@ func main() {
 
 		ConfigPath: *cfgPath,
 	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+// wantLauncher reports whether a bare `sub` opens the launcher
+// (dev-docs/spec.md §3.6): no agent and nothing to resume, on a terminal.
+// Anything else keeps the old behavior, so scripts and pipes are unaffected.
+func wantLauncher(agent, resume string, steal, stdinTTY, stdoutTTY bool) bool {
+	return agent == "" && resume == "" && !steal && stdinTTY && stdoutTTY
+}
+
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
+// runUI is `sub ui`: the launcher, whatever the default agent.
+func runUI(prog string, args []string) {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	cfgPath := fs.String("config", config.DefaultClientPath(), "path to config.toml")
+	serverURL := fs.String("server", "", "override server address")
+	token := fs.String("token", "", "override API token (or set SUB2AGENT_TOKEN)")
+	model := fs.String("model", "", "model to start with")
+	cwd := fs.String("cwd", "", "local workspace directory (default: current dir)")
+	_ = fs.Parse(args)
+	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+		fmt.Fprintf(os.Stderr, "%s ui: needs a terminal\n", prog)
+		os.Exit(2)
+	}
+	launch(prog, *cfgPath, *serverURL, *token, *model, *cwd)
+}
+
+// launch runs the launcher. Overrides reach every session it starts (and
+// each config reload) through the environment, as `sub acpc` does.
+func launch(prog, cfgPath, serverURL, token, model, cwd string) {
+	if serverURL != "" {
+		os.Setenv("SUB2AGENT_SERVER", serverURL)
+	}
+	if token != "" {
+		os.Setenv("SUB2AGENT_TOKEN", token)
+	}
+	if cwd != "" {
+		abs, err := filepath.Abs(cwd)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
+			os.Exit(2)
+		}
+		cwd = abs
+	}
+	code, err := launcher.Run(context.Background(), launcher.Options{ConfigPath: cfgPath, Model: model, Cwd: cwd})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
 		if code == 0 {
@@ -225,6 +286,8 @@ func printUsage(prog string) {
 	fmt.Printf(`%s — sub2agent client (remote real-CLI PTY + local Reverse-MCP)
 
 Usage:
+  %s   (on a terminal: the launcher — pick an agent, change settings)
+  %s ui [--model <m>] [--cwd <dir>]   (the launcher, always)
   %s init [--server https://host] [--token sub_k_...] [--agent claude]
   %s [claude|codex|gemini|pi|opencode|agy] [--model <m>] [--resume <id>]
   %s acp [claude|codex] [--model <m>] [--cwd <dir>]   (ACP on stdio, for Zed and other editors)
@@ -234,7 +297,7 @@ Usage:
 
 Config:
   ~/.config/sub2agent/config.toml (override with --config or SUB2AGENT_CONFIG)
-`, prog, prog, prog, prog, prog, prog, prog)
+`, prog, prog, prog, prog, prog, prog, prog, prog, prog)
 }
 
 // runLogin saves the transcript key the portal password derives, so the
