@@ -182,8 +182,8 @@ fn the_theme_is_kept_and_no_color_wins() {
     app.see("NO_COLOR is set");
     let coloured = app.with(|screen| {
         let (rows, columns) = screen.size();
-        (0..rows).any(|row| {
-            (0..columns).any(|column| {
+        (0..rows.get()).any(|row| {
+            (0..columns.get()).any(|column| {
                 screen.cell(row, column).is_some_and(|cell| {
                     cell.fgcolor() != vt100::Color::Default
                         || cell.bgcolor() != vt100::Color::Default

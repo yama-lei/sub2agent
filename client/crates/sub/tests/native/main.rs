@@ -9,6 +9,7 @@ mod relay;
 mod server;
 
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -95,7 +96,14 @@ impl Sub {
         command.cwd(home);
         let settings = settings(&*pty.master);
         let mut reader = pty.master.try_clone_reader().unwrap();
-        let screen = Arc::new(Mutex::new((vt100::Parser::new(24, 80, 0), Vec::new())));
+        let screen = Arc::new(Mutex::new((
+            vt100::Parser::new(
+                NonZeroU16::new(24).unwrap(),
+                NonZeroU16::new(80).unwrap(),
+                0,
+            ),
+            Vec::new(),
+        )));
         let shared = screen.clone();
         std::thread::spawn(move || {
             let mut bytes = [0; 4096];

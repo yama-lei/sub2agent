@@ -45,7 +45,7 @@ impl fmt::Debug for KeyBox {
 
 impl KeyBox {
     pub fn new(key: &[u8; KEY_SIZE]) -> Self {
-        Self(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key)))
+        Self(Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key)))
     }
 
     /// The box of a transcript key as the configuration holds it.
@@ -74,10 +74,11 @@ impl KeyBox {
     /// Encrypts bound to `aad`: only [`KeyBox::open_with`] with the same
     /// `aad` opens it.
     pub fn seal_with(&self, plain: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        let mut out = random::<NONCE_SIZE>()?.to_vec();
+        let nonce = random::<NONCE_SIZE>()?;
+        let mut out = nonce.to_vec();
         let sealed = self
             .0
-            .encrypt(Nonce::from_slice(&out), Payload { msg: plain, aad })
+            .encrypt(&Nonce::from(nonce), Payload { msg: plain, aad })
             .map_err(|_| CryptoError::Seal)?;
         out.extend(sealed);
         Ok(out)
@@ -88,8 +89,9 @@ impl KeyBox {
             return Err(CryptoError::TooShort);
         }
         let (nonce, msg) = sealed.split_at(NONCE_SIZE);
+        let nonce: [u8; NONCE_SIZE] = nonce.try_into().map_err(|_| CryptoError::TooShort)?;
         self.0
-            .decrypt(Nonce::from_slice(nonce), Payload { msg, aad })
+            .decrypt(&Nonce::from(nonce), Payload { msg, aad })
             .map_err(|_| CryptoError::Open)
     }
 }

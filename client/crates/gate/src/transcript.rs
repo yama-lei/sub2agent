@@ -507,8 +507,16 @@ fn read_at(f: &mut File, pos: u64, n: u64) -> io::Result<Vec<u8>> {
 fn hash(f: &mut File, n: u64) -> io::Result<Sha256> {
     f.seek(SeekFrom::Start(0))?;
     let mut h = Sha256::new();
-    if io::copy(&mut f.take(n), &mut h)? != n {
-        return Err(io::ErrorKind::UnexpectedEof.into());
+    let mut left = n;
+    let mut buf = [0; 64 * 1024];
+    while left > 0 {
+        let want = usize::try_from(left.min(buf.len() as u64)).unwrap_or(buf.len());
+        let got = f.read(&mut buf[..want])?;
+        if got == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        h.update(&buf[..got]);
+        left -= got as u64;
     }
     Ok(h)
 }
