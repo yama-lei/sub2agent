@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -430,8 +431,9 @@ type Session struct {
 	acpIn        io.WriteCloser    // mode "acp": the agent's stdin
 	acpInMu      sync.Mutex        // one message per write
 	acpPolicy    *acp.ServerPolicy // mode "acp": filter for editor messages
-	codex        *acp.CodexBridge  // mode "acp" with codex: ACP <-> app-server
-	acpReadDone  chan struct{}     // closed once the agent's stdout is drained
+	native       *nativeControl
+	codex        *acp.CodexBridge // mode "acp" with codex: ACP <-> app-server
+	acpReadDone  chan struct{}    // closed once the agent's stdout is drained
 	bridge       *shim.Bridge
 	mcp          *mcpProvider // only when the ACP web socket negotiated local tools
 	tap          *drivers.Tap
@@ -496,7 +498,20 @@ func (g *Gateway) startSession(
 		startedAt:   time.Now(),
 	}
 
-	if err := sandbox.SeedAccountHome(accountHome, view.Path(shadowDir), lease.ConfigDir, hello.Agent, lease.Credentials, lease.Env, leaseDevice(lease)); err != nil {
+	if hello.Mode == proto.ModeACP && (hello.Agent == "pi" || hello.Agent == "omp") {
+		s.native = &nativeControl{pending: map[string]shim.Call{}}
+	}
+	seedDir := lease.ConfigDir
+	if s.native != nil {
+		// Neither adapter may inherit packages, credentials from other providers,
+		// hooks or model endpoint overrides from an account directory.
+		if err := nativeAccount(lease); err != nil {
+			cancel()
+			return nil, err
+		}
+		seedDir = ""
+	}
+	if err := sandbox.SeedAccountHome(accountHome, view.Path(shadowDir), seedDir, hello.Agent, lease.Credentials, lease.Env, leaseDevice(lease)); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -505,7 +520,15 @@ func (g *Gateway) startSession(
 	}
 
 	// The project's recent sessions, where the harness resumes them from.
-	if err := ts.mount(filepath.Join(accountHome, ".claude", "projects", encodeShadowProject(view.Path(shadowDir)))); err != nil {
+	historyDir := filepath.Join(accountHome, ".claude", "projects", encodeShadowProject(view.Path(shadowDir)))
+	switch hello.Agent {
+	case "codex":
+		historyDir = filepath.Join(accountHome, ".codex", "sessions")
+	case "pi", "omp":
+		folder := "--" + strings.ReplaceAll(strings.TrimPrefix(view.Path(shadowDir), "/"), "/", "-") + "--"
+		historyDir = filepath.Join(accountHome, "."+hello.Agent, "agent", "sessions", folder)
+	}
+	if err := ts.mount(historyDir); err != nil {
 		cancel()
 		return nil, fmt.Errorf("transcripts: %w", err)
 	}
@@ -555,6 +578,9 @@ func (g *Gateway) startSession(
 	s.proxyCleanup = proxyCleanup
 
 	drv := drivers.Lookup(hello.Agent, g.cfg.Binaries)
+	if hello.Mode == proto.ModeACP {
+		drv = g.acpDriver(hello.Agent)
+	}
 	if cd, ok := drv.(*drivers.ClaudeDriver); ok {
 		cd.ACPBinary = g.cfg.ACPBinaries["claude"]
 	}
@@ -772,6 +798,13 @@ func (s *Session) tailTranscriptsLoop() {
 }
 
 func (s *Session) onMCPCall(c shim.Call) {
+	if s.native != nil && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
+		s.askNative(c)
+		return
+	}
+	s.dispatchTool(c)
+}
+func (s *Session) dispatchTool(c shim.Call) {
 	if s.mcp != nil {
 		s.sendMCP(c)
 		return
@@ -784,6 +817,15 @@ func (s *Session) onMCPCall(c shim.Call) {
 }
 
 func (s *Session) onMCPDrop(callID string) {
+	if n := s.native; n != nil {
+		n.mu.Lock()
+		for id, c := range n.pending {
+			if c.ID == callID {
+				delete(n.pending, id)
+			}
+		}
+		n.mu.Unlock()
+	}
 	if s.mcp != nil {
 		s.cancelMCP(callID)
 		return
@@ -981,6 +1023,9 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 			s.emitACP(reply)
 		}
 		if fwd != nil {
+			if s.native != nil && !s.nativeInput(fwd) {
+				return
+			}
 			if s.codex != nil {
 				s.codex.FromClient(fwd)
 			} else {

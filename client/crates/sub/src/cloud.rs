@@ -65,6 +65,8 @@ pub struct LoginArgs {
 /// `sub sync`: uploads this project's local sessions.
 #[derive(Args)]
 pub struct SyncArgs {
+    #[arg(long,default_value="claude",value_parser=["claude","codex","pi","omp"])]
+    agent: String,
     /// Path to config.toml
     #[arg(long)]
     config: Option<PathBuf>,
@@ -304,7 +306,8 @@ pub async fn sync(args: SyncArgs) -> ! {
         Some(dir) => dir,
         None => std::env::current_dir().unwrap_or_else(|e| fail("sync", e)),
     };
-    let pusher = Pusher::new(&config, &dir).unwrap_or_else(|e| fail("sync", e));
+    let mut pusher = Pusher::new(&config, &dir).unwrap_or_else(|e| fail("sync", e));
+    pusher.agent = args.agent;
     let mut plan = pusher.plan().await.unwrap_or_else(|e| fail("sync", e));
     if !args.ids.is_empty() {
         plan = pick(plan, &args.ids, &pusher.cwd);

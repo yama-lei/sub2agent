@@ -20,21 +20,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "acpc-mock-agent"
-version = "0.0.0"
-dependencies = [
- "agent-client-protocol",
- "anyhow",
- "chrono",
- "pretty_assertions",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3170,7 +3155,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
- "toml",
  "vt100",
 ]
 
@@ -3230,6 +3214,21 @@ dependencies = [
  "sub-wire",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sub-mock-agent"
+version = "0.0.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "chrono",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

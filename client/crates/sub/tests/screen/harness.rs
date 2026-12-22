@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
@@ -16,14 +16,62 @@ const DIALOG_OPENS: Duration = Duration::from_millis(800);
 
 type Shared = Arc<(Mutex<vt100::Parser<Seen>>, Condvar)>;
 
+/// A failed assertion poisons the lock, but the screen itself stays sound.
+fn locked(screen: &Shared) -> MutexGuard<'_, vt100::Parser<Seen>> {
+    screen.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+const FRAME_BEGINS: &str = "\x1b[?2026h";
+const FRAME_ENDS: &str = "\x1b[?2026l";
+
+/// Output, frame by frame, as a terminal with synchronized updates shows it.
+#[derive(Default)]
+struct Frames {
+    held: Vec<u8>,
+}
+
+impl Frames {
+    /// Takes more output and gives back what may be shown by now.
+    fn whole(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.held.extend_from_slice(bytes);
+        let find = |from: usize, what: &str| {
+            let rest = &self.held[from..];
+            let at = rest.windows(what.len()).position(|w| w == what.as_bytes());
+            at.map(|at| from + at)
+        };
+        let mut done = 0;
+        let ready = loop {
+            let Some(begins) = find(done, FRAME_BEGINS) else {
+                // The beginning of a frame may itself be cut in two.
+                let cut = (1..FRAME_BEGINS.len())
+                    .rev()
+                    .find(|n| self.held[done..].ends_with(&FRAME_BEGINS.as_bytes()[..*n]));
+                break self.held.len() - cut.unwrap_or(0);
+            };
+            let Some(ends) = find(begins, FRAME_ENDS) else {
+                break begins;
+            };
+            done = ends + FRAME_ENDS.len();
+        };
+        self.held.drain(..ready).collect()
+    }
+}
+
 /// What the terminal was told besides the screen.
 #[derive(Default)]
 pub struct Seen {
     pub title: String,
     pub bells: usize,
+    pub reports: Vec<String>,
 }
 
 impl vt100::Callbacks for Seen {
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        if let [b"7501", report] = params {
+            self.reports
+                .push(String::from_utf8_lossy(report).into_owned());
+        }
+    }
     fn audible_bell(&mut self, _: &mut vt100::Screen) {
         self.bells += 1;
     }
@@ -114,12 +162,12 @@ pub fn mock_agent() -> PathBuf {
         .get_or_init(|| {
             let sub = Path::new(env!("CARGO_BIN_EXE_sub-next"));
             let mut cargo = Command::new(env!("CARGO"));
-            cargo.args(["build", "--quiet", "-p", "acpc-mock-agent"]);
+            cargo.args(["build", "--quiet", "-p", "sub-mock-agent"]);
             if sub.parent().is_some_and(|dir| dir.ends_with("release")) {
                 cargo.arg("--release");
             }
             assert!(cargo.status().expect("cargo").success());
-            sub.with_file_name("acpc-mock-agent")
+            sub.with_file_name("sub-mock-agent")
         })
         .clone()
 }
@@ -242,12 +290,11 @@ impl App {
         let shared = screen.clone();
         std::thread::spawn(move || {
             let mut bytes = [0; 65536];
+            let mut frames = Frames::default();
             while let Ok(count @ 1..) = output.read(&mut bytes) {
-                let Ok(mut parser) = shared.0.lock() else {
-                    return; // the test has failed
-                };
-                parser.process(&bytes[..count]);
-                drop(parser);
+                // Also after a failed assertion, which poisons the lock: on
+                // macOS a process cannot end while its output is unread.
+                locked(&shared).process(&frames.whole(&bytes[..count]));
                 shared.1.notify_all();
             }
         });
@@ -269,11 +316,24 @@ impl App {
     }
 
     pub fn with<T>(&self, read: impl FnOnce(&vt100::Screen) -> T) -> T {
-        read(self.screen.0.lock().expect("lock").screen())
+        read(locked(&self.screen).screen())
+    }
+
+    pub fn wait_for_report(&self, report: &str) {
+        let screen = locked(&self.screen);
+        let (screen, _) = self
+            .screen
+            .1
+            .wait_timeout_while(screen, TIMEOUT, |p| {
+                !p.callbacks().reports.iter().any(|r| r == report)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let reports = &screen.callbacks().reports;
+        assert!(reports.iter().any(|r| r == report), "{reports:?}");
     }
 
     pub fn seen<T>(&self, read: impl FnOnce(&Seen) -> T) -> T {
-        read(self.screen.0.lock().expect("lock").callbacks())
+        read(locked(&self.screen).callbacks())
     }
 
     pub fn text(&self) -> String {
@@ -284,7 +344,7 @@ impl App {
     #[track_caller]
     pub fn until(&self, what: &str, fits: impl Fn(&vt100::Screen) -> bool) -> Duration {
         let start = Instant::now();
-        let mut screen = self.screen.0.lock().expect("lock");
+        let mut screen = locked(&self.screen);
         while !fits(screen.screen()) {
             let left = TIMEOUT.saturating_sub(start.elapsed());
             assert!(
@@ -292,7 +352,8 @@ impl App {
                 "never saw {what}; the screen:\n{}",
                 screen.screen().contents()
             );
-            screen = self.screen.1.wait_timeout(screen, left).expect("lock").0;
+            let waited = self.screen.1.wait_timeout(screen, left);
+            screen = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
         start.elapsed()
     }
@@ -338,12 +399,7 @@ impl App {
             cols: columns,
             ..PtySize::default()
         };
-        self.screen
-            .0
-            .lock()
-            .expect("lock")
-            .screen_mut()
-            .set_size(rows, columns);
+        locked(&self.screen).screen_mut().set_size(rows, columns);
         self.master.resize(size).expect("resize");
     }
 
@@ -451,4 +507,42 @@ pub fn rows(screen: &vt100::Screen) -> String {
     let text = screen.contents();
     let rows: Vec<_> = text.lines().map(str::trim_end).collect();
     rows.join("\n")
+}
+
+/// After a failed assertion somebody still has to read the terminal: on
+/// macOS a process cannot end while its last output is unread, and the
+/// failed test then waited for it forever.
+#[test]
+fn a_failed_assertion_does_not_leave_the_terminal_unread() {
+    let mut app = App::mock(Value::Null);
+    app.see("for shortcuts");
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        app.with(|_| panic!("on purpose"));
+    }));
+    assert!(failed.is_err());
+    app.keys("still read");
+    app.until("what was typed afterwards", |s| {
+        cursor_row(s) == "❯ still read"
+    });
+}
+
+/// macOS hands out a frame in small pieces. A test that saw half of one
+/// took a key hint that was about to go for an open composer.
+#[test]
+fn a_half_drawn_frame_is_never_seen() {
+    let bytes = b"shell$ \x1b[?2026hone\x1b[Ktwo\x1b[?2026l\x1b[?2026hthree\x1b[?2026lend";
+    for size in 1..=bytes.len() {
+        let mut frames = Frames::default();
+        let mut seen = Vec::new();
+        for piece in bytes.chunks(size) {
+            seen.extend(frames.whole(piece));
+            let text = String::from_utf8(seen.clone()).expect("text");
+            assert_eq!(
+                text.matches(FRAME_BEGINS).count(),
+                text.matches(FRAME_ENDS).count(),
+                "in pieces of {size}: {text:?}"
+            );
+        }
+        assert_eq!(seen, bytes, "in pieces of {size}");
+    }
 }

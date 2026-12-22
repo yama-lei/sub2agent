@@ -1,7 +1,7 @@
-//! `acpc-mock-agent`: a scriptable ACP v1 agent over stdio for testing acpc.
+//! `sub-mock-agent`: a scriptable ACP v1 agent over stdio for testing sub.
 //!
-//! Usage: `acpc-mock-agent [--scenario <path>]` (or `$ACPC_MOCK_SCENARIO`).
-//! stdout carries ACP only; logs go to stderr. Set `ACPC_MOCK_TRACE=1` to
+//! Usage: `sub-mock-agent [--scenario <path>]` (or `$SUB_MOCK_SCENARIO`).
+//! stdout carries ACP only; logs go to stderr. Set `SUB_MOCK_TRACE=1` to
 //! log every JSON-RPC line.
 
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Logs to stderr; stdout is reserved for the protocol.
 macro_rules! log {
     ($($arg:tt)*) => {
-        eprintln!("[acpc-mock-agent] {}", format_args!($($arg)*))
+        eprintln!("[sub-mock-agent] {}", format_args!($($arg)*))
     };
 }
 
@@ -29,22 +29,22 @@ mod turn;
 use crate::scenario::Scenario;
 use crate::store::StateDir;
 
-const SCENARIO_ENV: &str = "ACPC_MOCK_SCENARIO";
-const TRACE_ENV: &str = "ACPC_MOCK_TRACE";
+const SCENARIO_ENV: &str = "SUB_MOCK_SCENARIO";
+const TRACE_ENV: &str = "SUB_MOCK_TRACE";
 const USAGE: &str = "\
-Usage: acpc-mock-agent [--scenario <path>]
+Usage: sub-mock-agent [--scenario <path>]
 
 A scriptable ACP v1 agent speaking JSON-RPC on stdin/stdout.
 
 Options:
-  --scenario <path>  Scenario JSON (default: $ACPC_MOCK_SCENARIO, else the built-in demo)
+  --scenario <path>  Scenario JSON (default: $SUB_MOCK_SCENARIO, else the built-in demo)
   -h, --help         Show this help
 
 Environment:
-  ACPC_MOCK_SCENARIO  Scenario JSON path
-  ACPC_MOCK_STATE     State directory (auth marker, sessions/); default: in memory,
+  SUB_MOCK_SCENARIO  Scenario JSON path
+  SUB_MOCK_STATE     State directory (auth marker, sessions/); default: in memory,
                       which terminal login refuses
-  ACPC_MOCK_TRACE     Log every JSON-RPC line to stderr when set
+  SUB_MOCK_TRACE     Log every JSON-RPC line to stderr when set
 
 Arguments listed by a terminal auth method in the scenario run the
 interactive login instead of the agent.

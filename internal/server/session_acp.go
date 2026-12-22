@@ -39,6 +39,7 @@ func (s *Session) startACP(cmd *exec.Cmd, spec *drivers.LaunchSpec, mcpArgs []st
 	case "":
 	case "codex":
 		s.codex = &acp.CodexBridge{
+			History:   s.ts != nil && s.ts.box != nil,
 			ShadowDir: s.view.Path(s.shadowDir),
 			Model:     s.model,
 			Version:   "1",
@@ -91,7 +92,12 @@ func (s *Session) readACPLoop(out io.Reader) {
 			if s.codex != nil {
 				s.codex.FromAgent(line)
 			} else {
-				s.emitACP(line)
+				if s.native != nil {
+					line = s.nativeOutput(line)
+				}
+				if len(line) > 0 {
+					s.emitACP(line)
+				}
 			}
 		}
 		if err != nil {

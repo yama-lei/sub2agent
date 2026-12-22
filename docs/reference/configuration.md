@@ -67,7 +67,7 @@ notify = true
 
 ### 添加本地 Agent {#local-agents}
 
-客户端会在 `PATH` 中查找 `claude-agent-acp` 和 `codex`。要把其他可信的 ACP v1 程序加入列表，可以在配置末尾添加一项。把示例路径替换成程序的实际路径，参数按顺序单独列出。
+客户端会在 `PATH` 中查找 `claude-agent-acp`、`codex`、`pi-acp`、`pi` 和 `omp`。要把其他可信的 ACP v1 程序加入列表，可以在配置末尾添加一项。把示例路径替换成程序的实际路径，参数按顺序单独列出。
 
 ```toml
 [[local.agents]]
@@ -78,7 +78,7 @@ command = ["/opt/review/bin/review-agent", "--stdio"]
 
 重新打开 `sub`，选择 **Code review**，或运行 `sub --agent local:review`。该程序使用本机权限，需自行完成其登录和环境配置。
 
-- `id` 在配置内必须唯一，可用英文字母、数字、`-` 和 `_`，长度 1 到 64。使用 `claude` 或 `codex` 时会替换相应的内置入口。
+- `id` 在配置内必须唯一，可用英文字母、数字、`-` 和 `_`，长度 1 到 64。使用 `claude`、`codex`、`pi` 或 `omp` 时会替换相应的内置入口。
 - `command` 的第一个元素是可执行文件，其余元素是参数。Host 直接启动它，不解释 Shell 表达式。
 - `prompt` 可以按实际能力声明 `image`、`audio` 和 `embedded_context`。省略时默认接收文本。
 - `disabled = true` 会关闭这个入口。要临时连接某个程序，也可以直接使用 `sub run -- <程序> [参数...]`。

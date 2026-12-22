@@ -65,6 +65,10 @@ var (
 
 // validTranscriptHello checks hello.transcripts. Its project key and
 // session ids become archive paths.
+func archiveAgent(name string) bool {
+	return name == "claude" || name == "codex" || name == "pi" || name == "omp"
+}
+
 func validTranscriptHello(t *proto.TranscriptHello) error {
 	if t == nil {
 		return nil
@@ -101,14 +105,16 @@ func validTranscriptHello(t *proto.TranscriptHello) error {
 
 // tfile is one transcript of a session.
 type tfile struct {
-	sid, sub string
-	arch     string // archive file; "" when this file is not archived
-	encLen   int64  // length of the archive file's whole records
-	local    int64  // bytes in the client's form: archived, and what the client has once synced
-	sandbox  int64  // bytes of the sandbox file read so far
-	mtime    int64
-	dead     bool   // a line too long to sync: the file is no longer followed
-	path     string // its sandbox file, once mounted
+	sid, sub      string
+	arch          string // archive file; "" when this file is not archived
+	encLen        int64  // length of the archive file's whole records
+	local         int64  // bytes in the client's form: archived, and what the client has once synced
+	sandbox       int64  // bytes of the sandbox file read so far
+	mtime         int64
+	dead          bool   // a line too long to sync: the file is no longer followed
+	path          string // its sandbox file, once mounted
+	sandboxDigest string // protect native records if the CLI rewrites the file
+	localDigest   string
 }
 
 type tupload struct {
@@ -187,7 +193,7 @@ func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *pro
 	}
 	t.toLocal = newPathMap([2]string{shadowDir, hello.Cwd}, [2]string{accountHome, localHome})
 	t.toSandbox = newPathMap([2]string{hello.Cwd, shadowDir}, [2]string{localHome, accountHome})
-	if th == nil || th.Key == "" || th.Project == "" || hello.Agent != "claude" || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
+	if th == nil || th.Key == "" || th.Project == "" || !archiveAgent(hello.Agent) || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
 		return t
 	}
 	box, userDir, status := g.archiveKey(ctx, userID, th.Key)
@@ -541,6 +547,10 @@ func (t *transcripts) finishLater(key string, f *tfile, cloudLen int64, full []b
 			return nil, err
 		}
 		f.sandbox += int64(len(sb))
+		if t.agent != "claude" {
+			f.sandboxDigest = hexSHA([]byte(t.toSandbox.apply(string(full))))
+			f.localDigest = hexSHA(full)
+		}
 		return sb, nil
 	}
 	// The added turns ran on the user's machine: never this session's usage.
@@ -592,6 +602,40 @@ func (t *transcripts) mount(projDir string) error {
 	for key, data := range t.mounts {
 		f := t.known[key]
 		dst := filepath.Join(projDir, f.sid+".jsonl")
+		if t.agent != "" && t.agent != "claude" {
+			if !isUUID(f.sid) || f.sub != "" {
+				continue
+			}
+			header, rest, _ := bytes.Cut(data, []byte{'\n'})
+			var h struct {
+				Type, ID, Timestamp string
+				Payload             struct{ ID string }
+			}
+			if json.Unmarshal(header, &h) != nil {
+				continue
+			}
+			if t.agent == "omp" && h.Type == "title" {
+				header, _, _ = bytes.Cut(rest, []byte{'\n'})
+				if json.Unmarshal(header, &h) != nil {
+					continue
+				}
+			}
+			stamp, err := time.Parse(time.RFC3339Nano, h.Timestamp)
+			if err != nil {
+				continue
+			}
+			if t.agent == "codex" {
+				if h.Type != "session_meta" || h.Payload.ID != f.sid {
+					continue
+				}
+				dst = filepath.Join(projDir, stamp.Format("2006/01/02"), "rollout-"+stamp.Format("2006-01-02T15-04-05")+"-"+f.sid+".jsonl")
+			} else {
+				if h.Type != "session" || h.ID != f.sid {
+					continue
+				}
+				dst = filepath.Join(projDir, strings.Replace(stamp.UTC().Format("2006-01-02T15-04-05.000Z"), ".", "-", 1)+"_"+f.sid+".jsonl")
+			}
+		}
 		if f.sub != "" {
 			dst = filepath.Join(projDir, f.sid, filepath.FromSlash(f.sub))
 		}
@@ -608,6 +652,10 @@ func (t *transcripts) mount(projDir string) error {
 		if f.mtime > 0 {
 			m := time.Unix(f.mtime, 0)
 			_ = os.Chtimes(dst, m, m)
+		}
+		if t.agent != "claude" {
+			f.sandboxDigest = hexSHA(sb)
+			f.localDigest = hexSHA(data)
 		}
 		f.sandbox = int64(len(sb))
 		f.path = dst
@@ -649,6 +697,14 @@ func (s *Session) transcriptFiles() map[string][2]string {
 		subs, _ := filepath.Glob(filepath.Join(projects, "*", "*", "subagents", "*.jsonl"))
 		for _, p := range subs {
 			out[p] = [2]string{filepath.Base(filepath.Dir(filepath.Dir(p))), "subagents/" + filepath.Base(p)}
+		}
+	case "pi", "omp":
+		files, _ := filepath.Glob(filepath.Join(s.accountHome, "."+s.agent, "agent", "sessions", "*", "*.jsonl"))
+		for _, p := range files {
+			stem := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+			if len(stem) > 36 && isUUID(stem[len(stem)-36:]) {
+				out[p] = [2]string{stem[len(stem)-36:], ""}
+			}
 		}
 	case "codex":
 		rollouts, _ := filepath.Glob(filepath.Join(s.accountHome, ".codex", "sessions", "*", "*", "*", "*.jsonl"))
@@ -709,6 +765,17 @@ func (s *Session) tailPass() {
 		if len(lines) == 0 {
 			continue
 		}
+		if t.agent != "claude" {
+			// A rewritten JSONL is no longer an append. Never join its
+			// suffix to a different history (including same-length rewrites).
+			digest, err := continuedDigest(path, f.sandbox, f.sandboxDigest, lines)
+			if err != nil {
+				f.dead = true
+				log.Printf("session %s: history changed before offset, keeping archived copy of %s", s.id, f.sid)
+				continue
+			}
+			f.sandboxDigest = digest
+		}
 		f.sandbox += int64(len(lines))
 		local := validUTF8(t.toLocal.apply(string(lines)))
 		if t.strip {
@@ -723,12 +790,14 @@ func (s *Session) tailPass() {
 			f.encLen = encLen
 		}
 		s.sendControl(proto.FrameTranscriptSync, "", proto.TranscriptSyncPayload{
-			Agent:     s.agent,
-			SessionID: f.sid,
-			Subpath:   f.sub,
-			Offset:    f.local,
-			Lines:     splitLines([]byte(local)),
+			Agent:        s.agent,
+			SessionID:    f.sid,
+			Subpath:      f.sub,
+			Offset:       f.local,
+			PrefixSHA256: f.localDigest,
+			Lines:        splitLines([]byte(local)),
 		})
+		f.localDigest = ""
 		f.local += int64(len(local))
 	}
 }
@@ -776,4 +845,24 @@ func (g *Gateway) handleTranscriptKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]string{"key": base64.StdEncoding.EncodeToString(kek)})
+}
+
+// Keep the memory cost of checking a rewritten native record bounded.
+func continuedDigest(path string, offset int64, expected string, lines []byte) (string, error) {
+	h := sha256.New()
+	if offset > 0 {
+		f, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+		if _, err = io.CopyN(h, f, offset); err != nil {
+			return "", err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != expected {
+			return "", errors.New("native transcript changed")
+		}
+	}
+	h.Write(lines)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

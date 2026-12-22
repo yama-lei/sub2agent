@@ -1,4 +1,4 @@
-//! Ported from internal/client/vt_test.go, with the names kept.
+//! Ported from internal/testsupport/peer/vt_test.go, with the names kept.
 
 use super::{Glyph, Model};
 

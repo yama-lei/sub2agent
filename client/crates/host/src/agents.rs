@@ -61,13 +61,39 @@ fn path_text(p: PathBuf) -> String {
     p.to_string_lossy().into_owned()
 }
 
-/// The built-in claude and codex, then `[[local.agents]]`, where an entry
+/// The built-in agents, then `[[local.agents]]`, where an entry
 /// with a built-in id replaces it. Every agent is listed, sorted by id;
 /// `available` says whether its program was found.
 pub fn local_agents(cfg: &LocalConfig, look: &Look) -> Vec<Agent> {
     let mut by_id = BTreeMap::new();
     by_id.insert("claude".to_string(), claude(look));
     by_id.insert("codex".to_string(), codex(look));
+    for (id, name, program) in [("pi", "pi", "pi-acp"), ("omp", "oh-my-pi", "omp")] {
+        let mut a = Agent::new(id, name, id);
+        a.prompt = PromptCaps {
+            image: true,
+            embedded_context: true,
+            audio: false,
+        };
+        if let Some(path) = look(program) {
+            a.command.push(path_text(path));
+            if id == "omp" {
+                a.command.push("acp".into());
+                a.available = true;
+            } else if let Some(pi) = look("pi") {
+                a.env
+                    .insert("PI_ACP_PI_COMMAND".into(), Secret::new(path_text(pi)));
+                a.env
+                    .insert("PI_ACP_ENABLE_EMBEDDED_CONTEXT".into(), Secret::new("true"));
+                a.available = true;
+            } else {
+                a.reason = "pi is not installed".into();
+            }
+        } else {
+            a.reason = format!("{program} is not installed");
+        }
+        by_id.insert(id.into(), a);
+    }
     for c in &cfg.agents {
         let mut a = Agent::new(&c.id, &c.name, &c.id);
         a.command = c.command.clone();
@@ -188,7 +214,9 @@ mod tests {
                 "local:codex",
                 "local:gone",
                 "local:none",
-                "local:off"
+                "local:off",
+                "local:omp",
+                "local:pi"
             ]
         );
         let claude = find_agent(&agents, "claude").unwrap();
@@ -200,7 +228,7 @@ mod tests {
         let codex = find_agent(&agents, "local:codex").unwrap();
         assert_eq!(codex.command, ["codex", "app-server"]);
         assert_eq!(codex.translate, "codex");
-        let reasons: Vec<_> = agents[2..].iter().map(|a| a.reason.as_str()).collect();
+        let reasons: Vec<_> = agents[2..5].iter().map(|a| a.reason.as_str()).collect();
         assert_eq!(
             reasons,
             [

@@ -1,6 +1,6 @@
-//! Serves a [`Host`] on its socket, as the Go `Serve` does.
+//! Serves a [`Host`] on its local socket.
 
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -83,7 +83,10 @@ pub fn serve(
         };
         // Shutdown must wake blocked readers, but keeping a socket clone
         // alive here would leak a descriptor for every finished connection.
-        let socket = Arc::new(socket);
+        let socket = Arc::new(Peer {
+            socket,
+            closed: AtomicBool::new(false),
+        });
         let peer = Arc::downgrade(&socket);
         let (host, end) = (host.clone(), end.clone());
         let defer_stop_reply = defer_stop_reply.clone();
@@ -110,12 +113,12 @@ pub fn serve(
             error: cleanup.err().unwrap_or_default().into(),
             ..HelloReply::default()
         };
-        let _ = peer.set_write_timeout(Some(Duration::from_secs(5)));
-        let _ = write_json(&peer, &reply);
+        let _ = peer.socket.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = write_json(&peer.socket, &reply);
     }
     for (peer, _) in &workers {
         if let Some(peer) = peer.upgrade() {
-            let _ = peer.shutdown(std::net::Shutdown::Both);
+            peer.close();
         }
     }
     for (_, worker) in workers {
@@ -128,12 +131,54 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// A duplicated Windows AF_UNIX handle can keep a pending read or write
+// alive even after shutdown. Share one socket and make both directions
+// interruptible. Unix uses blocking I/O and shutdown wakes it directly.
+struct Peer {
+    socket: Socket,
+    closed: AtomicBool,
+}
+
+impl Peer {
+    fn close(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn transfer(&self, mut op: impl FnMut(&Socket) -> io::Result<usize>) -> io::Result<usize> {
+        while !self.closed.load(Ordering::Acquire) {
+            match op(&self.socket) {
+                Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                result => return result,
+            }
+        }
+        Ok(0)
+    }
+}
+
+impl Read for &Peer {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.transfer(|mut s| s.read(buf))
+    }
+}
+
+impl Write for &Peer {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.transfer(|mut s| s.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Runs one client connection: the hello, then ACP lines.
-fn handle(host: &Arc<Host>, socket: &Socket, stop_host: &dyn Fn()) {
-    let Ok(read_half) = socket.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::with_capacity(64 << 10, read_half);
+fn handle(host: &Arc<Host>, peer: &Arc<Peer>, stop_host: &dyn Fn()) {
+    let socket = &peer.socket;
+    let mut reader = BufReader::with_capacity(64 << 10, peer.as_ref());
     let _ = socket.set_read_timeout(Some(Duration::from_secs(10)));
     let Ok(Some(line)) = read_line(&mut reader, MAX_HELLO) else {
         return;
@@ -186,27 +231,25 @@ fn handle(host: &Arc<Host>, socket: &Socket, stop_host: &dyn Fn()) {
         ..HelloReply::default()
     });
 
-    let conn = host.connect_scoped(&hello.agent, hello.cloud_scope);
-    if let Ok(cut) = socket.try_clone() {
-        // Wakes the stuck writer and the reader, which then lets go.
-        conn.out.on_cut(Box::new(move || {
-            let _ = cut.shutdown(std::net::Shutdown::Both);
-        }));
+    #[cfg(windows)]
+    if let Err(e) = socket.set_nonblocking(true) {
+        host.log(&format!("client socket: {e}"));
+        return;
     }
+    let conn = host.connect_scoped(&hello.agent, hello.cloud_scope);
+    let cut = peer.clone();
+    conn.out.on_cut(Box::new(move || cut.close()));
     let writer = {
-        let (out, Ok(socket)) = (conn.out.clone(), socket.try_clone()) else {
-            host.release(conn.id);
-            return;
-        };
+        let (out, peer) = (conn.out.clone(), peer.clone());
         thread::spawn(move || {
             out.run(|line| {
                 let mut framed = Vec::with_capacity(line.len() + 1);
                 framed.extend_from_slice(line);
                 framed.push(b'\n');
-                (&socket).write_all(&framed)
+                peer.as_ref().write_all(&framed)
             });
             // A client cut off for falling behind loses its socket too.
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+            peer.close();
         })
     };
     loop {
@@ -226,6 +269,6 @@ fn handle(host: &Arc<Host>, socket: &Socket, stop_host: &dyn Fn()) {
     // Flush what is queued (replies to the last requests), then close.
     host.release(conn.id);
     conn.out.wait_done(Duration::from_secs(5));
-    let _ = socket.shutdown(std::net::Shutdown::Both);
+    peer.close();
     let _ = writer.join();
 }

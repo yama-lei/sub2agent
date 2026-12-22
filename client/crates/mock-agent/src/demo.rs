@@ -16,7 +16,7 @@ use crate::step::PermissionStep;
 use crate::step::Step;
 use crate::step::default_permission_options;
 
-pub const HELP: &str = "I'm the acpc mock agent. Include any of these words in a prompt:\n\
+pub const HELP: &str = "I'm the sub mock agent. Include any of these words in a prompt:\n\
 - tool: run a command (execute tool call with streamed output)\n\
 - read: read a file (tool call with a location)\n\
 - edit: edit a file (diff, after asking permission)\n\

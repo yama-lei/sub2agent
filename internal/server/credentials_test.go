@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/server"
+	client "github.com/yama-lei/sub2agent/internal/testsupport/peer"
 )
 
 const credRel = ".fakeagent/token.json"

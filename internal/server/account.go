@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/yama-lei/sub2agent/internal/controlplane"
-	"github.com/yama-lei/sub2agent/internal/drivers"
+
 	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
@@ -89,7 +89,7 @@ func (g *Gateway) handleMe(w http.ResponseWriter, r *http.Request) {
 		Agents: []proto.AgentStatus{},
 	}
 	for _, a := range g.configuredAgents() {
-		supportsACP := drivers.Lookup(a, g.cfg.Binaries).SupportsMode(proto.ModeACP)
+		supportsACP := g.acpDriver(a).SupportsMode(proto.ModeACP)
 		st := proto.AgentStatus{Name: a, ACP: &supportsACP, Allowed: len(p.AllowedAgents) == 0 || slices.Contains(p.AllowedAgents, a)}
 		if st.Allowed {
 			if st.Ready, err = rd.AgentReady(ctx, a, now); err != nil {

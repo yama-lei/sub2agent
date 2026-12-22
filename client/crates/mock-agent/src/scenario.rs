@@ -32,7 +32,7 @@ pub struct Scenario {
     /// Only prompts fail with `auth_required` until authenticated, as some
     /// agents check credentials only when they call their model.
     pub require_auth_for_prompts: bool,
-    /// Persistent state directory; falls back to `$ACPC_MOCK_STATE`, then to
+    /// Persistent state directory; falls back to `$SUB_MOCK_STATE`, then to
     /// in-memory state only.
     pub state_dir: Option<PathBuf>,
     pub config_options: Vec<SessionConfigOption>,
@@ -179,7 +179,7 @@ impl Default for Scenario {
 impl Default for AgentInfo {
     fn default() -> Self {
         Self {
-            name: "acpc-mock-agent".to_string(),
+            name: "sub-mock-agent".to_string(),
             title: Some("Mock Agent".to_string()),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn empty_scenario_is_the_demo() {
         let scenario = Scenario::parse("{}").expect("parse");
-        assert_eq!(scenario.agent_info.name, "acpc-mock-agent");
+        assert_eq!(scenario.agent_info.name, "sub-mock-agent");
         assert!(scenario.capabilities.load_session && scenario.capabilities.list);
         assert!(!scenario.capabilities.mcp_http);
         assert_eq!(scenario.config_options.len(), 3);

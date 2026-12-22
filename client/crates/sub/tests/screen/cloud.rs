@@ -222,3 +222,15 @@ fn malformed_launch_credentials_do_not_appear_in_execution_errors() {
     app.see("failed to start agent");
     assert!(!app.text().contains(private), "{}", app.text());
 }
+
+#[test]
+fn shades_plays_once_before_the_initial_agent_picker() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![("HOME".into(), dir.path().display().to_string())];
+    let app = setup.start_bare(dir);
+    app.see("▀");
+    app.see("No agent can start here");
+    app.gone("▀");
+    app.see("No agent can start here");
+}

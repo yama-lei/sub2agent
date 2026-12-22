@@ -88,15 +88,25 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # The vendor CLIs. Everything under /usr and /opt is bound read-only into
 # each session's sandbox, so they are installed there, never under a HOME.
 # agy has no public Linux package: mount its binary at /opt/agy/agy.
-ARG CODEX_VERSION=latest
-ARG PI_VERSION=latest
+ARG CODEX_VERSION=0.179.0
+ARG PI_VERSION=1.8.0
+ARG PI_ACP_VERSION=0.0.36
 # claude-agent-acp serves `sub acp claude` (pinned: the server injects
 # options it reads from _meta.claudeCode.options).
 ARG CLAUDE_AGENT_ACP_VERSION=0.99.1
 RUN npm install -g --no-fund --no-audit \
       "@openai/codex@${CODEX_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-      "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+      "pi-acp@${PI_ACP_VERSION}" "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
     && npm cache clean --force
+# Standalone OMP includes its Bun runtime. Pin both release assets.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64; sum=677e13a5741fbb7b5485799f90e2c5493d3aec9cc22ccb98bd8fe81cdac344e7 ;; \
+      arm64) arch=arm64; sum=ec7a53418562a4975026276d9c6750a81cf1cc2570071a5def56a0110afe6566 ;; \
+      *) exit 1 ;; esac \
+    && curl -fsSL --retry 3 "https://github.com/can1357/oh-my-pi/releases/download/v19.4.11/omp-linux-$arch" -o /tmp/omp \
+    && echo "$sum  /tmp/omp" | sha256sum -c - \
+    && install -m 0755 /tmp/omp /usr/local/bin/omp && rm /tmp/omp
 # Claude Code's official installer puts a native binary under the
 # installing user's HOME; copy the binary itself into /usr/local/bin.
 RUN curl -fsSL https://claude.ai/install.sh | HOME=/tmp/claude-install bash \

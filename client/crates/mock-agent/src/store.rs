@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use crate::scenario::Scenario;
 use crate::scenario::SessionRecord;
 
-pub const STATE_ENV: &str = "ACPC_MOCK_STATE";
+pub const STATE_ENV: &str = "SUB_MOCK_STATE";
 const AUTH_MARKER: &str = "authenticated";
 const SESSIONS_DIR: &str = "sessions";
 
@@ -22,7 +22,7 @@ pub struct StateDir {
 }
 
 impl StateDir {
-    /// `state_dir` from the scenario, else `$ACPC_MOCK_STATE`, else none.
+    /// `state_dir` from the scenario, else `$SUB_MOCK_STATE`, else none.
     pub fn resolve(scenario: &Scenario) -> Self {
         let root = scenario.state_dir.clone().or_else(|| {
             std::env::var_os(STATE_ENV)

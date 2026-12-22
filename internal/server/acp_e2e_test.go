@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
+	client "github.com/yama-lei/sub2agent/internal/testsupport/peer"
 )
 
 // fakeACPAgent stands in for claude-agent-acp: it records what the server
@@ -136,7 +136,7 @@ func TestACPSessionRunsToolsLocallyAndLocksEditorAccess(t *testing.T) {
 
 	send(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true}}}`)
 	// A configured tunnel still offers sub2agent's sign-in next to the
-	// vendor's (empty) list, so `acpc login` can switch identity (§13.7).
+	// vendor's (empty) list, so the editor can switch identity (§13.7).
 	if b, _ := json.Marshal(await("0")); !strings.Contains(string(b), `"id":"`+client.LoginMethodID+`"`) {
 		t.Fatalf("initialize through the tunnel lacks %s: %s", client.LoginMethodID, b)
 	}

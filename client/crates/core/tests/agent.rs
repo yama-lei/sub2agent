@@ -58,10 +58,10 @@ impl Client {
             command: program.display().to_string(),
             args,
             env: vec![(
-                "ACPC_MOCK_STATE".into(),
+                "SUB_MOCK_STATE".into(),
                 dir.path().join("state").display().to_string(),
             )],
-            env_remove: vec!["ACPC_MOCK_SCENARIO".into(), "ACPC_MOCK_TRACE".into()],
+            env_remove: vec!["SUB_MOCK_SCENARIO".into(), "SUB_MOCK_TRACE".into()],
             cwd: Some(dir.path().to_path_buf()),
         };
         let options = ClientOptions {
@@ -83,7 +83,7 @@ impl Client {
 
     /// A mock agent with the given scenario and a new session.
     async fn mock(scenario: Value) -> Self {
-        let program = build(&["-p", "acpc-mock-agent"]);
+        let program = build(&["-p", "sub-mock-agent"]);
         let mut client = Self::connect(program, &["--scenario"], &scenario.to_string()).await;
         let response = client
             .connection

@@ -26,7 +26,7 @@ pub const STEP: Duration = Duration::from_secs(10);
 pub fn mock_agent() -> PathBuf {
     static AGENT: OnceLock<PathBuf> = OnceLock::new();
     AGENT
-        .get_or_init(|| build(&["-p", "acpc-mock-agent"]))
+        .get_or_init(|| build(&["-p", "sub-mock-agent"]))
         .clone()
 }
 

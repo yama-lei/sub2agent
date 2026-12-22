@@ -55,6 +55,51 @@ fn sequence(message: &str) -> String {
     }
 }
 
+/// Herdr Core gives each terminal an HC_TERMINAL_ID. Only report fixed
+/// protocol words, never titles or agent-supplied text.
+#[derive(Default)]
+pub struct Herdr {
+    last: &'static str,
+}
+
+impl Herdr {
+    pub fn update(&mut self, app: &crate::app::App) -> std::io::Result<()> {
+        use crate::app::Stage;
+        use sub_core::Phase;
+        let state = if app.stage == Stage::Failed || app.phase() == Phase::Exited {
+            "error"
+        } else if app.stage == Stage::Login
+            || app
+                .dialog
+                .as_ref()
+                .is_some_and(|d| d.dialog.request().is_some())
+        {
+            "blocked"
+        } else if matches!(app.phase(), Phase::Running | Phase::Cancelling) {
+            "working"
+        } else if app.stage == Stage::Open && matches!(self.last, "working" | "done") {
+            "done"
+        } else {
+            "idle"
+        };
+        if self.last != state {
+            let mut out = std::io::stdout().lock();
+            write!(out, "\x1b]7501;state={state}:app=sub2agent\x1b\\")?;
+            out.flush()?;
+            self.last = state;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Herdr {
+    fn drop(&mut self) {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(b"\x1b]7501;state=clear\x1b\\");
+        let _ = out.flush();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

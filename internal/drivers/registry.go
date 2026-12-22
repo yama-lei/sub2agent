@@ -347,8 +347,8 @@ func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	}
 	// --approve trusts the shadow's .pi/ for the MCP config written above; the
 	// client cannot sync anything under .pi/ (internal/syncpolicy), and
-	// --no-extensions keeps any extension code from loading in the harness.
-	args := []string{"--approve", "--no-builtin-tools", "--no-extensions", "--agent-dir", filepath.Join(in.AccountHome, ".pi", "agent")}
+	// only the explicitly named builtin MCP extension may load.
+	args := []string{"--approve", "--no-builtin-tools", "--no-extensions", "-e", "builtin:mcp", "--agent-dir", filepath.Join(in.AccountHome, ".pi", "agent")}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}

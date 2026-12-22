@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/proto"
+	client "github.com/yama-lei/sub2agent/internal/testsupport/peer"
 )
 
 // syncBuffer is an io.Writer the test can read while client.Run writes.

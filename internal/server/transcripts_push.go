@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yama-lei/sub2agent/internal/crypto"
@@ -32,8 +33,12 @@ func (g *Gateway) pushTarget(w http.ResponseWriter, r *http.Request, key, agent,
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil, "", "", false
 	}
-	if agent != "claude" {
-		http.Error(w, "only claude transcripts are archived", http.StatusBadRequest)
+	if len(p.AllowedAgents) > 0 && !slices.Contains(p.AllowedAgents, agent) {
+		http.Error(w, "agent is not allowed", http.StatusForbidden)
+		return nil, "", "", false
+	}
+	if !archiveAgent(agent) {
+		http.Error(w, "unsupported transcript agent", http.StatusBadRequest)
 		return nil, "", "", false
 	}
 	if !projectKeyRe.MatchString(project) {

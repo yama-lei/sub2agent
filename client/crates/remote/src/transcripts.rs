@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sub_gate::{TranscriptAppend, TranscriptMirror, TranscriptNeed, claude_project_key};
+use sub_gate::{TranscriptAppend, TranscriptMirror, TranscriptNeed, project_key};
 use sub_wire::config::ClientConfig;
 use sub_wire::proto::{
     self, FrameType, TranscriptHello, TranscriptStatus, TranscriptSyncPayload, TranscriptWelcome,
@@ -28,9 +28,11 @@ pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<Transcri
         rewrite_tool_names: config.transcript.rewrite_tool_names,
         ..TranscriptHello::default()
     };
-    if !config.transcript.key.is_empty() && options.agent == "claude" {
+    if !config.transcript.key.is_empty()
+        && matches!(options.agent.as_str(), "claude" | "pi" | "omp" | "codex")
+    {
         hello.key = config.transcript.key.clone();
-        hello.project = claude_project_key(&options.cwd);
+        hello.project = project_key(&options.agent, &options.cwd);
         let files =
             sub_gate::local_transcripts(home, &options.agent, &options.cwd, LISTED_SESSIONS);
         hello.files = files
@@ -50,6 +52,7 @@ pub(crate) struct Mirror {
     /// None without a home folder: there is no place for transcripts.
     files: Option<Arc<TranscriptMirror>>,
     write: bool,
+    workspace: Option<(PathBuf, String)>,
 }
 
 impl Mirror {
@@ -62,6 +65,8 @@ impl Mirror {
         Mirror {
             files,
             write: config.transcript.mirror_local,
+            workspace: (options.agent != "claude")
+                .then(|| (options.cwd.clone(), options.agent.clone())),
         }
     }
 
@@ -97,6 +102,14 @@ impl Mirror {
             );
         }
         let files = self.files.clone()?;
+        if let Some((cwd, agent)) = &self.workspace {
+            let permitted = |n: &proto::TranscriptNeed| {
+                n.subpath.is_empty() && files.matches_workspace(agent, &n.session_id, cwd)
+            };
+            if !welcome.need.iter().chain(&welcome.later).all(permitted) {
+                return Some("refused request for unverified transcript".into());
+            }
+        }
         let uploaded = upload(files.clone(), welcome.need, link.clone()).await;
         if let Err(e) = uploaded {
             return Some(format!("transcript upload: {e}"));

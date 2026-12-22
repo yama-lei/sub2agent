@@ -27,6 +27,8 @@ enum Call {
     Resume(Raw),
     Turn { thread: String },
     Interrupt,
+    Models(String),
+    List(Raw, String, bool),
 }
 
 struct Turn {
@@ -75,10 +77,17 @@ enum Ask {
         tool: (String, String),
     },
     /// A command or a file change.
-    Harness { request: Raw },
+    Harness {
+        request: Raw,
+    },
+    Questions {
+        request: Raw,
+        keys: Vec<String>,
+    },
 }
 
 pub struct CodexBridge {
+    settings: HashMap<String, Settings>,
     version: String,
     next: u64,
     calls: HashMap<u64, Call>,
@@ -124,6 +133,7 @@ impl Out {
 impl CodexBridge {
     pub fn new(version: &str) -> Self {
         Self {
+            settings: HashMap::new(),
             version: version.into(),
             next: 0,
             calls: HashMap::new(),
@@ -161,7 +171,7 @@ impl CodexBridge {
             "initialize" => {
                 let params = json!({
                     "clientInfo": { "name": "sub2agent", "title": "sub2agent", "version": self.version },
-                    "capabilities": { "experimentalApi": false },
+                    "capabilities": { "experimentalApi": true },
                 });
                 self.call(&mut out, "initialize", params, Call::Initialize(id));
             }
@@ -181,6 +191,21 @@ impl CodexBridge {
                 }
                 Err(error) => out.fail(id, error),
             },
+            "session/set_config_option" => {
+                let key = text(&p, "/configId");
+                let val = text(&p, "/value");
+                if let Some(cfg) = self.settings.get_mut(&session)
+                    && !self.turns.contains_key(&session)
+                    && cfg.change(key, val)
+                {
+                    out.reply(id, json!({"configOptions":cfg.options()}));
+                } else {
+                    out.fail(
+                        id,
+                        RpcError::new(INVALID_PARAMS, "invalid option or busy session"),
+                    );
+                }
+            }
             "session/prompt" => {
                 let input = codex_input(p.get("prompt").and_then(Value::as_array));
                 if input.is_empty() {
@@ -189,9 +214,93 @@ impl CodexBridge {
                     let why = "a prompt is already running in this session";
                     out.fail(id, RpcError::new(INVALID_REQUEST, why));
                 } else {
-                    let params = json!({ "threadId": session, "input": input });
+                    let mut params = json!({ "threadId": session, "input": input });
+                    let mut method = "turn/start";
+                    if let Some([block]) = p["prompt"].as_array().map(Vec::as_slice)
+                        && block["type"] == "text"
+                    {
+                        let line = text(block, "/text").trim();
+                        let (cmd, args) = line.split_once(' ').unwrap_or((line, ""));
+                        match cmd {
+                            "/compact" if args.is_empty() => {
+                                method = "thread/compact/start";
+                                params = json!({"threadId":session});
+                            }
+                            "/review" => {
+                                method = "review/start";
+                                params = json!({"threadId":session,"delivery":"inline","target":review_target(args)});
+                            }
+                            "/skills" | "/mcp" if args.is_empty() => {
+                                let skills = cmd == "/skills";
+                                self.call(
+                                    &mut out,
+                                    if skills {
+                                        "skills/list"
+                                    } else {
+                                        "mcpServerStatus/list"
+                                    },
+                                    json!({}),
+                                    Call::List(id, session, skills),
+                                );
+                                return out;
+                            }
+                            "/skills" => {
+                                let (name, body) = args.split_once(' ').unwrap_or((args, ""));
+                                let Some(path) =
+                                    self.settings.get(&session).and_then(|c| c.skills.get(name))
+                                else {
+                                    out.fail(
+                                        id,
+                                        RpcError::new(
+                                            INVALID_PARAMS,
+                                            "run /skills and select a listed skill",
+                                        ),
+                                    );
+                                    return out;
+                                };
+                                params["input"] = json!([{"type":"text","text":format!("${name} {body}"),"text_elements":[]},{"type":"skill","name":name,"path":path}]);
+                            }
+                            "/plan" => {
+                                let Some(cfg) = self
+                                    .settings
+                                    .get_mut(&session)
+                                    .filter(|c| !c.model.is_empty())
+                                else {
+                                    out.fail(
+                                        id,
+                                        RpcError::new(INVALID_PARAMS, "Plan mode unavailable"),
+                                    );
+                                    return out;
+                                };
+                                cfg.plan = args != "off";
+                                out.update(&session,json!({"sessionUpdate":"config_option_update","configOptions":cfg.options()}));
+                                if args.is_empty() || args == "off" {
+                                    out.reply(id, json!({"stopReason":"end_turn"}));
+                                    return out;
+                                }
+                                params["input"][0]["text"] = args.into();
+                            }
+                            "/init" if args.is_empty() => {
+                                params["input"][0]["text"] = INIT.into();
+                            }
+                            "/mcp" | "/compact" | "/init" => {
+                                out.fail(
+                                    id,
+                                    RpcError::new(INVALID_PARAMS, "unsupported command arguments"),
+                                );
+                                return out;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if method == "turn/start"
+                        && let Some(cfg) = self.settings.get(&session)
+                        && !cfg.model.is_empty()
+                    {
+                        params["collaborationMode"] = json!({"mode":if cfg.plan{"plan"}else{"default"},"settings":{"model":cfg.model,"reasoning_effort":cfg.effort,"developer_instructions":null}});
+                    }
                     let thread = session.clone();
-                    let call = self.call(&mut out, "turn/start", params, Call::Turn { thread });
+                    let call = self.call(&mut out, method, params, Call::Turn { thread });
                     let turn = Turn {
                         call,
                         prompt: id,
@@ -239,6 +348,40 @@ impl CodexBridge {
             if let Some((n, call)) = call {
                 self.response(n, call, msg, &mut out);
             }
+        } else if msg.method == "item/tool/requestUserInput" {
+            let p = params(&msg);
+            let thread = text(&p, "/threadId");
+            let mut props = json!({});
+            let mut keys = Vec::new();
+            for q in p["questions"].as_array().into_iter().flatten() {
+                let k = text(q, "/id");
+                if k.is_empty() || q["isSecret"] == true || props.get(k).is_some() {
+                    keys.clear();
+                    break;
+                }
+                let choices = q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|o| text(o, "/label"))
+                    .collect::<Vec<_>>();
+                props[k] = json!({"type":"string","title":text(q,"/header"),"description":text(q,"/question")});
+                if !choices.is_empty() && q["isOther"] != true {
+                    props[k]["enum"] = json!(choices);
+                }
+                keys.push(k.to_string());
+            }
+            if keys.is_empty() || !self.turns.contains_key(thread) {
+                out.answer_codex(id, json!({"answers":{}}));
+            } else {
+                self.next += 1;
+                let aid = raw(&format!("codex-form-{}", self.next));
+                let form = json!({"sessionId":thread,"mode":"form","message":"Codex","requestedSchema":{"type":"object","properties":props,"required":keys}});
+                self.asks
+                    .insert(id_key(&aid), Ask::Questions { request: id, keys });
+                out.client
+                    .push(Msg::request(aid, "elicitation/create", raw(&form)));
+            }
         } else if !self.ask_tool(&id, &msg, &mut out) && !self.ask_harness(&id, &msg, &mut out) {
             out.agent.push(refusal(id, &msg.method));
         }
@@ -257,6 +400,9 @@ impl CodexBridge {
                 };
                 match outcome {
                     Ok(r) => {
+                        if !turn.id.is_empty() {
+                            return;
+                        }
                         turn.id = text(&result(&r), "/turn/id").into();
                         if turn.cancel {
                             self.cancel(&thread, out);
@@ -294,9 +440,95 @@ impl CodexBridge {
                     let why = "codex: thread/start returned no thread";
                     out.fail(id, RpcError::new(INTERNAL, why));
                 }
-                thread => out.reply(id, json!({ "sessionId": thread })),
+                thread => {
+                    out.reply(id, json!({ "sessionId": thread }));
+                    self.setup(thread, &result(&r), out);
+                }
             },
-            (Call::Resume(id), Ok(_)) => out.reply(id, json!({})),
+            (Call::Resume(id), Ok(r)) => {
+                let v = result(&r);
+                let thread = text(&v, "/thread/id");
+                for turn in v["thread"]["turns"].as_array().into_iter().flatten() {
+                    for item in turn["items"].as_array().into_iter().flatten() {
+                        if let Some(update) = tool_update(item, false) {
+                            out.update(thread, update);
+                            if let Some(done) = tool_update(item, true) {
+                                out.update(thread, done);
+                            }
+                        }
+                        match text(item, "/type") {
+                            "exitedReviewMode" => out.update(
+                                thread,
+                                chunk("agent_message_chunk", text(item, "/review")),
+                            ),
+                            "agentMessage" => out
+                                .update(thread, chunk("agent_message_chunk", text(item, "/text"))),
+                            "userMessage" => {
+                                for c in item["content"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|c| c["type"] == "text")
+                                {
+                                    out.update(
+                                        thread,
+                                        chunk("user_message_chunk", text(c, "/text")),
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                self.setup(thread, &v, out);
+                out.reply(id, json!({}));
+            }
+            (Call::Models(thread), Ok(r)) => {
+                if let Some(cfg) = self.settings.get_mut(&thread) {
+                    cfg.models = result(&r)["data"].as_array().cloned().unwrap_or_default();
+                    out.update(&thread,json!({"sessionUpdate":"config_option_update","configOptions":cfg.options()}));
+                }
+            }
+            (Call::Models(_), Err(_)) => {}
+            (Call::List(id, _, _), Err(e)) => out.fail(id, e),
+            (Call::List(id, thread, skills), Ok(r)) => {
+                let v = result(&r);
+                let mut lines = vec![];
+                if let Some(cfg) = self.settings.get_mut(&thread) {
+                    if skills {
+                        cfg.skills.clear();
+                    }
+                    for entry in v["data"].as_array().into_iter().flatten() {
+                        if skills {
+                            for skill in entry["skills"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter(|s| s["enabled"] != false)
+                            {
+                                let name = text(skill, "/name");
+                                cfg.skills.insert(name.into(), text(skill, "/path").into());
+                                lines.push(format!(
+                                    "/skills {name} — {}",
+                                    text(skill, "/description")
+                                ));
+                            }
+                        } else {
+                            let names = entry["tools"]
+                                .as_object()
+                                .into_iter()
+                                .flat_map(|o| o.keys().cloned())
+                                .collect::<Vec<_>>();
+                            lines.push(format!("{} — {}", text(entry, "/name"), names.join(", ")));
+                        }
+                    }
+                }
+                if lines.is_empty() {
+                    lines.push("No entries available.".into());
+                }
+                out.update(&thread, chunk("agent_message_chunk", &lines.join("\n")));
+                out.reply(id, json!({"stopReason":"end_turn"}));
+            }
         }
     }
 
@@ -406,6 +638,17 @@ impl CodexBridge {
             _ => "",
         };
         match ask {
+            Ask::Questions { request, keys } => {
+                let mut answers = json!({});
+                if result["action"] == "accept" {
+                    for k in keys {
+                        if let Some(a) = result["content"][&k].as_str() {
+                            answers[k] = json!({"answers":[a]});
+                        }
+                    }
+                }
+                out.answer_codex(request, json!({"answers":answers}));
+            }
             Ask::Tool { request, tool } => {
                 if choice == "allow_always" {
                     self.always.insert(tool);
@@ -425,6 +668,34 @@ impl CodexBridge {
                 out.answer_codex(request, json!({ "decision": decision }));
             }
         }
+    }
+
+    fn setup(&mut self, thread: &str, v: &Value, out: &mut Out) {
+        if thread.is_empty() || text(v, "/model").is_empty() {
+            return;
+        }
+        let commands = json!([
+            {"name":"compact","description":"Compress context"},
+            {"name":"review","description":"Review changes","input":{"hint":"[branch NAME | commit SHA | instructions]"}},
+            {"name":"skills","description":"List or run skills","input":{"hint":"[name] [task]"}},
+            {"name":"mcp","description":"List MCP tools"},
+            {"name":"init","description":"Prepare AGENTS.md"},
+            {"name":"plan","description":"Plan mode","input":{"hint":"[task | off]"}}
+        ]);
+        out.update(
+            thread,
+            json!({"sessionUpdate":"available_commands_update","availableCommands":commands}),
+        );
+        self.settings.insert(
+            thread.into(),
+            Settings {
+                model: text(v, "/model").into(),
+                effort: v["reasoningEffort"].clone(),
+                plan: text(v, "/collaborationMode/mode") == "plan",
+                ..Default::default()
+            },
+        );
+        self.call(out, "model/list", json!({}), Call::Models(thread.into()));
     }
 
     fn notification(&mut self, msg: &Msg, out: &mut Out) {
@@ -456,8 +727,39 @@ impl CodexBridge {
             }
             "item/started" | "item/completed" => {
                 let done = msg.method == "item/completed";
+                if done
+                    && text(&p, "/item/type") == "exitedReviewMode"
+                    && self.turns.contains_key(thread)
+                {
+                    out.update(
+                        thread,
+                        chunk("agent_message_chunk", text(&p, "/item/review")),
+                    );
+                }
                 if let Some(update) = p.get("item").and_then(|i| tool_update(i, done)) {
                     out.update(thread, update);
+                }
+            }
+            "turn/started" => {
+                if let Some(t) = self.turns.get_mut(thread)
+                    && t.id.is_empty()
+                {
+                    t.id = text(&p, "/turn/id").into();
+                    if t.cancel {
+                        self.cancel(thread, out);
+                    }
+                }
+            }
+            "thread/tokenUsage/updated" => {
+                if let (Some(used), Some(size)) = (
+                    p["tokenUsage"]["last"]["totalTokens"].as_u64(),
+                    p["tokenUsage"]["modelContextWindow"].as_u64(),
+                ) && size > 0
+                {
+                    out.update(
+                        thread,
+                        json!({"sessionUpdate":"usage_update","used":used,"size":size}),
+                    );
                 }
             }
             "turn/plan/updated" => {
@@ -609,6 +911,7 @@ fn tool_update(item: &Value, done: bool) -> Option<Value> {
             (command.to_string(), "execute", Some(input))
         }
         "fileChange" => ("Edit files".to_string(), "edit", None),
+        "contextCompaction" => ("Compress context".to_string(), "other", None),
         _ => return None,
     };
     if !done {
@@ -626,7 +929,11 @@ fn tool_update(item: &Value, done: bool) -> Option<Value> {
     let status = if failed { "failed" } else { "completed" };
     let mut update =
         json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status });
-    if let Some(output) = given("result").or(error) {
+    if let Some(output) = given("result")
+        .or(error)
+        .or_else(|| given("aggregatedOutput"))
+        .or_else(|| given("changes"))
+    {
         update["rawOutput"] = output.clone();
     }
     Some(update)
@@ -653,3 +960,85 @@ fn tool_kind(name: &str) -> &'static str {
 #[cfg(test)]
 #[path = "codex_tests.rs"]
 mod tests;
+
+fn chunk(kind: &str, body: &str) -> Value {
+    json!({"sessionUpdate":kind,"content":{"type":"text","text":body}})
+}
+const INIT: &str = concat!(
+    "Inspect this project and create AGENTS.md with development, build and test instructions. ",
+    "If it exists, propose changes and wait for confirmation before editing."
+);
+fn review_target(args: &str) -> Value {
+    if args.is_empty() {
+        json!({"type":"uncommittedChanges"})
+    } else if let Some(branch) = args.strip_prefix("branch ") {
+        json!({"type":"baseBranch","branch":branch})
+    } else if let Some(sha) = args.strip_prefix("commit ") {
+        json!({"type":"commit","sha":sha})
+    } else {
+        json!({"type":"custom","instructions":args})
+    }
+}
+
+#[derive(Default)]
+struct Settings {
+    model: String,
+    effort: Value,
+    plan: bool,
+    models: Vec<Value>,
+    skills: HashMap<String, String>,
+}
+impl Settings {
+    fn options(&self) -> Vec<Value> {
+        let mut options = vec![];
+        let mut models = vec![];
+        for m in &self.models {
+            let id = text(m, "/model");
+            if id.is_empty() {
+                continue;
+            }
+            models.push(json!({"value":id,"name":m["displayName"]}));
+            if id == self.model {
+                let levels = m["supportedReasoningEfforts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|e| json!({"value":e["reasoningEffort"],"name":e["reasoningEffort"]}))
+                    .collect::<Vec<_>>();
+                if !levels.is_empty() {
+                    let current = if self.effort.is_null() {
+                        &m["defaultReasoningEffort"]
+                    } else {
+                        &self.effort
+                    };
+                    options.push(json!({"type":"select","id":"effort","category":"thought_level","name":"Effort","currentValue":current,"options":levels}));
+                }
+            }
+        }
+        if !models.is_empty() {
+            options.insert(0,json!({"type":"select","id":"model","category":"model","name":"Model","currentValue":self.model,"options":models}));
+        }
+        options.push(json!({"type":"select","id":"mode","category":"mode","name":"Mode","currentValue":if self.plan{"plan"}else{"default"},"options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}));
+        options
+    }
+    fn change(&mut self, key: &str, val: &str) -> bool {
+        if !self.options().iter().any(|o| {
+            o["id"] == key
+                && o["options"]
+                    .as_array()
+                    .is_some_and(|vs| vs.iter().any(|v| v["value"] == val))
+        }) {
+            return false;
+        }
+        match key {
+            "model" => {
+                self.model = val.into();
+                self.effort = Value::Null;
+            }
+            "mode" => self.plan = val == "plan",
+            "effort" => self.effort = val.into(),
+            _ => return false,
+        }
+        true
+    }
+}

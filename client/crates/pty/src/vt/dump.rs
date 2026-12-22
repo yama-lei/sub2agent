@@ -1,4 +1,4 @@
-//! The whole state as text, as `dump` in internal/client/compare_test.go
+//! The whole state as text, as `dump` in internal/testsupport/peer/compare_test.go
 //! writes it.
 
 use std::fmt::Write;

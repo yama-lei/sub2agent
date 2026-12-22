@@ -145,6 +145,8 @@ func (m *Meter) Pass() (recs []Record, quota []proto.QuotaWindow) {
 				if q != nil {
 					quota = q
 				}
+			case "pi", "omp":
+				r, ok = piUsage(line)
 			case "agy":
 				r, ok = f.agyLine(line)
 			}
@@ -164,6 +166,8 @@ func (m *Meter) paths() []string {
 		globs = []string{filepath.Join(pr, "*", "*.jsonl"), filepath.Join(pr, "*", "*", "subagents", "*.jsonl")}
 	case "codex":
 		globs = []string{filepath.Join(m.home, ".codex", "sessions", "*", "*", "*", "*.jsonl")}
+	case "pi", "omp":
+		globs = []string{filepath.Join(m.home, "."+m.agent, "agent", "sessions", "*", "*.jsonl")}
 	case "agy":
 		globs = []string{filepath.Join(m.home, ".gemini", "antigravity-cli", "brain", "*", ".system_generated", "logs", "transcript_full.jsonl")}
 	}
@@ -384,3 +388,18 @@ func complete(data []byte) []byte {
 
 // Every is how often a session meters its CLI's files.
 const Every = 2 * time.Second
+
+func piUsage(line []byte) (Record, bool) {
+	var p struct {
+		Type    string
+		Message struct {
+			Role, Model string
+			Usage       struct{ Input, Output, CacheRead, CacheWrite int64 }
+		}
+	}
+	if json.Unmarshal(line, &p) != nil || p.Type != "message" || p.Message.Role != "assistant" {
+		return Record{}, false
+	}
+	u := p.Message.Usage
+	return Record{Model: p.Message.Model, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}, u.Input >= 0 && u.Output >= 0 && u.CacheRead >= 0 && u.CacheWrite >= 0
+}

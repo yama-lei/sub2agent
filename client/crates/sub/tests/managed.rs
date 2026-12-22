@@ -10,10 +10,10 @@ impl Project {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let agent =
-            std::path::Path::new(env!("CARGO_BIN_EXE_sub-next")).with_file_name("acpc-mock-agent");
+            std::path::Path::new(env!("CARGO_BIN_EXE_sub-next")).with_file_name("sub-mock-agent");
         assert!(
             Command::new(env!("CARGO"))
-                .args(["build", "--quiet", "-p", "acpc-mock-agent"])
+                .args(["build", "--quiet", "-p", "sub-mock-agent"])
                 .args(if agent.parent().is_some_and(|p| p.ends_with("release")) {
                     vec!["--release"]
                 } else {
@@ -113,7 +113,6 @@ fn help_names_the_installed_program_and_interactive_routes() {
         "--print",
         "sessions",
         "attach",
-        "acpc",
     ] {
         assert!(help.contains(word), "{word}: {help}");
     }

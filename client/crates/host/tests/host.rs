@@ -1,5 +1,4 @@
-//! The Go Local Host's tests (internal/host/host_test.go), by name, against
-//! the real mock agent over the real socket.
+//! Run a real Host and mock agent over the local socket.
 
 // clippy.toml allows these in test functions only, not in their helpers.
 #![allow(clippy::unwrap_used, clippy::expect_used)]

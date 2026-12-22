@@ -10,7 +10,7 @@ import (
 
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/proto"
-	"github.com/yama-lei/sub2agent/internal/tools"
+	"github.com/yama-lei/sub2agent/internal/testsupport/tools"
 )
 
 func TestClaudeAndCodexDriversPrepare(t *testing.T) {
@@ -275,9 +275,9 @@ func TestClaudeDriverKeepsWebAndSubagentTools(t *testing.T) {
 	}
 }
 
-// TestPiDriverLoadsNoExtensions pins that pi runs no extension code and
+// TestPiDriverLoadsOnlyBuiltinMCP pins that pi runs only builtin MCP and
 // none of its built-in file and shell tools on the harness.
-func TestPiDriverLoadsNoExtensions(t *testing.T) {
+func TestPiDriverLoadsOnlyBuiltinMCP(t *testing.T) {
 	spec, err := Lookup("pi", nil).Prepare(PrepareInput{
 		ShadowDir:   t.TempDir(),
 		AccountHome: t.TempDir(),
@@ -287,7 +287,7 @@ func TestPiDriverLoadsNoExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pi prepare: %v", err)
 	}
-	for _, flag := range []string{"--no-extensions", "--no-builtin-tools"} {
+	for _, flag := range []string{"--no-extensions", "--no-builtin-tools", "builtin:mcp"} {
 		found := false
 		for _, a := range spec.Args {
 			found = found || a == flag

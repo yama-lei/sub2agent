@@ -348,3 +348,36 @@ func TestCodexLateTurnStartDoesNotAnswerAnEndedPrompt(t *testing.T) {
 		t.Fatalf("expected one terminal answer, got %+v", r.toClient)
 	}
 }
+
+func TestCompactIsNotSentAsModelPrompt(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"th1","prompt":[{"type":"text","text":"/compact"}]}}`))
+	if got := r.lastAgent(t).Method; got != "thread/compact/start" {
+		t.Fatal(got)
+	}
+}
+
+func TestCodexModelSelectionAndPlanReachTurn(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/shadow"}}`))
+	r.answer(r.lastAgent(t), `{"thread":{"id":"th1"},"model":"one"}`)
+	if r.lastAgent(t).Method != "model/list" || r.toClient[0].Result == nil {
+		t.Fatal("missing models or commands before session id")
+	}
+	r.answer(r.lastAgent(t), `{"data":[{"model":"one","displayName":"One"},{"model":"two","displayName":"Two"}]}`)
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":2,"method":"session/set_config_option","params":{"sessionId":"th1","configId":"model","value":"two"}}`))
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"th1","prompt":[{"type":"text","text":"/plan inspect"}]}}`))
+	turn := string(r.lastAgent(t).Params)
+	if !strings.Contains(turn, `"model":"two"`) || !strings.Contains(turn, `"mode":"plan"`) || strings.Contains(turn, "/plan") {
+		t.Fatal(turn)
+	}
+	r.b.FromAgent([]byte(`{"id":22,"method":"item/tool/requestUserInput","params":{"threadId":"th1","questions":[{"id":"q","question":"choose"}]}}`))
+	ask := r.lastClient(t)
+	if ask.Method != "elicitation/create" {
+		t.Fatal(ask)
+	}
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"action":"accept","content":{"q":"yes"}}}`))
+	if !strings.Contains(string(r.lastAgent(t).Result), `"answers":["yes"]`) {
+		t.Fatal("answer lost")
+	}
+}

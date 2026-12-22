@@ -25,8 +25,7 @@ type ClientConfig struct {
 	// three intervals is taken as dead and reconnected. Default "20s".
 	Keepalive string `toml:"keepalive"`
 	// TUI holds the Rust client's settings (dev-docs/plan-tui.md §7 T5).
-	// Go validates and preserves them during configuration updates, so a
-	// user can return to the Go client without editing the file.
+	// Preserve this table when a Go test peer updates the shared format.
 	TUI map[string]any `toml:"tui,omitempty"`
 }
 

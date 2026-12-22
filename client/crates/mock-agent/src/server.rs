@@ -25,7 +25,7 @@ pub async fn serve(
     let a = || Arc::clone(&agent);
     Agent
         .v1()
-        .name("acpc-mock-agent")
+        .name("sub-mock-agent")
         .on_receive_request(
             {
                 let agent = a();

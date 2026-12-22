@@ -1,4 +1,4 @@
-//! Runs `TestCompareHelper` of the Go client and asks it questions.
+//! Runs `TestCompareHelper` of the Go PTY reference and asks it questions.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -55,7 +55,7 @@ fn build() -> Option<PathBuf> {
         .current_dir(client.join(".."))
         .args(["test", "-c", "-o"])
         .arg(std::path::absolute(&exe).unwrap())
-        .arg("./internal/client")
+        .arg("./internal/testsupport/peer")
         .status()
         .unwrap();
     assert!(status.success(), "the Go helper does not build");

@@ -27,8 +27,6 @@ env:
   GO_VERSION: "1.27.5"
   GOTOOLCHAIN: local
   NODE_VERSION: "24"
-  # The image, npm packages and GitHub Release use the same Rust artifacts.
-  CLIENT: rust
   ZIG_VERSION: "0.15.2"
   CARGO_ZIGBUILD_VERSION: "0.23.0"
 
@@ -37,10 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Dependabot and recursive clones must be able to fetch every pin.
-          submodules: recursive
-          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -49,11 +43,11 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: gofmt
         run: make fmt-check
-      - name: go vet (linux, windows, darwin)
+      - name: go vet
         run: make vet
       - name: go test -race
-        run: make test
-      - name: Go cross-compile
+        run: go test -race ./...
+      - name: Cross-build Go server
         run: make cross
       - name: govulncheck
         uses: golang/govulncheck-action@v1
@@ -62,8 +56,6 @@ jobs:
           check-latest: false
       - name: npm launcher tests
         run: node --test npm/test/*.test.mjs
-      - name: Prepare rollback packages for the upgrade smoke test
-        run: make npm-packages CLIENT=go DIST=bin/previous VERSION=0.0.0-smoke.0
       - name: Rust cross toolchain
         uses: mlugg/setup-zig@v2
         with:
@@ -85,8 +77,8 @@ jobs:
           export SUB2AGENT_INSTALL_CLIENTS=$PWD/dist/release
           export SUB2AGENT_INSTALL_CLIENT=$SUB2AGENT_INSTALL_CLIENTS/sub2agent-linux-amd64
           go test -count=1 -run 'TestInstallScript|TestRustDistribution' ./internal/install/
-      - name: npm clean install and Go to Rust upgrade (linux-x64)
-        run: scripts/npm-smoke.sh dist/npm bin/previous/npm
+      - name: npm clean install and launcher checks (linux-x64)
+        run: scripts/npm-smoke.sh dist/npm
       # A tarball: artifacts are zipped, and zip drops the executable bit
       # the published binaries need.
       - name: pack release files
@@ -107,7 +99,11 @@ jobs:
       matrix:
         # Keep the ARM Mac available for the native darwin-arm64 smoke test.
         # Hosted ARM capacity can expire before a second job even starts.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        # A release does not wait for the tests on macOS; main still runs them.
+        os: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/tags/')
+          && '["ubuntu-latest","windows-latest"]'
+          || '["ubuntu-latest","macos-15-intel","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -128,17 +124,23 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: tests
         timeout-minutes: 35
-        run: cargo test --locked --no-fail-fast
+        run: |
+          # A private short path keeps test sockets below Darwin's sun_path limit.
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            TMPDIR=$(mktemp -d /private/tmp/sub.XXXXXX)
+            export TMPDIR
+            trap 'rm -rf "$TMPDIR"' EXIT
+          fi
+          cargo test --locked --no-fail-fast
 
-  # The client runs on users' Macs and Windows machines: run its tests there
-  # and install the npm packages the linux job built, byte for byte.
+  # Exercise the exact npm packages built on Linux on each native platform.
   client:
     needs: linux
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, platform: darwin-arm64 }
+          - { os: macos-latest, platform: darwin-arm64 }
           - { os: macos-15-intel, platform: darwin-x64 }
           - { os: windows-latest, platform: win32-x64 }
           - { os: windows-11-arm, platform: win32-arm64 }
@@ -146,15 +148,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: ${{ env.GO_VERSION }}
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: client tests
-        shell: bash
-        run: go test ./cmd/sub2agent/... ./internal/client/... ./internal/tools/... ./internal/proto/... ./internal/config/... ./internal/syncpolicy/... ./internal/crypto/...
       - name: npm launcher tests
         shell: bash
         run: node --test npm/test/*.test.mjs

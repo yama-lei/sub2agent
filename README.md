@@ -1,29 +1,55 @@
 # sub2agent
 
-在本地项目里打开 `sub`，选择本机或云端的 Coding Agent。你可以让一个会话在后台继续，切换到另一个会话，或者把任务交给其他 Agent。项目文件和开发工具都在本机。
+<p align="center">
+  <img src="docs/public/shades.svg" width="160" alt="Shades, sub2agent pixel rabbit mascot">
+</p>
 
-**`sub` / `sub2agent`** is a Rust client for macOS, Linux and Windows. Its full-screen interface uses ACP to work with one agent at a time. A background process on your machine, the Local Host, can keep several sessions running in the same directory.
+<p align="center">
+  <strong>Run coding agents anywhere, work on your own machine.</strong><br>
+  An ACP client for local and cloud agents, and a self-hosted server that shares pooled agent accounts with your team.
+</p>
 
-**`sub2agentd`** is the Go server for cloud agents. It assigns an account and runs each agent in an isolated Linux sandbox. The agent requests local file and shell operations over the outbound WebSocket. The client checks local policy before execution. Compatible peers negotiate MCP over ACP for those tools. Native PTY sessions and older peers use Reverse-MCP.
+<p align="center">
+  <a href="https://yama-lei.github.io/sub2agent/">Documentation</a> ·
+  <a href="https://github.com/yama-lei/sub2agent/releases">Releases</a> ·
+  <a href="docs/integrations/herdr-app.md">Herdr App integration</a>
+</p>
+
+---
+
+sub2agent has two parts. Use either one alone, or both together.
+
+| | `sub2agent` (`sub`) | `sub2agentd` |
+| --- | --- | --- |
+| **What it is** | An ACP client with a full-screen terminal UI | A self-hosted agent proxy server |
+| **Runs on** | Your machine: Linux, macOS or Windows | Your Linux server |
+| **What it does** | Connects to local and cloud agents, manages sessions, background work and handoffs, and checks file and shell access on your machine | Manages agent accounts, users, API keys and usage, and runs each vendor CLI in its own sandbox |
+| **On its own** | Works with the Claude Code, Codex, pi, omp or other ACP agent you already have installed | Serves ACP editors such as Zed through `sub acp` |
+
+An API proxy shares model endpoints. `sub2agentd` shares the **whole agent**: the vendor's own CLI runs on the server with an account from the pool, while its file and shell tools run in the project on your machine. You need no vendor login and no copy of the repository on the server. What the agent reads, prompts and tool results included, still passes through the server to the model vendor.
 
 ## Try the full-screen client
 
-This guide covers the Rust client built from this checkout. Check `sub --help` for `--agent` and `sessions` if you have a packaged version. To try the new client before upgrading, [build it locally](#quick-start-dev) and run `./bin/sub`.
+The full-screen client needs version 0.2.0 or newer (`sub --version`). [Install it](#install-the-client) or [build it locally](#quick-start-dev) and run `./bin/sub`.
 
 ```sh
 cd path/to/project
 sub                         # choose an agent
 sub --agent local:codex     # use the locally installed Codex
+sub --agent local:pi        # requires pi and pi-acp on PATH
+sub --agent local:omp       # requires omp acp
 sub --agent claude          # use the server's Claude Code
 sub pty claude              # open Claude Code's own terminal UI
 ```
 
 - **Local agents** use their own login and tools. Local Codex needs `codex app-server`. Local Claude Code uses `claude-agent-acp`. You can also connect a trusted stdio ACP program directly with `sub run -- <command>`.
-- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. The bundled drivers support Claude Code and Codex over ACP.
+- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. Claude Code and Codex support ACP. Administrators can enable pi and omp in the [server configuration](docs/guide/self-host.md).
 - **Background work** starts with `/bg` while a turn is running. To close the UI, use `/exit` and select **Continue in background**. Keep your machine and Local Host running, and stay connected for cloud work. A pending approval waits for your answer. Use **Alt+S** or `sub -r` in the same directory to return.
 - **Handoff** is available after a turn ends. Run `/handoff`, pick the next agent and review the excerpts. **Ctrl+Y** confirms and **Esc** cancels. The approved text goes with your next message in a separate conversation.
 
 See [快速开始](docs/guide/quickstart.md) for a walkthrough and [CLI 命令](docs/reference/cli.md) for scripting, editor integration and session management.
+
+[Herdr App integration](integrations/herdr-app/README.md) adds sub2agent to the launch menu with the Shades pixel mascot and live agent status.
 
 ## Install the client
 
@@ -55,15 +81,9 @@ Caddy finds the host's public IP and requests a Let's Encrypt certificate. When 
 
 Tag a commit on `main` with `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds every binary once (`make dist`), tests them on Linux, macOS and Windows, and publishes the same files to the GitHub Release, npm and ghcr.io. A tag such as `v0.2.0-rc.1` makes a pre-release, published on npm under the `next` dist-tag.
 
-The first npm release is published by hand, because npm trusts a workflow only for packages that already exist:
+npm accepts the workflow through trusted publishing, so no npm token is stored. Each of the eight packages (`sub2agent`, `sub2agent-cli` and `@sub2agent/{darwin,linux,win32}-{arm64,x64}`) needs it set once on npmjs.com: **Settings → Trusted publishing → GitHub Actions**, repository `yama-lei/sub2agent`, workflow `release.yml`, environment `npm`.
 
-```sh
-npm login                                  # an account that owns the npm org "sub2agent"
-make dist VERSION=0.1.0
-scripts/npm-publish.sh dist/npm            # skips whatever is already published
-```
-
-Then, for each of the eight packages (`sub2agent`, `sub2agent-cli` and `@sub2agent/{darwin,linux,win32}-{arm64,x64}`), open **Settings → Trusted publishing** on npmjs.com and add GitHub Actions with repository `yama-lei/sub2agent`, workflow `release.yml` and environment `npm`. Also create the `npm` environment under the GitHub repository's **Settings → Environments**. After that, push the tag `v0.1.0`: the release workflow skips the npm packages that already exist and publishes everything else; every later tag publishes to npm by itself.
+If only the npm job fails, fix the settings and re-run the failed jobs. Packages that are already published are skipped. To publish by hand instead, run `npm login`, download `dist.tar` from the workflow run's `dist` artifact so the binaries stay identical, unpack it and run `scripts/npm-publish.sh dist/npm`.
 
 ## 文档
 
@@ -104,7 +124,7 @@ make dist            # server, clients, manifests and npm packages in dist/
 scripts/npm-smoke.sh dist/npm
 ```
 
-The Go client is still available with `make build-client CLIENT=go` or `make install-client CLIENT=go`. Finish active work and stop the previous Local Host with `sub host stop` before switching clients. The rollback build in this checkout preserves `[tui]` settings. Earlier Go releases may reject that section.
+The client is built from the Rust workspace in the client directory. Before upgrading, finish any active work, exit connected terminals and run `sub host stop`.
 
 ## Vendor API-key accounts
 
@@ -131,7 +151,6 @@ From the server CLI, pipe a key on stdin to `sub2agentd account add --agent code
 ## Credits & Acknowledgements
 We draw inspiration from the following works and part of them are a component of our project:
 - [cc-remote: use remote claude code in acp mode at local](https://github.com/AkaraChen/cc-remote)
-- [acpc: an acp client](https://github.com/AkaraChen/acpc)
 - [magpie: a](https://github.com/yetone/magpie)
 
 The name and UI draws inspiration from [sub2api](https://github.com/Wei-Shaw/sub2api)

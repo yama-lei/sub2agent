@@ -42,7 +42,7 @@ async fn initialize_advertises_capabilities() {
     assert!(caps.auth.logout.is_some());
     assert!(response.auth_methods.is_empty());
     let info = response.agent_info.expect("agent info");
-    assert_eq!(info.name, "acpc-mock-agent");
+    assert_eq!(info.name, "sub-mock-agent");
 }
 
 #[tokio::test]

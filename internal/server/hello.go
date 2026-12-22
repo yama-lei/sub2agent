@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -24,12 +25,15 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 	if _, ok := g.cfg.Binaries[h.Agent]; !ok {
 		return fmt.Errorf("agent %q is not offered by this server", h.Agent)
 	}
+	if h.Agent == "omp" && h.Mode != proto.ModeACP {
+		return fmt.Errorf("omp requires ACP")
+	}
 	switch h.Mode {
 	case "":
 		h.Mode = proto.ModePTY
 	case proto.ModePTY:
 	case proto.ModeACP:
-		if !drivers.Lookup(h.Agent, g.cfg.Binaries).SupportsMode(proto.ModeACP) {
+		if !g.acpDriver(h.Agent).SupportsMode(proto.ModeACP) {
 			return fmt.Errorf("agent %q does not support mode %q", h.Agent, h.Mode)
 		}
 	default:
@@ -125,4 +129,17 @@ func isUUID(s string) bool {
 		}
 	}
 	return true
+}
+
+func (g *Gateway) acpDriver(agent string) drivers.Driver {
+	if agent == "pi" || agent == "omp" {
+		adapter := g.cfg.ACPBinaries[agent]
+		_, agentErr := exec.LookPath(g.cfg.Binaries[agent])
+		_, adapterErr := exec.LookPath(adapter)
+		if g.cfg.Sandbox.Engine != "bwrap" || agentErr != nil || adapterErr != nil {
+			adapter = ""
+		}
+		return drivers.NativeACP{Agent: agent, Adapter: adapter, Binary: g.cfg.Binaries[agent]}
+	}
+	return drivers.Lookup(agent, g.cfg.Binaries)
 }

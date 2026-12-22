@@ -5,13 +5,15 @@ const repository = 'https://github.com/yama-lei/sub2agent'
 export default defineConfig({
   lang: 'zh-CN',
   title: 'sub2agent',
-  description: '在自己的终端里使用团队部署的 Coding Agent。',
+  description: '连接本地和云端 Agent 的 ACP 客户端，以及自托管的 Agent 代理服务端。',
   base: process.env.DOCS_BASE_PATH || '/',
   appearance: 'dark',
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/shades.svg' }]],
   lastUpdated: true,
   themeConfig: {
     nav: [
       { text: '使用指南', link: '/guide/quickstart', activeMatch: '/guide/' },
+      { text: '集成', link: '/integrations/herdr-app', activeMatch: '/integrations/' },
       { text: '参考', link: '/reference/cli', activeMatch: '/reference/' },
     ],
     sidebar: [
@@ -24,6 +26,10 @@ export default defineConfig({
           { text: '工作原理与权限', link: '/guide/architecture' },
           { text: '常见问题', link: '/guide/troubleshooting' },
         ],
+      },
+      {
+        text: '集成',
+        items: [{ text: 'Herdr App', link: '/integrations/herdr-app' }],
       },
       {
         text: '参考',

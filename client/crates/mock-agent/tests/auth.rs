@@ -131,7 +131,7 @@ async fn terminal_login_needs_a_state_directory() {
     let agent = MockAgent::new(Some(auth_scenario()));
     let mut login = agent
         .command()
-        .env_remove("ACPC_MOCK_STATE")
+        .env_remove("SUB_MOCK_STATE")
         .arg("--login")
         .spawn()
         .expect("spawn login");

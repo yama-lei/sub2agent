@@ -1,4 +1,4 @@
-//! sub2agent's own sign-in over ACP, as Go's `internal/client/acp_auth.go`.
+//! sub2agent's own sign-in over ACP, as Go's `internal/testsupport/peer/acp_auth.go`.
 //! `sub acp` answers `initialize` and this method itself before any cloud
 //! connection, so a fresh machine can find out how to sign in. The vendor
 //! agent never sees sub2agent's sign-in, nor sub2agent's key.

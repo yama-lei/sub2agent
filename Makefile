@@ -1,4 +1,4 @@
-.PHONY: help build build-server build-client build-client-rust build-client-go clients clients-go clients-rust dist npm-packages npm-smoke \
+.PHONY: help build build-server build-client clients clients-rust dist npm-packages npm-smoke \
 	install install-client install-server uninstall \
 	test test-live vet fmt-check cross cross-rust check check-rust clean
 
@@ -6,14 +6,6 @@
 .DEFAULT_GOAL := help
 
 BIN_DIR := bin
-
-# The server is always Go. Keep the previous client selectable for rollback.
-CLIENT ?= rust
-ifneq ($(CLIENT),go)
-ifneq ($(CLIENT),rust)
-$(error CLIENT must be rust or go)
-endif
-endif
 
 # A release tag vX.Y.Z builds version X.Y.Z; anything else is a dev build
 # named after the commit. All distribution channels use the same artifacts.
@@ -43,37 +35,23 @@ build-server: ## Build the server: bin/sub2agentd
 	mkdir -p $(BIN_DIR)
 	$(GOBUILD) -o $(BIN_DIR)/sub2agentd ./cmd/sub2agentd
 
-build-client: build-client-$(CLIENT) ## Build the native client: bin/sub2agent and the bin/sub link
-	ln -sf sub2agent $(BIN_DIR)/sub
-
-build-client-go:
-	mkdir -p $(BIN_DIR)
-	$(GOBUILD) -o $(BIN_DIR)/sub2agent ./cmd/sub2agent
-
 # Only native Rust and the pinned workspace toolchain are needed here.
 # Replace the file, so a running Host can finish with its old executable.
-build-client-rust:
+build-client: ## Build the Rust client into bin/sub2agent and bin/sub
 	mkdir -p $(BIN_DIR)
 	cd client && SUB2AGENT_VERSION=$(VERSION) CARGO_TARGET_DIR="$(RUST_TARGET_DIR)" \
 	  cargo build --locked --release -p sub --bin sub-next
 	install -m 0755 "$(RUST_TARGET_DIR)/release/sub-next$(EXE)" $(BIN_DIR)/sub2agent
+	ln -sf sub2agent $(BIN_DIR)/sub
 
 # Client binaries for every platform, as sub2agentd's client_dir serves them
-# (sub2agent-OS-ARCH[.exe]). Both clients use the same names and version.
+# (sub2agent-OS-ARCH[.exe]).
 CLIENT_DIR := $(BIN_DIR)/clients
-clients: clients-$(CLIENT) ## Build the client (CLIENT=go|rust) for every platform into bin/clients/
-
-clients-go:
-	mkdir -p $(CLIENT_DIR)
-	@set -e; for t in $(CLIENT_TARGETS); do \
-	  os=$${t%/*}; arch=$${t#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
-	  echo "client $$t"; \
-	  GOOS=$$os GOARCH=$$arch $(GOBUILD) -o $(CLIENT_DIR)/sub2agent-$$os-$$arch$$ext ./cmd/sub2agent; \
-	done
+clients: clients-rust ## Build the six Rust clients in bin/clients/
 
 # The Rust client, cross-compiled by cargo-zigbuild: zig is the C compiler
-# and linker (ring has C and assembly). Linux builds are static (musl), as
-# the Go ones are; Windows on arm64 takes the LLVM-based gnullvm target, as
+# and linker (ring has C and assembly). Linux builds are static (musl).
+# Windows on arm64 takes the LLVM-based gnullvm target because
 # mingw has no arm64 port. The macOS targets also need SDK stubs.
 RUST_TARGET_linux_amd64   := x86_64-unknown-linux-musl
 RUST_TARGET_linux_arm64   := aarch64-unknown-linux-musl
@@ -160,28 +138,22 @@ uninstall: ## Remove what install put into BINDIR
 
 ##@ Check
 
-test: ## Run the tests with the race detector
-	go test -race ./...
+test: build-client ## Test the server and the installer with the native Rust client
+	SUB2AGENT_INSTALL_CLIENT="$(abspath $(BIN_DIR))/sub2agent" go test -race ./...
 
 # Live tests spend real upstream account quota; they are opt-in.
 test-live: ## Run live tests against real vendor accounts (spends quota)
 	go test -tags live -count=1 -v -timeout 30m ./...
 
-vet: ## go vet for linux, windows and darwin
+vet: ## Run go vet on the server and test packages
 	go vet ./...
-	GOOS=windows go vet ./cmd/sub2agent/... ./internal/client/... ./internal/tools/...
-	GOOS=darwin go vet ./cmd/sub2agent/... ./internal/client/... ./internal/tools/...
 
 fmt-check: ## Fail if any Go file needs gofmt
 	@out="$$(gofmt -l $$(git ls-files '*.go'))"; \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-cross: ## Cross-compile the Go server and rollback client
-	@set -e; for t in $(CLIENT_TARGETS); do \
-	  echo "client $$t"; \
-	  GOOS=$${t%/*} GOARCH=$${t#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/sub2agent; \
-	done; \
-	for t in $(SERVER_TARGETS); do \
+cross: ## Cross-compile the Go server for both Linux targets
+	@set -e; for t in $(SERVER_TARGETS); do \
 	  echo "server $$t"; \
 	  GOOS=$${t%/*} GOARCH=$${t#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/sub2agentd; \
 	done
@@ -208,7 +180,6 @@ help: ## Show this help
 	@printf '\nVariables (current value):\n'
 	@printf '  %-15s %s\n' \
 	  VERSION  "version stamped into binaries and packages ($(VERSION))" \
-	  CLIENT   "client implementation for builds and packages: rust or go ($(CLIENT))" \
 	  PREFIX   "install prefix ($(PREFIX))" \
 	  BINDIR   "install directory ($(BINDIR))" \
 	  DESTDIR  "staging root prepended to BINDIR, for packagers ($(or $(DESTDIR),empty))" \
@@ -217,4 +188,3 @@ help: ## Show this help
 	@printf '  make install                         # client + server into ~/.local/bin\n'
 	@printf '  make install PREFIX=/usr/local       # builds as you, copies with sudo\n'
 	@printf '  make dist VERSION=0.1.0              # release files for v0.1.0\n'
-	@printf '  make dist CLIENT=go                  # rebuild with the rollback client\n'

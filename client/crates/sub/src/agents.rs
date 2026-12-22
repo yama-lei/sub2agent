@@ -1,7 +1,4 @@
-//! The agents `/agent` offers: those of config.toml that can start here,
-//! each run through the Local Host as `sub-next acp local:<id>`, as Go's
-//! `sub acpc` lists them, and those of the server, run as `sub-next acp
-//! cloud:<name>`, which the interface asks the server for.
+//! The agent picker launches local and cloud adapters through the Local Host.
 
 use std::path::Path;
 use std::sync::Arc;

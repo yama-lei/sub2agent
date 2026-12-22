@@ -11,3 +11,4 @@ config.toml
 /deploy/docker/.env
 /deploy/docker/proxy/
 /deploy/docker/agy/
+/deploy/a100/

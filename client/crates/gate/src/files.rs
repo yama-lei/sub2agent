@@ -205,3 +205,44 @@ pub fn edit(gate: &Gate, path: &str, old: &str, new: &str, all: bool) -> Result<
         path.display()
     ))
 }
+
+/// Pi edits refer to the original file. Validate every range before writing.
+pub fn edit_many(gate: &Gate, path: &str, edits: &[serde_json::Value]) -> Result<String, String> {
+    if edits.is_empty() {
+        return Err("edits is required".into());
+    }
+    let path = gate.resolve(path).map_err(|e| e.to_string())?;
+    let loc = gate.write(&path, Last::Follow).map_err(|e| e.to_string())?;
+    let raw = get(&path, &loc)?;
+    let mut changes = Vec::new();
+    for edit in edits {
+        let old = edit["oldText"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("missing oldText")?;
+        let new = edit["newText"].as_str().ok_or("missing newText")?;
+        let start = memmem::find(&raw, old.as_bytes()).ok_or("oldText not found")?;
+        if memmem::find(&raw[start + 1..], old.as_bytes()).is_some() {
+            return Err("ambiguous oldText".into());
+        }
+        changes.push((start, start + old.len(), new));
+    }
+    changes.sort_unstable();
+    let mut buf = Vec::new();
+    let mut offset = 0;
+    for (start, end, new) in changes {
+        if start < offset {
+            return Err("overlapping edits".into());
+        }
+        buf.extend_from_slice(&raw[offset..start]);
+        buf.extend_from_slice(new.as_bytes());
+        offset = end;
+    }
+    buf.extend_from_slice(&raw[offset..]);
+    put(&path, &loc, &buf)?;
+    Ok(format!(
+        "Applied {} edits to {}",
+        edits.len(),
+        path.display()
+    ))
+}

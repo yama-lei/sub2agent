@@ -14,24 +14,24 @@ fn reply(text: &str) -> Value {
     json!({"turns": [{"match": "", "steps": [{"text": text}]}]})
 }
 
-/// Stand-ins for the clipboard tool and the browser, which write down what
-/// they were given.
+/// Stand-ins for the clipboard tool and the browser of Linux and macOS,
+/// which write down what they were given. Without the ones of macOS the
+/// tests opened Safari there and replaced the real clipboard.
 fn desktop(scenario: Value) -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("dir");
     let bin = dir.path().join("bin");
     std::fs::create_dir(&bin).expect("bin");
     let out = dir.path().display().to_string();
+    let copy =
+        format!("#!/bin/sh\ncat > '{out}/copied.tmp' && mv '{out}/copied.tmp' '{out}/copied'\n");
+    let open = format!(
+        "#!/bin/sh\nprintf %s \"$1\" > '{out}/opened.tmp' && mv '{out}/opened.tmp' '{out}/opened'\n"
+    );
     for (name, script) in [
-        (
-            "wl-copy",
-            format!(
-                "#!/bin/sh\ncat > '{out}/copied.tmp' && mv '{out}/copied.tmp' '{out}/copied'\n"
-            ),
-        ),
-        (
-            "xdg-open",
-            format!("#!/bin/sh\nprintf %s \"$1\" > '{out}/opened'\n"),
-        ),
+        ("wl-copy", &copy),
+        ("pbcopy", &copy),
+        ("xdg-open", &open),
+        ("open", &open),
     ] {
         let path = bin.join(name);
         std::fs::write(&path, script).expect("script");

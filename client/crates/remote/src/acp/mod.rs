@@ -1,5 +1,5 @@
 //! `sub acp <agent>`: an editor speaks ACP on stdio and the agent runs on
-//! the server, as Go's `internal/client/acp.go`.
+//! the server, as Go's `internal/testsupport/peer/acp.go`.
 //!
 //! `initialize` and sub2agent's own sign-in are answered here, and the
 //! server is dialled only once a key is configured, so a fresh machine can

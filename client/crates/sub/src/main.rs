@@ -1,6 +1,5 @@
 //! The installed `sub` and `sub2agent` client.
 
-mod acpc;
 mod agents;
 mod cloud;
 mod local;
@@ -71,8 +70,6 @@ enum Command {
     Run(Run),
     /// Serve ACP on stdio for an editor: a cloud agent, or local:<agent> through the Local Host
     Acp(cloud::AcpArgs),
-    /// Run the optional external acpc client
-    Acpc(acpc::Args),
     /// Point the client at a server with a key
     Init(cloud::InitArgs),
     /// Portal password to transcript key: sync sessions with the server, encrypted
@@ -188,7 +185,6 @@ async fn main() -> anyhow::Result<()> {
         Command::Run(run) => run,
         Command::Acp(args) => cloud::acp(args).await,
         Command::Init(args) => cloud::init(args).await,
-        Command::Acpc(args) => return acpc::run(args),
         Command::Login(args) => cloud::login(args).await,
         Command::Sync(args) => cloud::sync(args).await,
         Command::Host {

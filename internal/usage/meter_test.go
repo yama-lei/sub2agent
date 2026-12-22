@@ -157,3 +157,27 @@ func TestBackgroundUploadedTurnsAreNotCounted(t *testing.T) {
 		t.Fatal("Exclude accepted a file the meter has not read to the end")
 	}
 }
+
+func TestNativeAssistantUsageExcludesMountedHistory(t *testing.T) {
+	for _, agent := range []string{"pi", "omp"} {
+		home := t.TempDir()
+		dir := filepath.Join(home, "."+agent, "agent", "sessions", "--project--")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "session.jsonl")
+		line := `{"type":"message","message":{"role":"assistant","model":"test","usage":{"input":14,"output":8,"cacheRead":2,"cacheWrite":3}}}` + "\n"
+		if err := os.WriteFile(path, []byte(line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		meter := New(agent, home)
+		meter.Skip()
+		if err := os.WriteFile(path, []byte(line+line), 0600); err != nil {
+			t.Fatal(err)
+		}
+		records, _ := meter.Pass()
+		if len(records) != 1 || records[0] != (Record{Model: "test", Input: 14, Output: 8, CacheRead: 2, CacheWrite: 3}) {
+			t.Fatalf("%s: %+v", agent, records)
+		}
+	}
+}

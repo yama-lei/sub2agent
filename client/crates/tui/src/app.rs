@@ -144,6 +144,7 @@ pub struct App {
     pub command: AgentCommand,
     pub stage: Stage,
     pub since: Instant,
+    pub welcome_until: Option<Instant>,
     pub connection: Option<Arc<AgentConnection>>,
     pub session: Option<Session>,
     /// What [`App::begin`] is after.
@@ -254,6 +255,7 @@ impl App {
             command,
             stage: Stage::Connecting,
             since: now,
+            welcome_until: None,
             connection: None,
             session: None,
             start,
@@ -386,6 +388,7 @@ impl App {
             .filter(|at| *at > now);
         [
             self.busy().then(|| now + SPINNER_STEP),
+            self.welcome_until.filter(|at| *at > now),
             self.hint.as_ref().map(|hint| hint.until),
             guard,
         ]

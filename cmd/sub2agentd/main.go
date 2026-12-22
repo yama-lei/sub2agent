@@ -406,7 +406,7 @@ func runAccount(args []string) {
 	case "add":
 		fs := flag.NewFlagSet("account add", flag.ExitOnError)
 		cfgPath := fs.String("config", config.DefaultServerPath(), "path to config.toml")
-		agent := fs.String("agent", "", "agent name (claude|codex|gemini|pi|opencode|agy)")
+		agent := fs.String("agent", "", "agent name (claude|codex|gemini|pi|omp|opencode|agy)")
 		name := fs.String("name", "", "account label (required when adding)")
 		method := fs.String("method", "", "codex-apikey or claude-apikey (read the key from stdin)")
 		replace := fs.String("replace", "", "replace the API key of this account ID")

@@ -158,7 +158,17 @@ impl TranscriptMirror {
         }
     }
 
-    /// The local file of a session, or of a file nested below it.
+    /// Verify the recorded workspace before accepting an upload request.
+    pub fn matches_workspace(&self, agent: &str, id: &str, cwd: &Path) -> bool {
+        matches!(agent, "codex" | "pi" | "omp")
+            && self
+                .find(agent, id, "")
+                .ok()
+                .and_then(|(p, _)| native_header(&p, agent, cwd))
+                .as_deref()
+                == Some(id)
+    }
+
     pub fn native_path(&self, agent: &str, session_id: &str, subpath: &str) -> Result<PathBuf> {
         self.place(agent, session_id, subpath).map(|(_, dst)| dst)
     }
@@ -192,7 +202,14 @@ impl TranscriptMirror {
                     short(sub)
                 ));
             }
-            "codex" => self.home.join(".codex").join("sessions"),
+            "pi" | "omp" if sid.len() != 36 => self
+                .home
+                .join(".local/share/sub2agent/sessions")
+                .join(agent),
+            "pi" | "omp" if !sub.is_empty() => {
+                return refuse("unexpected nested transcript".into());
+            }
+            "codex" | "pi" | "omp" => history_root(&self.home, agent),
             _ => self
                 .home
                 .join(".local/share/sub2agent/sessions")
@@ -200,6 +217,28 @@ impl TranscriptMirror {
         };
         let dst = match agent {
             "codex" => self.codex_rollout(&root, sid),
+            "pi" | "omp" if sid.len() == 36 => {
+                let mut known = lock(&self.codex);
+                known
+                    .entry(sid.into())
+                    .or_insert_with(|| {
+                        history_files(&root, agent)
+                            .into_iter()
+                            .find(|p| native_header(p, agent, &self.cwd).as_deref() == Some(sid))
+                            .unwrap_or_else(|| {
+                                let folder = self
+                                    .cwd
+                                    .to_string_lossy()
+                                    .trim_start_matches('/')
+                                    .replace(['/', '\\', ':'], "-");
+                                root.join(format!("--{folder}--")).join(format!(
+                                    "{}_{sid}.jsonl",
+                                    chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S-%3fZ")
+                                ))
+                            })
+                    })
+                    .clone()
+            }
             _ if sub.is_empty() => root.join(format!("{sid}.jsonl")),
             _ => root.join(sid).join(sub),
         };
@@ -512,7 +551,7 @@ pub fn local_transcripts(
     cwd: &Path,
     limit: usize,
 ) -> Vec<TranscriptFile> {
-    if agent != "claude" || !home.is_absolute() {
+    if !matches!(agent, "claude" | "pi" | "omp" | "codex") || !home.is_absolute() {
         return Vec::new();
     }
     let dir = home
@@ -550,23 +589,31 @@ pub fn local_transcripts(
                 mtime: mtime.map_or(0, |d| d.as_secs() as i64),
             });
     };
-    for e in list(&dir) {
-        let Some(name) = e.name.to_str() else {
-            continue;
-        };
-        if e.kind == Kind::Dir {
-            let subs = dir.join(name).join("subagents");
-            // Not through a link: it may lead to another project's files.
-            if !matches!(locate(&subs, Last::Keep), Ok(l) if l.kind == Kind::Dir) {
+    if agent != "claude" {
+        for path in history_files(&history_root(home, agent), agent) {
+            if let Some(id) = native_header(&path, agent, cwd) {
+                add(&id, String::new(), &path);
+            }
+        }
+    } else {
+        for e in list(&dir) {
+            let Some(name) = e.name.to_str() else {
                 continue;
-            }
-            for s in list(&subs) {
-                if let Some(file) = s.name.to_str().filter(|n| n.ends_with(".jsonl")) {
-                    add(name, format!("subagents/{file}"), &subs.join(file));
+            };
+            if e.kind == Kind::Dir {
+                let subs = dir.join(name).join("subagents");
+                // Not through a link: it may lead to another project's files.
+                if !matches!(locate(&subs, Last::Keep), Ok(l) if l.kind == Kind::Dir) {
+                    continue;
                 }
+                for s in list(&subs) {
+                    if let Some(file) = s.name.to_str().filter(|n| n.ends_with(".jsonl")) {
+                        add(name, format!("subagents/{file}"), &subs.join(file));
+                    }
+                }
+            } else if let Some(sid) = name.strip_suffix(".jsonl") {
+                add(sid, String::new(), &dir.join(name));
             }
-        } else if let Some(sid) = name.strip_suffix(".jsonl") {
-            add(sid, String::new(), &dir.join(name));
         }
     }
     let mut sessions: Vec<_> = sessions.into_values().collect();
@@ -614,4 +661,90 @@ pub fn transcript_title(path: &Path, max: usize) -> Option<String> {
         }
         Some(text)
     })
+}
+
+/// Newer harnesses use the exact workspace spelling, including worktrees.
+pub fn project_key(agent: &str, cwd: &Path) -> String {
+    if agent == "claude" {
+        return claude_project_key(cwd);
+    }
+    hex(&Sha256::digest(cwd.as_os_str().as_encoded_bytes()))
+}
+
+fn history_root(home: &Path, agent: &str) -> PathBuf {
+    if agent == "codex" {
+        home.join(".codex/sessions")
+    } else {
+        home.join(format!(".{agent}/agent/sessions"))
+    }
+}
+
+fn history_files(root: &Path, agent: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![root.to_path_buf()];
+    let depth = if agent == "codex" { 3 } else { 1 };
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for d in dirs {
+            if let Ok(entries) = locate(&d, Last::Follow)
+                .and_then(|l| l.dir())
+                .and_then(|d| d.entries())
+            {
+                next.extend(
+                    entries
+                        .into_iter()
+                        .filter(|e| e.kind == Kind::Dir)
+                        .map(|e| d.join(e.name)),
+                );
+            }
+        }
+        dirs = next;
+    }
+    let mut files = Vec::new();
+    for d in dirs {
+        if let Ok(entries) = locate(&d, Last::Follow)
+            .and_then(|l| l.dir())
+            .and_then(|d| d.entries())
+        {
+            for e in entries {
+                let path = d.join(e.name);
+                if path.extension().is_some_and(|ext| ext == "jsonl")
+                    && path.symlink_metadata().is_ok_and(|m| m.is_file())
+                {
+                    files.push(path);
+                }
+            }
+        }
+    }
+    files
+}
+
+fn native_header(path: &Path, agent: &str, cwd: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let file = locate(path, Last::Keep).ok()?.open(Access::Read).ok()?;
+    let mut line = String::new();
+    let mut input = io::BufReader::new(file.take(1024 * 1024));
+    input.read_line(&mut line).ok()?;
+    let mut v: Value = serde_json::from_str(&line).ok()?;
+    if agent == "omp" && v["type"] == "title" {
+        line.clear();
+        input.read_line(&mut line).ok()?;
+        v = serde_json::from_str(&line).ok()?;
+    }
+    let meta = match (agent, text_kind(&v)) {
+        ("codex", "session_meta") => &v["payload"],
+        ("pi" | "omp", "session") => &v,
+        _ => return None,
+    };
+    let id = meta["id"].as_str()?;
+    if id.len() != 36
+        || meta["cwd"].as_str()? != cwd.to_str()?
+        || !valid_session_id(id)
+        || !path.file_stem()?.to_str()?.ends_with(id)
+    {
+        return None;
+    }
+    Some(id.into())
+}
+fn text_kind(v: &Value) -> &str {
+    v["type"].as_str().unwrap_or_default()
 }

@@ -21,9 +21,10 @@ sub-remote = { workspace = true }
 sub-render = { workspace = true }
 sub-tui = { workspace = true }
 sub-wire = { workspace = true }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-std"] }
-toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 # The tests drive the binary in a real PTY, which only Unix has.
 [target.'cfg(unix)'.dev-dependencies]
@@ -35,7 +36,7 @@ tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-rustls = { workspace = true }
 vt100 = { workspace = true }
 
-# Installed as sub-next until it replaces the Go client (dev-docs/plan-tui.md §7 T5).
+# The install and release targets expose this binary as sub and sub2agent.
 [[bin]]
 name = "sub-next"
 path = "src/main.rs"

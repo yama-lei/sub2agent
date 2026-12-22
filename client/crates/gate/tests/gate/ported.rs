@@ -476,3 +476,57 @@ fn test_local_transcripts_lists_recent_sessions_of_this_project() {
         "codex has no folder per project"
     );
 }
+
+#[test]
+fn native_edits_check_all_original_ranges_and_policy() {
+    for agent in ["pi", "omp"] {
+        let home = Home::new(&[(".ssh/id_ed25519", "private")]);
+        let rt = Runtime::new(
+            &home.ws,
+            Some(&home.path),
+            agent,
+            agent,
+            policy(Shell::Deny),
+        )
+        .unwrap();
+        run(&rt, "write", json!({"path":"a","content":"hello world"})).unwrap();
+        run(&rt,"edit",json!({"path":"a","edits":[{"oldText":"hello","newText":"world"},{"oldText":"world","newText":"hello"}]})).unwrap();
+        assert!(run(&rt,"edit",json!({"path":"a","edits":[{"oldText":"world","newText":"a"},{"oldText":"wor","newText":"b"}]})).is_err());
+        assert_eq!(
+            std::fs::read_to_string(home.ws.join("a")).unwrap(),
+            "world hello"
+        );
+        assert!(
+            run(
+                &rt,
+                "read",
+                json!({"path":home.path.join(".ssh/id_ed25519")})
+            )
+            .is_err()
+        );
+        assert!(run(&rt, "bash", json!({"command":"echo blocked"})).is_err());
+    }
+}
+
+#[test]
+fn native_history_stays_in_exact_workspace() {
+    let home = Home::new(&[]);
+    for agent in ["pi", "omp", "codex"] {
+        let mirror = TranscriptMirror::new(&home.path, &home.ws, agent);
+        let path = mirror.native_path(agent, SID, "").unwrap();
+        let mut meta = json!({"type":"session","id":SID,"cwd":home.ws});
+        if agent == "codex" {
+            meta = json!({"type":"session_meta","payload":meta});
+        }
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let prefix = if agent == "omp" {
+            "{\"type\":\"title\",\"title\":\"demo\"}\n"
+        } else {
+            ""
+        };
+        std::fs::write(&path, format!("{prefix}{meta}\n")).unwrap();
+        assert_eq!(local_transcripts(&home.path, agent, &home.ws, 10).len(), 1);
+        assert!(local_transcripts(&home.path, agent, &home.ws.join("nested"), 10).is_empty());
+        assert!(!mirror.matches_workspace(agent, SID, &home.ws.join("nested")));
+    }
+}

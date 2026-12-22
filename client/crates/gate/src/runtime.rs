@@ -185,6 +185,44 @@ impl Runtime {
         });
         let gate = &self.gate;
         let text = match call.name.as_str() {
+            "read" => {
+                return files::read(
+                    gate,
+                    args.need("path")?,
+                    args.int("offset"),
+                    args.int("limit"),
+                    cancel,
+                );
+            }
+            "write" => files::write(gate, args.need("path")?, args.need("content")?),
+            "edit" => files::edit_many(
+                gate,
+                args.need("path")?,
+                args.0
+                    .get("edits")
+                    .and_then(Value::as_array)
+                    .ok_or("edits must be an array")?,
+            ),
+            "find" => search::glob(gate, args.opt("path")?, args.need("pattern")?, cancel),
+            "ls" => search::list_dir(gate, args.opt("path")?),
+            "grep" => search::grep(
+                gate,
+                args.opt("path")?,
+                args.need("pattern")?,
+                args.opt("glob")?,
+                cancel,
+            ),
+            "bash" => {
+                let mut shell = args;
+                if let Some(timeout) = shell.0.get("timeout") {
+                    let secs = timeout
+                        .as_u64()
+                        .filter(|v| *v > 0 && *v <= 2147483)
+                        .ok_or("invalid timeout in seconds")?;
+                    shell.0.insert("timeout".into(), json!(secs * 1000));
+                }
+                self.shell("bash", &shell, cancel)
+            }
             "Read" | "read_file" => {
                 return files::read(
                     gate,
@@ -263,6 +301,59 @@ impl Runtime {
             json!({"type": "integer"}),
             json!({"type": "boolean"}),
         );
+        if matches!(self.profile.as_str(), "pi" | "omp") {
+            return vec![
+                def(
+                    "read",
+                    "Read a local file or image.",
+                    json!({"path":s,"offset":i,"limit":i}),
+                    &["path"],
+                    read_only(),
+                ),
+                def(
+                    "write",
+                    "Write a local file.",
+                    json!({"path":s,"content":s}),
+                    &["path", "content"],
+                    None,
+                ),
+                def(
+                    "edit",
+                    "Apply unique non-overlapping replacements to the original file.",
+                    json!({"path":s,"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"oldText":s,"newText":s},"required":["oldText","newText"]}}}),
+                    &["path", "edits"],
+                    None,
+                ),
+                def(
+                    "bash",
+                    "Run a local command. Timeout in seconds.",
+                    json!({"command":s,"timeout":i}),
+                    &["command"],
+                    None,
+                ),
+                def(
+                    "grep",
+                    "Search local files.",
+                    json!({"pattern":s,"path":s,"glob":s}),
+                    &["pattern"],
+                    read_only(),
+                ),
+                def(
+                    "find",
+                    "Find local files by glob.",
+                    json!({"pattern":s,"path":s}),
+                    &["pattern"],
+                    read_only(),
+                ),
+                def(
+                    "ls",
+                    "List a local directory.",
+                    json!({"path":s}),
+                    &[],
+                    read_only(),
+                ),
+            ];
+        }
         if self.profile == "codex" {
             return vec![
                 def(

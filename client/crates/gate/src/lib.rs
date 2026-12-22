@@ -35,7 +35,8 @@ pub use sanitize::{MAX_TOOL_NAME_LEN, sanitize_tool_name};
 pub use sync::{ProjectSync, SyncBundle, SyncFile, SyncSkill, collect_project_sync};
 pub use transcript::{
     MAX_MANIFEST_FILES, TranscriptAppend, TranscriptError, TranscriptFile, TranscriptMirror,
-    TranscriptNeed, TranscriptUpload, claude_project_key, local_transcripts, transcript_title,
+    TranscriptNeed, TranscriptUpload, claude_project_key, local_transcripts, project_key,
+    transcript_title,
 };
 pub use winpath::refuse_windows_path;
 

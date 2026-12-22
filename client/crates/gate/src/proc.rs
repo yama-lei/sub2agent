@@ -67,15 +67,19 @@ impl Group {
         match waitid(WaitId::Pid(pid), how) {
             Ok(None) | Err(rustix::io::Errno::INTR) => None,
             Err(e) => Some(Err(e.to_string())),
-            Ok(Some(st)) => Some(match (st.exit_status(), st.terminating_signal()) {
-                (Some(0), _) => Ok(()),
-                (Some(n), _) => Err(format!("exit status {n}")),
-                (_, Some(s)) => {
-                    let core = if st.dumped() { " (core dumped)" } else { "" };
-                    Err(format!("signal: {}{core}", signal_name(s)))
-                }
-                _ => return None,
-            }),
+            // Darwin gives all 32 bits here, where a shell and every other
+            // way to wait see the low eight.
+            Ok(Some(st)) => Some(
+                match (st.exit_status().map(|n| n & 0xff), st.terminating_signal()) {
+                    (Some(0), _) => Ok(()),
+                    (Some(n), _) => Err(format!("exit status {n}")),
+                    (_, Some(s)) => {
+                        let core = if st.dumped() { " (core dumped)" } else { "" };
+                        Err(format!("signal: {}{core}", signal_name(s)))
+                    }
+                    _ => return None,
+                },
+            ),
         }
     }
 

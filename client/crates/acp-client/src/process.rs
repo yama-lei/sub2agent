@@ -104,7 +104,7 @@ pub(crate) fn spawn_agent(spec: &AgentCommand) -> std::io::Result<SpawnedAgent> 
     #[allow(unsafe_code)] // async-signal-safe calls only
     unsafe {
         command.pre_exec(|| {
-            // Do not outlive acpc if it is killed without running destructors.
+            // Do not outlive the parent process if it is killed without running destructors.
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
@@ -233,7 +233,7 @@ fn signal_group(pgid: i32, signal: Signal) -> bool {
             Signal::Term => libc::SIGTERM,
             Signal::Kill => libc::SIGKILL,
         };
-        // SAFETY: `pgid` is positive and names the group acpc created for
+        // SAFETY: `pgid` is positive and names the group created for
         // the agent; a negative pid addresses the whole group.
         #[allow(unsafe_code)]
         unsafe {

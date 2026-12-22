@@ -47,7 +47,14 @@ impl Tools {
             add_dirs: config.policy.add_dirs.clone(),
         };
         let home = options.home.as_deref();
-        let profile = &config.tools.profile;
+        let profile = match (
+            options.size,
+            options.agent.as_str(),
+            config.tools.profile.as_str(),
+        ) {
+            (None, "pi" | "omp", "auto" | "") => options.agent.as_str(),
+            (_, _, profile) => profile,
+        };
         let runtime = Runtime::new(&options.cwd, home, &options.agent, profile, policy)
             .map_err(|e| Error::Setup(e.to_string()))?;
         Ok(Tools {

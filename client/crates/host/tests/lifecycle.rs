@@ -335,6 +335,22 @@ fn host_restart_marks_the_task_interrupted_and_never_reruns_it() {
 }
 
 #[test]
+fn shutdown_does_not_wait_for_an_idle_terminal_to_disconnect() {
+    let (f, r) = host_with(fast());
+    let mut idle = terminal(&f);
+    let id = idle.new_session(&f.ws);
+    assert_eq!(idle.prompt(&id, "first"), "end_turn");
+    r.stop.stop();
+    let deadline = Instant::now() + STEP;
+    while !r.finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let finished = r.finished();
+    drop(idle);
+    assert!(finished, "Host shutdown blocked on an idle socket read");
+}
+
+#[test]
 fn stop_acknowledgement_survives_the_host_closing_its_socket() {
     let f = Fixture::new();
     let r = Running::start(&f.paths, "1.0", f.mock_config(echo()), fast());

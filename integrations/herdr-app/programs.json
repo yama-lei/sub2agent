@@ -1,0 +1,17 @@
+{
+  "programs": {
+    "sub2agent": {
+      "name": "sub2agent",
+      "tile": "#245B61",
+      "color": "#FFFFFF",
+      "match": [
+        "sub",
+        "sub-next"
+      ],
+      "run": [
+        "sub"
+      ],
+      "icon": "icons/sub2agent-shades.svg"
+    }
+  }
+}

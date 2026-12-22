@@ -315,9 +315,7 @@ func TestConfigWithoutHomeIsNotReadFromTheCurrentDirectory(t *testing.T) {
 	}
 }
 
-// The Rust client will keep its settings in [tui] (dev-docs/plan-tui.md §7
-// T5); the last Go client must still load such a file, and an update by Go
-// must keep that table as it was.
+// The Go reference peer must preserve Rust TUI settings on update.
 func TestTUITableFromTheRustClientLoadsAndSurvivesAnUpdate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "server = \"wss://example.test/v1/session\"\n\n[tui]\ntheme = \"dark\"\nwidth = 100\n\n[tui.keys]\nsend = \"enter\"\n"

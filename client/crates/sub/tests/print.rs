@@ -16,12 +16,12 @@ fn mock_agent() -> PathBuf {
         .get_or_init(|| {
             let sub = Path::new(env!("CARGO_BIN_EXE_sub-next"));
             let mut cargo = Command::new(env!("CARGO"));
-            cargo.args(["build", "--quiet", "-p", "acpc-mock-agent"]);
+            cargo.args(["build", "--quiet", "-p", "sub-mock-agent"]);
             if sub.parent().is_some_and(|dir| dir.ends_with("release")) {
                 cargo.arg("--release");
             }
             assert!(cargo.status().expect("cargo").success());
-            sub.with_file_name("acpc-mock-agent")
+            sub.with_file_name("sub-mock-agent")
         })
         .clone()
 }

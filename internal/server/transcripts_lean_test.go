@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yama-lei/sub2agent/internal/client"
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/proto"
-	"github.com/yama-lei/sub2agent/internal/tools"
+	client "github.com/yama-lei/sub2agent/internal/testsupport/peer"
+	"github.com/yama-lei/sub2agent/internal/testsupport/tools"
 )
 
 const sidB = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"

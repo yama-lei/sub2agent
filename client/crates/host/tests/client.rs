@@ -123,3 +123,41 @@ fn clients_in_the_same_process_do_not_share_a_detach_operation() {
         assert_eq!(owner.status(&id).unwrap()["attachments"], 1);
     }
 }
+
+/// A Host of another version refuses and closes at once. On macOS that made
+/// the client fail with "Invalid argument" instead of naming the version, so
+/// an upgrade never told the user to stop the old Host.
+#[test]
+fn refusal_from_a_closing_host_still_names_its_version() {
+    use std::io::{BufRead, BufReader};
+    use sub_host::ipc::{self, HelloReply, IpcError};
+
+    const TRIES: usize = 20;
+    let fx = Fixture::new();
+    let listener = ipc::listen(&fx.paths).unwrap();
+    let host = std::thread::spawn(move || {
+        for _ in 0..TRIES {
+            let socket = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            let reply = HelloReply {
+                proto: ipc::PROTOCOL_VERSION,
+                version: "0.1.1".into(),
+                error: "version mismatch".into(),
+                ..HelloReply::default()
+            };
+            ipc::write_json(&socket, &reply).unwrap();
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    for _ in 0..TRIES {
+        match ipc::connect(&fx.paths, "0.2.0", "local:mock", None) {
+            Err(IpcError::Version { running, mine }) => {
+                assert_eq!((running.as_str(), mine.as_str()), ("0.1.1", "0.2.0"));
+            }
+            Err(e) => panic!("wrong error: {e}"),
+            Ok(_) => panic!("connected to a Host of another version"),
+        }
+    }
+    host.join().unwrap();
+}

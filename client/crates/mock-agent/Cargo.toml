@@ -1,12 +1,12 @@
 [package]
-name = "acpc-mock-agent"
+name = "sub-mock-agent"
 version.workspace = true
 edition.workspace = true
 license = "MIT"
 publish = false
 
 [[bin]]
-name = "acpc-mock-agent"
+name = "sub-mock-agent"
 path = "src/main.rs"
 
 [lints]

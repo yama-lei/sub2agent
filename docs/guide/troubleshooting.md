@@ -39,8 +39,6 @@
 
 运行 `sub host status` 查看进程。先在原版本中结束任务并退出所有已连接的会话，再用 `sub host stop` 停止旧 Host，重新打开 `sub`。有任务或客户端仍在使用 Host 时，停止请求会被拒绝。
 
-从源码构建时，`make build-client` 默认生成 Rust 客户端。需要回退时，`make build-client CLIENT=go` 可以生成旧版 Go 客户端。该回退版本能保留 `[tui]` 设置，更早的发行版可能拒绝该配置。
-
 ## Bubblewrap 探测失败
 
 确保安装了 Bubblewrap，`[sandbox].bwrap_path` 指向可执行文件，并且宿主机允许创建用户命名空间。在 AppArmor 限制用户命名空间的 Ubuntu 主机上，可为 Bubblewrap 加载仓库提供的 [AppArmor 配置](https://github.com/yama-lei/sub2agent/blob/main/deploy/apparmor/bwrap)，然后重启服务检查启动日志。

@@ -20,16 +20,18 @@ type CodexBridge struct {
 	// dev-docs/spec.md §13.2): threads use the session's cwd and the
 	// user's codex sandbox settings, and earlier threads can be loaded.
 	// Unset (the server): every thread is pinned to ShadowDir, read-only.
+	History  bool
 	Local    bool
 	ToAgent  func([]byte) // one app-server message
 	ToClient func([]byte) // one ACP message
 
-	mu      sync.Mutex
-	nextID  int64
-	pending map[int64]func(*Msg)  // app-server request id -> handler of its response
-	turns   map[string]*codexTurn // thread id -> running turn
-	asks    map[string]func(*Msg) // our editor request id -> handler of its answer
-	always  map[string]bool       // thread id + "\x00" + tool: allowed for the thread
+	settings map[string]*codexSettings
+	mu       sync.Mutex
+	nextID   int64
+	pending  map[int64]func(*Msg)  // app-server request id -> handler of its response
+	turns    map[string]*codexTurn // thread id -> running turn
+	asks     map[string]func(*Msg) // our editor request id -> handler of its answer
+	always   map[string]bool       // thread id + "\x00" + tool: allowed for the thread
 }
 
 type codexTurn struct {
@@ -41,6 +43,7 @@ type codexTurn struct {
 
 func (b *CodexBridge) init() {
 	if b.pending == nil {
+		b.settings = map[string]*codexSettings{}
 		b.pending = map[int64]func(*Msg){}
 		b.turns = map[string]*codexTurn{}
 		b.asks = map[string]func(*Msg){}
@@ -93,7 +96,7 @@ func (b *CodexBridge) FromClient(raw []byte) {
 	case "initialize":
 		b.call("initialize", map[string]any{
 			"clientInfo":   map[string]string{"name": "sub2agent", "title": "sub2agent", "version": b.Version},
-			"capabilities": map[string]any{"experimentalApi": false},
+			"capabilities": map[string]any{"experimentalApi": true},
 		}, func(r *Msg) {
 			if r.Error != nil {
 				fail(r.Error)
@@ -103,7 +106,7 @@ func (b *CodexBridge) FromClient(raw []byte) {
 			b.reply(Response(m.ID, map[string]any{
 				"protocolVersion": 1,
 				"agentCapabilities": map[string]any{
-					"loadSession":        b.Local, // on the server each connection has a fresh home: no earlier threads
+					"loadSession":        b.Local || b.History,
 					"promptCapabilities": map[string]bool{"image": true, "audio": false, "embeddedContext": true},
 				},
 				"agentInfo":   map[string]string{"name": "codex (sub2agent)", "version": b.Version},
@@ -134,6 +137,7 @@ func (b *CodexBridge) FromClient(raw []byte) {
 				return
 			}
 			b.reply(Response(m.ID, map[string]any{"sessionId": res.Thread.ID}))
+			b.setup(res.Thread.ID, r.Result)
 		})
 	case "session/load", "session/resume":
 		if p.SessionID == "" {
@@ -154,8 +158,23 @@ func (b *CodexBridge) FromClient(raw []byte) {
 				fail(r.Error)
 				return
 			}
+			b.replay(p.SessionID, r.Result)
 			b.reply(Response(m.ID, map[string]any{}))
+			b.setup(p.SessionID, r.Result)
 		})
+	case "session/set_config_option":
+		var option struct{ ConfigID, Value string }
+		_ = json.Unmarshal(m.Params, &option)
+		b.mu.Lock()
+		cfg := b.settings[p.SessionID]
+		if cfg == nil || b.turns[p.SessionID] != nil || !cfg.set(option.ConfigID, option.Value) {
+			b.mu.Unlock()
+			fail(&RPCError{Code: CodeInvalidParams, Message: "invalid option or busy session"})
+			return
+		}
+		options := cfg.options()
+		b.mu.Unlock()
+		b.reply(Response(m.ID, map[string]any{"configOptions": options}))
 	case "session/prompt":
 		input := codexInput(p.Prompt)
 		if len(input) == 0 {
@@ -169,10 +188,77 @@ func (b *CodexBridge) FromClient(raw []byte) {
 			fail(&RPCError{Code: CodeInvalidRequest, Message: "a prompt is already running in this session"})
 			return
 		}
+		method := "turn/start"
+		params := map[string]any{"threadId": p.SessionID, "input": input}
+		cfg := b.settings[p.SessionID]
+		if len(p.Prompt) == 1 && input[0]["type"] == "text" {
+			line, _ := input[0]["text"].(string)
+			cmd, args, _ := strings.Cut(strings.TrimSpace(line), " ")
+			switch cmd {
+			case "/compact":
+				if args != "" {
+					b.mu.Unlock()
+					fail(&RPCError{Code: CodeInvalidParams, Message: "compact takes no arguments"})
+					return
+				}
+				method = "thread/compact/start"
+				delete(params, "input")
+			case "/plan":
+				if cfg == nil || cfg.Model == "" {
+					b.mu.Unlock()
+					fail(&RPCError{Code: CodeInvalidParams, Message: "Plan unavailable"})
+					return
+				}
+				cfg.Plan = args != "off"
+				options := cfg.options()
+				b.mu.Unlock()
+				b.update(p.SessionID, map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
+				if args == "" || args == "off" {
+					b.reply(Response(m.ID, map[string]string{"stopReason": "end_turn"}))
+					return
+				}
+				input[0]["text"] = args
+				b.mu.Lock()
+				if b.turns[p.SessionID] != nil {
+					b.mu.Unlock()
+					fail(&RPCError{Code: CodeInvalidRequest, Message: "busy session"})
+					return
+				}
+			case "/review":
+				method = "review/start"
+				delete(params, "input")
+				params["delivery"] = "inline"
+				target := map[string]string{"type": "custom", "instructions": "Review the current uncommitted changes on the user's machine using only the remote MCP tools. Do not inspect the shadow directory. " + args}
+				if b.Local && args == "" {
+					target = map[string]string{"type": "uncommittedChanges"}
+				}
+				params["target"] = target
+			case "/init":
+				input[0]["text"] = "Inspect the user's project and create AGENTS.md with build and test instructions. If it exists, propose changes and wait for confirmation before editing."
+			case "/skills", "/mcp":
+				if cmd == "/skills" && args != "" {
+					name, body, _ := strings.Cut(args, " ")
+					if cfg == nil || cfg.skills[name] == "" {
+						b.mu.Unlock()
+						fail(&RPCError{Code: CodeInvalidParams, Message: "select a listed skill"})
+						return
+					}
+					input[0]["text"] = "$" + name + " " + body
+					params["input"] = append(input, map[string]any{"type": "skill", "name": name, "path": cfg.skills[name]})
+				} else {
+					b.mu.Unlock()
+					b.catalog(m.ID, p.SessionID, cmd == "/skills")
+					return
+				}
+			}
+		}
+		if method == "turn/start" && cfg != nil && cfg.Model != "" {
+			params["collaborationMode"] = map[string]any{"mode": cfg.mode(), "settings": map[string]any{"model": cfg.Model, "reasoning_effort": cfg.ReasoningEffort, "developer_instructions": nil}}
+		}
 		t := &codexTurn{promptID: m.ID, messages: make(map[string]*strings.Builder)}
 		b.turns[p.SessionID] = t
 		b.mu.Unlock()
-		b.call("turn/start", map[string]any{"threadId": p.SessionID, "input": input}, func(r *Msg) {
+		b.call(method, params, func(r *Msg) {
 			var res struct {
 				Turn struct {
 					ID string `json:"id"`
@@ -188,6 +274,10 @@ func (b *CodexBridge) FromClient(raw []byte) {
 				delete(b.turns, p.SessionID)
 				b.mu.Unlock()
 				fail(r.Error)
+				return
+			}
+			if t.turnID != "" {
+				b.mu.Unlock()
 				return
 			}
 			t.turnID = res.Turn.ID
@@ -311,6 +401,10 @@ func (b *CodexBridge) FromAgent(raw []byte) {
 			h(m)
 		}
 	case m.IsRequest():
+		if m.Method == "item/tool/requestUserInput" {
+			b.questions(m)
+			return
+		}
 		if m.Method == "mcpServer/elicitation/request" && b.askRemoteApproval(m) {
 			return
 		}
@@ -561,13 +655,37 @@ func (b *CodexBridge) notification(m *Msg) {
 		}
 	}
 	switch m.Method {
+	case "turn/started":
+		b.mu.Lock()
+		t := b.turns[p.ThreadID]
+		interrupt := false
+		if t != nil && t.turnID == "" && p.Turn.ID != "" {
+			t.turnID = p.Turn.ID
+			interrupt = t.cancel
+		}
+		b.mu.Unlock()
+		if interrupt {
+			b.call("turn/interrupt", map[string]string{"threadId": p.ThreadID, "turnId": p.Turn.ID}, func(*Msg) {})
+		}
+	case "thread/tokenUsage/updated":
+		var u struct {
+			TokenUsage struct {
+				Last               struct{ TotalTokens int64 }
+				ModelContextWindow int64
+			}
+		}
+		if json.Unmarshal(m.Params, &u) == nil && u.TokenUsage.ModelContextWindow > 0 && u.TokenUsage.Last.TotalTokens >= 0 {
+			b.update(p.ThreadID, map[string]any{"sessionUpdate": "usage_update", "used": u.TokenUsage.Last.TotalTokens, "size": u.TokenUsage.ModelContextWindow})
+		}
 	case "item/agentMessage/delta":
 		emit(b.messageChunk(p.ThreadID, p.TurnID, p.ItemID, p.Delta, false))
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		b.update(p.ThreadID, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]string{"type": "text", "text": p.Delta}})
 	case "item/started", "item/completed":
 		done := m.Method == "item/completed"
-		if done && p.Item.Type == "agentMessage" {
+		if done && p.Item.Type == "exitedReviewMode" {
+			emit(p.Item.Review)
+		} else if done && p.Item.Type == "agentMessage" {
 			emit(b.messageChunk(p.ThreadID, p.TurnID, p.Item.ID, p.Item.Text, true))
 		} else if u := codexToolUpdate(p.Item, done); u != nil {
 			b.update(p.ThreadID, u)
@@ -614,6 +732,9 @@ func (b *CodexBridge) notification(m *Msg) {
 }
 
 type codexItem struct {
+	Review    string          `json:"review"`
+	Output    string          `json:"aggregatedOutput"`
+	Changes   json.RawMessage `json:"changes"`
 	Text      string          `json:"text"`
 	Type      string          `json:"type"`
 	ID        string          `json:"id"`
@@ -647,6 +768,8 @@ func codexToolUpdate(it codexItem, done bool) map[string]any {
 		title, kind, input = "Web search: "+it.Query, "fetch", map[string]string{"query": it.Query}
 	case "commandExecution":
 		title, kind, input = it.Command, "execute", map[string]string{"command": it.Command}
+	case "contextCompaction":
+		title, kind = "Compress context", "other"
 	case "fileChange":
 		title, kind = "Edit files", "edit"
 	default:
@@ -668,6 +791,10 @@ func codexToolUpdate(it codexItem, done bool) map[string]any {
 		u["rawOutput"] = it.Result
 	} else if len(it.Error) > 0 && string(it.Error) != "null" {
 		u["rawOutput"] = it.Error
+	} else if it.Output != "" {
+		u["rawOutput"] = it.Output
+	} else if len(it.Changes) > 0 {
+		u["rawOutput"] = it.Changes
 	}
 	return u
 }

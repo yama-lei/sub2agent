@@ -102,6 +102,21 @@ fn quit_while_running(app: &mut App) {
     app.see("Continue in background");
 }
 
+/// Sends the running turn to the background. "Working" shows before the
+/// Host has confirmed the turn, and until then the interface refuses.
+fn background(app: &mut App) {
+    app.see("for shortcuts");
+    for _ in 0..5 {
+        // Not `send`: the refusal hides the hint that it waits for.
+        app.keys("/bg\r");
+        std::thread::sleep(Duration::from_millis(300));
+        if !app.text().contains("has not confirmed this turn") {
+            return;
+        }
+    }
+    panic!("the Host never confirmed the turn:\n{}", app.text());
+}
+
 /// Picks the answer at `at` in the exit dialog.
 fn pick(app: &mut App, at: usize) {
     app.keys(&crate::DOWN.repeat(at));
@@ -204,6 +219,13 @@ fn exit_dialog_end_of_turn_does_not_need_an_extra_key() {
 /// Two independently managed agents, both using the same local directory.
 fn managed(dir: tempfile::TempDir, args: &[&str]) -> App {
     let (setup, _) = setup(dir.path());
+    // Speaks first, which shows that the Host has confirmed the turn, and then
+    // runs long enough to get through the pickers on a slow machine.
+    let mut script = scenario();
+    script["turns"][0]["steps"] = json!([
+        {"text": "Slow work began. "}, {"sleep_ms": 8000}, {"text": "Slow work done"}
+    ]);
+    std::fs::write(dir.path().join("host-scenario.json"), script.to_string()).expect("scenario");
     let other = dir.path().join("other.json");
     let script = json!({"turns":[{"match":"","steps":[{"text":"Second answered"}]}]});
     std::fs::write(&other, script.to_string()).expect("second script");
@@ -225,7 +247,7 @@ fn managed(dir: tempfile::TempDir, args: &[&str]) -> App {
     .expect("config");
     writeln!(
         cfg,
-        "\n[[local.agents]]\nid = \"broken\"\nname = \"Broken\"\ncommand = [\"/bin/false\"]"
+        "\n[[local.agents]]\nid = \"broken\"\nname = \"Broken\"\ncommand = [\"sh\", \"-c\", \"exit 1\"]"
     )
     .expect("config");
     setup.args(args).start_bare(dir)
@@ -239,7 +261,7 @@ fn switching_agents_keeps_the_old_task_and_reattaches_without_a_duplicate_prompt
     );
     app.see("Mock Fast");
     app.send("slow job");
-    app.see("Working");
+    app.see("Slow work began");
     app.send("/agent");
     app.see("Second");
     app.keys("Second\r");
@@ -308,7 +330,7 @@ fn bg_returns_to_agent_picker_and_alt_s_joins_live_work() {
     app.see("Mock Fast");
     app.send("slow job");
     app.see("Working");
-    app.send("/bg");
+    background(&mut app);
     app.see("Second");
     app.keys("\x1bs");
     app.see("Resume a conversation");
@@ -606,7 +628,7 @@ fn agent_picker_reports_running_turns_and_reopens_the_same_session() {
     app.see("Mock Fast");
     app.send("slow job");
     app.see("Working");
-    app.send("/bg");
+    background(&mut app);
     app.see("1 running");
     app.keys("\x1bs");
     app.see("local:mock");

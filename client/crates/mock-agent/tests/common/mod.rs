@@ -1,4 +1,4 @@
-//! Spawns the built `acpc-mock-agent` and drives it with the SDK's client
+//! Spawns the built `sub-mock-agent` and drives it with the SDK's client
 //! role over the child's stdio.
 
 #![allow(dead_code)]
@@ -70,16 +70,16 @@ impl MockAgent {
     }
 
     pub fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_acpc-mock-agent"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sub-mock-agent"));
         command
-            .env("ACPC_MOCK_STATE", self.state.path())
-            .env_remove("ACPC_MOCK_SCENARIO")
-            .env_remove("ACPC_MOCK_TRACE")
+            .env("SUB_MOCK_STATE", self.state.path())
+            .env_remove("SUB_MOCK_SCENARIO")
+            .env_remove("SUB_MOCK_TRACE")
             .current_dir(self.cwd.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
-        if std::env::var_os("ACPC_MOCK_TEST_STDERR").is_none() {
+        if std::env::var_os("SUB_MOCK_TEST_STDERR").is_none() {
             command.stderr(Stdio::null());
         }
         if let Some(path) = &self.scenario {

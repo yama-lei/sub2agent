@@ -260,6 +260,11 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 			return err
 		}
 
+	case "omp":
+		dst := filepath.Join(accountHome, ".omp", "agent")
+		if err := os.MkdirAll(dst, 0700); err != nil {
+			return err
+		}
 	case "pi":
 		dst := filepath.Join(accountHome, ".pi", "agent")
 		_ = os.MkdirAll(dst, 0o700)

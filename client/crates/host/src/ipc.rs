@@ -1,5 +1,4 @@
-//! The Host's local socket (spec §13.2): a hello line, then ACP. The wire
-//! is that of the Go client, so either can talk to the other's Host.
+//! The Host’s local socket (spec §13.2) carries a hello line followed by ACP.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
@@ -255,9 +254,10 @@ pub fn dial(paths: &Paths, mut hello: Hello, timeout: Duration) -> Result<Connec
         .ok()
         .filter(|r| r.proto != 0)
         .ok_or_else(|| IpcError::Other("Local Host sent a bad hello".into()))?;
-    // Only ACP keeps using the connection. A ping or stop peer can close
-    // immediately after its reply, before another setsockopt can succeed.
-    if hello.op == "acp" {
+    // Only an accepted ACP connection stays in use. After any other reply,
+    // a refusal included, the Host closes at once, and macOS then fails
+    // setsockopt with EINVAL, which would hide the reply.
+    if hello.op == "acp" && reply.ok {
         socket.set_read_timeout(None)?;
         socket.set_write_timeout(None)?;
     }

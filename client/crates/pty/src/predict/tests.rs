@@ -1,4 +1,4 @@
-//! Ported from internal/client/predict_test.go, with the names kept.
+//! Ported from internal/testsupport/peer/predict_test.go, with the names kept.
 
 use super::*;
 

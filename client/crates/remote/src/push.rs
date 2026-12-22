@@ -14,8 +14,8 @@ use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sub_gate::{
-    MAX_MANIFEST_FILES, TranscriptError, TranscriptMirror, TranscriptNeed, claude_project_key,
-    local_transcripts, transcript_title,
+    MAX_MANIFEST_FILES, TranscriptError, TranscriptMirror, TranscriptNeed, local_transcripts,
+    project_key, transcript_title,
 };
 use sub_wire::config::ClientConfig;
 use sub_wire::proto::{
@@ -26,7 +26,6 @@ use sub_wire::{Base64, Secret};
 
 use crate::account::{NO_TOKEN, call, secret_url};
 
-const AGENT: &str = "claude";
 const TITLE_CHARS: usize = 60;
 
 /// What a diverged file is skipped with; the Go client's words.
@@ -48,6 +47,7 @@ pub struct PushSession {
 /// Uploads one project's local transcripts.
 #[derive(Clone)]
 pub struct Pusher {
+    pub agent: String,
     server: String,
     token: Secret,
     key: Secret,
@@ -67,6 +67,7 @@ impl Pusher {
             return Err("no transcript key: run `sub login` first".into());
         }
         Ok(Pusher {
+            agent: "claude".into(),
             server: config.server.clone(),
             token: config.token.clone(),
             key: config.transcript.key.clone(),
@@ -83,11 +84,11 @@ impl Pusher {
     }
 
     fn mirror(&self) -> TranscriptMirror {
-        TranscriptMirror::new(&self.home(), &self.cwd, AGENT)
+        TranscriptMirror::new(&self.home(), &self.cwd, &self.agent)
     }
 
     fn project(&self) -> String {
-        claude_project_key(&self.cwd)
+        project_key(&self.agent, &self.cwd)
     }
 
     /// The project's local sessions the archive has less of, most recent
@@ -105,7 +106,7 @@ impl Pusher {
             .collect();
         let request = TranscriptsPlanRequest {
             key: self.key.clone(),
-            agent: AGENT.into(),
+            agent: self.agent.clone(),
             project: self.project(),
             files,
         };
@@ -120,7 +121,7 @@ impl Pusher {
                 Some(at) => at,
                 None => {
                     let title = mirror
-                        .native_path(AGENT, &need.session_id, "")
+                        .native_path(&self.agent, &need.session_id, "")
                         .ok()
                         .and_then(|path| transcript_title(&path, TITLE_CHARS));
                     sessions.push(PushSession {
@@ -146,10 +147,10 @@ impl Pusher {
     /// half-written last line is not news. Blocks.
     fn local_files(&self) -> Vec<proto::TranscriptFile> {
         let mirror = self.mirror();
-        local_transcripts(&self.home(), AGENT, &self.cwd, MAX_MANIFEST_FILES)
+        local_transcripts(&self.home(), &self.agent, &self.cwd, MAX_MANIFEST_FILES)
             .into_iter()
             .map(|f| {
-                let size = match mirror.native_path(AGENT, &f.session_id, &f.subpath) {
+                let size = match mirror.native_path(&self.agent, &f.session_id, &f.subpath) {
                     Ok(path) => complete_len(&path, f.size),
                     Err(_) => f.size,
                 };
@@ -223,7 +224,7 @@ impl Pusher {
         let gz = gz.finish().map_err(|e| e.to_string())?;
         let request = TranscriptsAppendRequest {
             key: self.key.clone(),
-            agent: AGENT.into(),
+            agent: self.agent.clone(),
             project: self.project(),
             session_id: need.session_id.clone(),
             subpath: need.subpath.clone(),
@@ -325,6 +326,8 @@ mod tests {
     fn a_project_folder_is_named_as_go_names_it() {
         let cwd = std::env::current_dir().unwrap();
         assert_eq!(absolute(Path::new("a/../b/./c")).unwrap(), cwd.join("b/c"));
-        assert_eq!(absolute(Path::new("/x/y/..")).unwrap(), PathBuf::from("/x"));
+        // On Windows a path without a drive is on the current one.
+        let root = cwd.ancestors().last().unwrap();
+        assert_eq!(absolute(Path::new("/x/y/..")).unwrap(), root.join("x"));
     }
 }

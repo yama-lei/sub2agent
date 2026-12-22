@@ -17,7 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// buildClient builds the real client for this machine into dir, named as
+// buildClient stages the Rust client for this machine into dir, named as
 // the install script asks for it.
 func buildClient(t *testing.T, dir string) string {
 	t.Helper()
@@ -30,22 +30,17 @@ func buildClient(t *testing.T, dir string) string {
 		}
 	}
 	name := "sub2agent-" + runtime.GOOS + "-" + runtime.GOARCH
-	// SUB2AGENT_INSTALL_CLIENT: a client already built, such as the Rust
-	// one `make clients CLIENT=rust` made, to check it installs the same.
-	if prebuilt := os.Getenv("SUB2AGENT_INSTALL_CLIENT"); prebuilt != "" {
-		b, err := os.ReadFile(prebuilt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return name
+
+	prebuilt := os.Getenv("SUB2AGENT_INSTALL_CLIENT")
+	if prebuilt == "" {
+		t.Skip("run make test or supply SUB2AGENT_INSTALL_CLIENT to test a Rust build")
 	}
-	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), "../../cmd/sub2agent")
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build client: %v\n%s", err, out)
+	b, err := os.ReadFile(prebuilt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), b, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	return name
 }
@@ -246,8 +241,7 @@ func TestPublicURLIsAPlainAddress(t *testing.T) {
 	}
 }
 
-// Exercise the actual artifact, not only "sub --version": a rollback Go
-// client reports the same version but routing "run" would start a PTY.
+// Exercise the installed Rust command routing as well as the version.
 func TestInstallScriptUpgradesBothCommandsToRust(t *testing.T) {
 	if os.Getenv("SUB2AGENT_INSTALL_CLIENT") == "" {
 		t.Skip("set SUB2AGENT_INSTALL_CLIENT to the Rust binary under test")
