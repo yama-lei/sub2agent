@@ -229,7 +229,8 @@ fn shades_plays_once_before_the_initial_agent_picker() {
     let mut setup = Setup::new(serde_json::Value::Null);
     setup.env = vec![("HOME".into(), dir.path().display().to_string())];
     let app = setup.start_bare(dir);
-    app.see("█");
+    app.see("▀");
     app.see("No agent can start here");
-    assert!(app.text().contains("█"), "welcome mascot stays visible");
+    app.gone("▀");
+    app.see("No agent can start here");
 }

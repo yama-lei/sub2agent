@@ -69,7 +69,8 @@ fn keys_are_fast_with_ten_thousand_blocks() {
         }}));
     }
     steps.push(json!({"text": "ALL DONE"}));
-    let stream: Vec<_> = (0..4000)
+    // Longer than the typing takes on a slow machine; nobody waits for its end.
+    let stream: Vec<_> = (0..20000)
         .flat_map(|n| [chunk(&format!("word{n} ")), json!({"sleep_ms": 1})])
         .collect();
     let mut app = App::sized(

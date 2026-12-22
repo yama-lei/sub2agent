@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <strong>One local-first workspace for coding agents.</strong><br>
-  Run local and cloud agents in one terminal UI, keep work moving in the background, and switch agents without leaving your project.
+  <strong>Run coding agents anywhere, work on your own machine.</strong><br>
+  An ACP client for local and cloud agents, and a self-hosted server that shares pooled agent accounts with your team.
 </p>
 
 <p align="center">
@@ -16,6 +16,17 @@
 </p>
 
 ---
+
+sub2agent has two parts. Use either one alone, or both together.
+
+| | `sub2agent` (`sub`) | `sub2agentd` |
+| --- | --- | --- |
+| **What it is** | An ACP client with a full-screen terminal UI | A self-hosted agent proxy server |
+| **Runs on** | Your machine: Linux, macOS or Windows | Your Linux server |
+| **What it does** | Connects to local and cloud agents, manages sessions, background work and handoffs, and checks file and shell access on your machine | Manages agent accounts, users, API keys and usage, and runs each vendor CLI in its own sandbox |
+| **On its own** | Works with the Claude Code, Codex, pi, omp or other ACP agent you already have installed | Serves ACP editors such as Zed through `sub acp` |
+
+An API proxy shares model endpoints. `sub2agentd` shares the **whole agent**: the vendor's own CLI runs on the server with an account from the pool, while its file and shell tools run in the project on your machine. You need no vendor login and no copy of the repository on the server. What the agent reads, prompts and tool results included, still passes through the server to the model vendor.
 
 ## Try the full-screen client
 

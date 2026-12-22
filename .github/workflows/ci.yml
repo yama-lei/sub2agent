@@ -99,7 +99,11 @@ jobs:
       matrix:
         # Keep the ARM Mac available for the native darwin-arm64 smoke test.
         # Hosted ARM capacity can expire before a second job even starts.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        # A release does not wait for the tests on macOS; main still runs them.
+        os: >-
+          ${{ fromJSON(startsWith(github.ref, 'refs/tags/')
+          && '["ubuntu-latest","windows-latest"]'
+          || '["ubuntu-latest","macos-15-intel","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

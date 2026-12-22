@@ -61,6 +61,9 @@ struct DraftKey {
     id: String,
 }
 
+/// The command was refused, not put off: the user has to repeat it.
+const UNCONFIRMED: &str = "The Host has not confirmed this turn yet. Try again";
+
 #[derive(Default)]
 pub(super) struct Drafts {
     saved: HashMap<DraftKey, Draft>,
@@ -97,7 +100,7 @@ impl App {
             );
         }
         let Some(status) = self.snapshot().filter(|s| s.running()).cloned() else {
-            return self.warn("Waiting for the Host to confirm the current turn", now);
+            return self.warn(UNCONFIRMED, now);
         };
         self.decide(Leave::Background, Destination::Picker, status, now);
     }
@@ -211,7 +214,7 @@ impl App {
             return self.sync_dialog(now);
         }
         let Some(status) = decision.status.or_else(|| self.snapshot().cloned()) else {
-            self.warn("Waiting for the Host to confirm the current turn", now);
+            self.warn(UNCONFIRMED, now);
             return self.sync_dialog(now);
         };
         self.decide(leave, decision.next, status, now);
