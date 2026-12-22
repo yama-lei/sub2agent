@@ -244,6 +244,7 @@ th.num{text-align:right}
       <a data-page="sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>Sessions</a>
       <a data-page="quota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/></svg>Quota</a>
       <a data-page="keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>API keys</a>
+      <a data-ext="/workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 18a4 4 0 0 1-.6-7.96 6 6 0 0 1 11.7 1.5A3.25 3.25 0 0 1 17.5 18z"/></svg>Workspaces</a>
       <a data-page="guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 8h8M8 12h5"/></svg>Get started</a>
       <a data-page="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</a>
       <div class="grp admin">Administration</div>
@@ -442,7 +443,7 @@ const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", quo
   admin: "Overview", accounts: "Accounts", users: "Users", aquota: "Account quota", asessions: "All sessions", ausage: "All usage", system: "System"};
 const ADMIN_PAGES = new Set(["admin", "accounts", "users", "aquota", "asessions", "ausage", "system"]);
 let page = "", me = null, params = {};
-document.querySelectorAll(".nav a").forEach((a) => a.onclick = () => go(a.dataset.page));
+document.querySelectorAll(".nav a").forEach((a) => a.onclick = () => a.dataset.ext ? location.assign(a.dataset.ext) : go(a.dataset.page));
 $("#mnav").onchange = () => go($("#mnav").value);
 function go(p, opts) {
   if (!PAGES[p] || (!isAdmin() && ADMIN_PAGES.has(p))) p = isAdmin() ? "admin" : "dashboard";

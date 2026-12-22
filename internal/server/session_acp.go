@@ -39,7 +39,7 @@ func (s *Session) startACP(cmd *exec.Cmd, spec *drivers.LaunchSpec, mcpArgs []st
 	case "":
 	case "codex":
 		s.codex = &acp.CodexBridge{
-			History:   s.ts != nil && s.ts.box != nil,
+			History:   s.keep != "" || (s.ts != nil && s.ts.box != nil),
 			ShadowDir: s.view.Path(s.shadowDir),
 			Model:     s.model,
 			Version:   "1",

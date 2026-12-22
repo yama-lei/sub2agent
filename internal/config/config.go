@@ -148,6 +148,39 @@ type ServerConfig struct {
 	// (codex sessions report theirs as they run). Default "10m"; "off"
 	// reads only when an admin asks (POST /v1/quota/refresh).
 	QuotaAfterUse string `toml:"quota_after_use"`
+	// Workspace configures cloud workspaces in the portal.
+	Workspace WorkspaceConfig `toml:"workspace"`
+	// GitHub configures the portal's GitHub integration.
+	GitHub GitHubConfig `toml:"github"`
+}
+
+// WorkspaceConfig configures cloud workspaces: server-side checkouts the
+// portal runs agents in.
+type WorkspaceConfig struct {
+	Enabled bool `toml:"enabled"`
+	// ClientBin is the Linux sub2agent client that runs tools inside a
+	// workspace. Empty: sub2agent-linux-<arch> from client_dir.
+	ClientBin string `toml:"client_bin"`
+	// MaxRunning limits each user's concurrently running agents. Default 4.
+	MaxRunning int `toml:"max_running"`
+	// IdleTimeout stops an idle agent process (the workspace is kept).
+	// Default "10m".
+	IdleTimeout string `toml:"idle_timeout"`
+	// TrustedHosts replaces the built-in package-registry list of the
+	// "trusted" network level.
+	TrustedHosts []string `toml:"trusted_hosts"`
+}
+
+// GitHubConfig configures the GitHub integration.
+type GitHubConfig struct {
+	APIURL string `toml:"api_url"` // default https://api.github.com
+	WebURL string `toml:"web_url"` // default https://github.com
+	// ClientID of an OAuth app with device flow enabled; empty: users paste
+	// a personal access token.
+	ClientID string `toml:"client_id"`
+	// WebhookSecret enables POST /webhooks/github. The environment variable
+	// SUB2AGENTD_GITHUB_WEBHOOK_SECRET overrides it.
+	WebhookSecret string `toml:"webhook_secret"`
 }
 
 type DatabaseConfig struct {

@@ -143,3 +143,36 @@ func (g *Gateway) acpDriver(agent string) drivers.Driver {
 	}
 	return drivers.Lookup(agent, g.cfg.Binaries)
 }
+
+// ACPAgents are the configured agents that can run over ACP, as cloud
+// workspaces need.
+func (g *Gateway) ACPAgents() []string {
+	out := []string{}
+	for _, a := range g.configuredAgents() {
+		if !g.acpDriver(a).SupportsMode(proto.ModeACP) {
+			continue
+		}
+		// Offer only what is installed: the default config names every
+		// agent, present or not.
+		bins := []string{g.cfg.Binaries[a], g.cfg.ACPBinaries[a]}
+		if a == "claude" && bins[1] == "" {
+			bins[1] = "claude-agent-acp"
+		}
+		if installed(bins) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func installed(bins []string) bool {
+	for _, b := range bins {
+		if b == "" {
+			continue
+		}
+		if _, err := exec.LookPath(b); err != nil {
+			return false
+		}
+	}
+	return true
+}

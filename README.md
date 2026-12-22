@@ -91,6 +91,7 @@ If only the npm job fails, fix the settings and re-run the failed jobs. Packages
 
 - [快速开始](docs/guide/quickstart.md)
 - [自建服务](docs/guide/self-host.md)
+- [云端工作区](docs/guide/cloud-workspaces.md)（浏览器里在 GitHub 仓库上跑 Agent）
 - [CLI 命令](docs/reference/cli.md)
 - [配置文件](docs/reference/configuration.md)
 

@@ -88,6 +88,10 @@ type Server struct {
 	Quota QuotaReader
 	// Info is the System page.
 	Info SystemInfo
+	// Workspaces, when set, serves cloud workspaces and their page at
+	// /workspace; WorkspacesOff says why it is nil.
+	Workspaces    Workspaces
+	WorkspacesOff string
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -158,7 +162,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST "+prefix+"/users", s.adminOnly(s.createUser))
 		mux.HandleFunc("PATCH "+prefix+"/users/{id}", s.adminOnly(s.patchUser))
 		mux.HandleFunc("POST "+prefix+"/users/{id}/password", s.adminOnly(s.resetPassword))
+		s.workspaceRoutes(mux, prefix)
 	}
+	s.workspacePage(mux)
 	if s.Downloads != nil {
 		for _, p := range []string{"GET /install.sh", "GET /install.ps1", "GET /download/{name}"} {
 			mux.Handle(p, s.Downloads)

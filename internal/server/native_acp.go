@@ -22,6 +22,8 @@ type nativeControl struct {
 	pending                map[string]shim.Call
 }
 
+func (s *Session) hasHistory() bool { return s.keep != "" || (s.ts != nil && s.ts.box != nil) }
+
 func (s *Session) askNative(c shim.Call) {
 	n := s.native
 	nonce, err := crypto.RandomHex(16)
@@ -84,7 +86,7 @@ func (s *Session) nativeInput(raw []byte) bool {
 	ok := false
 	switch m.Method {
 	case "session/new", "session/load":
-		ok = n.session == "" && n.opening == "" && ((m.Method == "session/new" && p.SessionID == "") || (m.Method == "session/load" && isUUID(p.SessionID) && s.ts != nil && s.ts.box != nil))
+		ok = n.session == "" && n.opening == "" && ((m.Method == "session/new" && p.SessionID == "") || (m.Method == "session/load" && isUUID(p.SessionID) && s.hasHistory()))
 		if ok {
 			n.opening = key
 			n.session = p.SessionID
@@ -158,7 +160,7 @@ func (s *Session) nativeOutput(raw []byte) []byte {
 		var result map[string]json.RawMessage
 		if json.Unmarshal(m.Result, &result) == nil && result["agentCapabilities"] != nil {
 			result["authMethods"] = json.RawMessage("[]")
-			caps, _ := json.Marshal(map[string]any{"loadSession": s.ts != nil && s.ts.box != nil, "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"close": map[string]any{}}})
+			caps, _ := json.Marshal(map[string]any{"loadSession": s.hasHistory(), "promptCapabilities": map[string]bool{"image": true}, "sessionCapabilities": map[string]any{"close": map[string]any{}}})
 			result["agentCapabilities"] = caps
 			delete(result, "_meta")
 			return acp.Encode(acp.Response(m.ID, result))

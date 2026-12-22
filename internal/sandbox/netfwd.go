@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -55,11 +56,16 @@ func RunNetFwd(args []string) error {
 			go relay(c, sock)
 		}
 	}()
-	bin, err := exec.LookPath(args[3])
+	return runForwarded(args[3:])
+}
+
+// runForwarded runs argv on this process's stdio and exits with its status.
+func runForwarded(argv []string) error {
+	bin, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(bin, args[4:]...)
+	cmd := exec.Command(bin, argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The terminal already delivers SIGINT/SIGQUIT to the CLI (same process
 	// group); passing them on again would turn one Ctrl-C into two. SIGTERM
@@ -109,4 +115,38 @@ func closeWrite(c net.Conn) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 	}
+}
+
+// WorkspaceFwdCommand is the sub2agentd subcommand that runs first inside a
+// workspace sandbox: <listen-addr>=<unix-socket>... -- <command> [args...].
+// It relays each loopback port to its socket, then runs the command.
+const WorkspaceFwdCommand = "_ws-fwd"
+
+// RunWorkspaceFwd implements WorkspaceFwdCommand. It exits with the
+// command's status.
+func RunWorkspaceFwd(args []string) error {
+	i := 0
+	for ; i < len(args) && args[i] != "--"; i++ {
+		addr, sock, ok := strings.Cut(args[i], "=")
+		if !ok {
+			return errors.New("usage: " + WorkspaceFwdCommand + " <addr>=<socket>... -- <command> [args...]")
+		}
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("forwarder listen %s: %w", addr, err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go relay(c, sock)
+			}
+		}()
+	}
+	if i+1 >= len(args) {
+		return errors.New(WorkspaceFwdCommand + ": no command")
+	}
+	return runForwarded(args[i+1:])
 }
