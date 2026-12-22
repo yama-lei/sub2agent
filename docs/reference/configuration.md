@@ -115,3 +115,5 @@ home = "/home/dev"
 | `[sandbox].home` | 沙箱内 CLI 看到的 HOME，工作目录为 `<home>/<项目名>`。每个会话都相同，同一账号的主机名和设备 ID 也固定不变，看起来始终是同一台机器。默认 `/home/dev`。 |
 | `[binaries]` | 各 Agent CLI 的可执行文件名或路径。 |
 | `[acp_binaries]` | 为需要外部 ACP 适配器的 Agent 指定可执行文件。 |
+| `[workspace]` | 浏览器里的[云端工作区](/guide/cloud-workspaces)：`enabled`、`client_bin`、`max_running`（默认 4）、`idle_timeout`（默认 `10m`）、`trusted_hosts`。 |
+| `[github]` | GitHub 集成：`client_id`（device flow）、`webhook_secret`、`api_url`、`web_url`。 |

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Workspaces · sub2agent</title>
+<link rel="stylesheet" href="/workspace/app.css">
+</head>
+<body>
+
+<div id="app" class="app" hidden>
+  <aside id="side" class="side" aria-label="Sessions">
+    <div class="brand"><a href="/" class="brandlink" title="Back to the console"><span class="logo">S</span>sub2agent</a><button class="icon drawerclose" id="sideClose" aria-label="Close sessions">×</button></div>
+    <a class="btn pri block" id="newBtn" href="#/">+ New session</a>
+    <div class="sidehead"><span id="listTitle">Sessions</span><label class="check"><input type="checkbox" id="archToggle"> Archived</label></div>
+    <nav id="sessList" class="sesslist"></nav>
+    <div class="foot">
+      <div class="footrow">
+        <button class="btn sm" id="ghBtn">GitHub</button>
+        <button class="btn sm" id="envBtn">Environments</button>
+        <button class="btn sm" id="schedBtn">Schedules</button>
+      </div>
+      <div class="footrow spread"><span id="whoami" class="sub ellip"></span><a href="/" class="sub">Console</a></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button class="icon" id="sideOpen" aria-label="Open sessions">☰</button>
+      <div class="titles">
+        <h1 id="pageTitle">New session</h1>
+        <div id="pageSub" class="sub ellip"></div>
+      </div>
+      <div id="topActs" class="topacts"></div>
+    </header>
+
+    <section id="offView" class="scroll" hidden>
+      <div class="center">
+        <div class="card pad empty"><h2>Cloud workspaces are not available</h2><p id="offReason"></p><a class="btn" href="/">Back to the console</a></div>
+      </div>
+    </section>
+
+    <section id="newView" class="scroll" hidden>
+      <div class="center" id="newBody"></div>
+    </section>
+
+    <section id="chatView" class="chat" hidden>
+      <div class="tlwrap">
+        <div id="timeline" class="scroll timeline" tabindex="0">
+          <div class="tlinner">
+            <button id="earlier" class="btn sm earlier" hidden></button>
+            <div id="items" class="items"></div>
+            <div id="working" class="working" hidden><span class="spin"></span><span id="workingText">Working…</span></div>
+          </div>
+        </div>
+        <button id="jump" class="btn sm jump" hidden>↓ Latest</button>
+      </div>
+      <div class="composerwrap">
+        <div id="permBar" class="permbar" hidden><span>The agent is waiting for your approval.</span><button class="btn sm" id="permJump">Show request</button></div>
+        <div id="queued" class="queued" hidden></div>
+        <div id="composer"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="panel" class="panel" aria-label="Workspace details" hidden>
+    <div class="paneltabs" role="tablist">
+      <button role="tab" data-tab="changes">Changes</button>
+      <button role="tab" data-tab="pull">Pull request</button>
+      <button role="tab" data-tab="files">Files</button>
+      <button role="tab" data-tab="shell">Shell</button>
+      <button class="icon" id="panelClose" aria-label="Close panel">×</button>
+    </div>
+    <div id="tab-changes" class="tabbody" role="tabpanel"></div>
+    <div id="tab-pull" class="tabbody" role="tabpanel" hidden></div>
+    <div id="tab-files" class="tabbody" role="tabpanel" hidden></div>
+    <div id="tab-shell" class="tabbody shell" role="tabpanel" hidden></div>
+  </aside>
+
+  <div id="backdrop" class="backdrop" hidden></div>
+</div>
+
+<div id="boot" class="boot"><span class="spin"></span> Loading…</div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="/workspace/app.js"></script>
+</body>
+</html>

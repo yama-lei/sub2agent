@@ -19,7 +19,7 @@ import (
 )
 
 // ErrBlocked is returned for a destination the egress policy refuses.
-var ErrBlocked = errors.New("egress blocked: destination is not a public internet address")
+var ErrBlocked = errors.New("egress blocked: destination is not allowed")
 
 // Egress is a session's only route to the network: an HTTP proxy (CONNECT
 // and absolute-form requests) on a unix socket that the sandbox binds and
@@ -32,19 +32,28 @@ type Egress struct {
 	lns          []net.Listener
 	srv          *http.Server
 	allowPrivate bool
-	upstream     *url.URL
-	socks        proxy.ContextDialer
-	lookup       func(ctx context.Context, host string) ([]netip.Addr, error)
+	// allow, when set, limits which hosts (name without port) are reachable.
+	allow    func(host string) bool
+	upstream *url.URL
+	socks    proxy.ContextDialer
+	lookup   func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // StartEgress serves the egress proxy on socketPath. upstream may be "",
 // http(s):// or socks5(h)://. allowPrivate turns the address policy off
 // (sandbox.block_private_net = false).
 func StartEgress(socketPath, upstream string, allowPrivate bool) (*Egress, error) {
+	return StartEgressFiltered(socketPath, upstream, allowPrivate, nil)
+}
+
+// StartEgressFiltered is StartEgress limited to the hosts allow accepts; a
+// nil allow accepts every host the address policy does.
+func StartEgressFiltered(socketPath, upstream string, allowPrivate bool, allow func(host string) bool) (*Egress, error) {
 	e, err := newEgress(upstream, allowPrivate)
 	if err != nil {
 		return nil, err
 	}
+	e.allow = allow
 	_ = os.Remove(socketPath)
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
@@ -151,6 +160,9 @@ func (e *Egress) Dial(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
+	}
+	if e.allow != nil && !e.allow(strings.TrimSuffix(strings.ToLower(host), ".")) {
+		return nil, fmt.Errorf("%w: %s is not on this environment's host list", ErrBlocked, host)
 	}
 	target := addr
 	if !e.allowPrivate {

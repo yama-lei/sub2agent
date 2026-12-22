@@ -27,6 +27,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/server"
 	"github.com/yama-lei/sub2agent/internal/shim"
 	"github.com/yama-lei/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/workspace"
 )
 
 // version is set at release time: -ldflags "-X main.version=X.Y.Z".
@@ -45,6 +46,12 @@ func main() {
 			if err := shim.RunMCP(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
+			}
+			return
+		case sandbox.WorkspaceFwdCommand:
+			if err := sandbox.RunWorkspaceFwd(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(125)
 			}
 			return
 		case sandbox.NetFwdCommand:
@@ -197,6 +204,7 @@ func runServe(args []string) {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	var adminSrv *http.Server
+	var workspaces *workspace.Manager
 	if cfg.Admin.Listen != "" {
 		portal := admin.New(cp, m)
 		portal.PublicURL = publicURL
@@ -206,6 +214,18 @@ func runServe(args []string) {
 			Sandbox: cfg.Sandbox.Engine, Agents: gw.Agents(), Database: cfg.Database.DSN, DataDir: cfg.DataDir}
 		if downloads != nil {
 			portal.Downloads = downloads
+		}
+		portal.WorkspacesOff = "Cloud workspaces are off. Set [workspace] enabled = true in the server's config.toml."
+		if cfg.Workspace.Enabled {
+			// Fail closed, but keep serving everything else.
+			if ws, err := workspace.New(cfg, cp, gw); err != nil {
+				log.Printf("sub2agentd: WARNING: cloud workspaces are off: %v", err)
+				portal.WorkspacesOff = "Cloud workspaces could not start; see the server log."
+			} else {
+				workspaces = ws
+				portal.Workspaces = ws
+				log.Printf("sub2agentd: cloud workspaces at /workspace")
+			}
 		}
 		adminSrv = &http.Server{
 			Addr:              cfg.Admin.Listen,
@@ -232,6 +252,9 @@ func runServe(args []string) {
 			_ = adminSrv.Shutdown(ctx)
 		}
 		_ = httpSrv.Shutdown(ctx)
+		if workspaces != nil {
+			workspaces.Close()
+		}
 		gw.Close()
 	}()
 

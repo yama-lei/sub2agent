@@ -56,6 +56,7 @@ type Gateway struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Session
+	keepers  map[string]*Session // by kept history folder
 }
 
 // SignInRenewer is a control plane that renews stored sign-ins under a
@@ -124,6 +125,7 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 			CheckOrigin:     func(r *http.Request) bool { return true },
 		},
 		sessions: map[string]*Session{},
+		keepers:  map[string]*Session{},
 	}, nil
 }
 
@@ -163,6 +165,20 @@ func (g *Gateway) Close() {
 		s.mu.Unlock()
 		s.Shutdown(controlplane.ReleaseNormal)
 	}
+	// Histories are saved after their CLIs exit: do not leave before that.
+	g.mu.Lock()
+	var keeping []*Session
+	for _, s := range g.keepers {
+		keeping = append(keeping, s)
+	}
+	g.mu.Unlock()
+	for _, s := range keeping {
+		s.Shutdown(controlplane.ReleaseNormal)
+		select {
+		case <-s.historySaved:
+		case <-time.After(10 * time.Second):
+		}
+	}
 }
 
 func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -173,6 +189,32 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	g.serveSession(w, r, principal)
+}
+
+// SessionHandler serves /v1/session for a caller the server has already
+// identified: a cloud workspace reaches it over a private socket and holds
+// no key. principal is asked on every connection; it must refuse a user who
+// may no longer run sessions. Only the named agent can be started. The CLI's
+// history is kept in historyDir from one session to the next, and a session
+// ends as soon as its connection does: the workspace starts another one.
+func (g *Gateway) SessionHandler(agent, historyDir string, principal func(context.Context) (*controlplane.Principal, error)) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
+		p, err := principal(r.Context())
+		if err != nil || (len(p.AllowedAgents) > 0 && !slices.Contains(p.AllowedAgents, agent)) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		scoped := *p
+		scoped.AllowedAgents = []string{agent}
+		g.claimHistory(historyDir)
+		g.serveSession(w, r.WithContext(withHistory(r.Context(), historyDir)), &scoped)
+	})
+	return mux
+}
+
+func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal *controlplane.Principal) {
 	conn, err := g.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -204,12 +246,23 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A cloud workspace's tools can reach this handler too: it starts the
+	// agent over ACP and nothing else, and attaches to no other session.
+	if historyFrom(r.Context()) != "" && (hello.Mode != proto.ModeACP || hello.SessionID != "") {
+		writeErrAndClose(conn, errCodeBadRequest, "a cloud workspace starts a new ACP session only")
+		return
+	}
+
 	// Reattach to existing session if requested.
 	if hello.SessionID != "" {
 		g.mu.Lock()
 		existing := g.sessions[hello.SessionID]
 		g.mu.Unlock()
 		if existing != nil {
+			if len(principal.AllowedAgents) > 0 && !slices.Contains(principal.AllowedAgents, existing.agent) {
+				writeErrAndClose(conn, "auth", "agent not allowed")
+				return
+			}
 			if existing.userID != principal.UserID {
 				writeErrAndClose(conn, "auth", "session belongs to another user")
 				return
@@ -383,7 +436,7 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeErrAndClose(conn, errCodeBadRequest, setupErr.Error())
 		return
 	}
-	sess, err := g.startSession(sessID, principal.UserID, hello, lease, view, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, ts, provider)
+	sess, err := g.startSession(historyFrom(r.Context()), sessID, principal.UserID, hello, lease, view, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, ts, provider)
 	if err != nil {
 		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseError)
 		os.RemoveAll(sessRoot)
@@ -392,7 +445,19 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	g.mu.Lock()
+	// One session per kept history: a second one dialled at the same time
+	// would race for the folder.
+	if sess.keep != "" && g.keepers[sess.keep] != nil {
+		g.mu.Unlock()
+		sess.keep = ""
+		sess.Shutdown(controlplane.ReleaseNormal)
+		writeErrAndClose(conn, "internal", "this workspace already has a session")
+		return
+	}
 	g.sessions[sessID] = sess
+	if sess.keep != "" {
+		g.keepers[sess.keep] = sess
+	}
 	g.mu.Unlock()
 	g.recordStart(sess, hello.Cwd)
 
@@ -459,12 +524,17 @@ type Session struct {
 	firstAttach chan struct{} // closed by the first Attach
 	attachOnce  sync.Once
 
+	// keep, when set, is where this workspace session's history is kept;
+	// historyDir is the CLI's folder of it, closed historySaved says saved.
+	keep, historyDir string
+	historySaved     chan struct{}
+
 	creds *sandbox.CredentialWatch // nil until the account home is seeded
 	meter *usage.Meter             // nil until the account home is seeded
 }
 
 func (g *Gateway) startSession(
-	id, userID string,
+	keep, id, userID string,
 	hello proto.HelloPayload,
 	lease *controlplane.AccountLease,
 	view sandbox.View,
@@ -476,26 +546,28 @@ func (g *Gateway) startSession(
 ) (*Session, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
-		id:          id,
-		userID:      userID,
-		agent:       hello.Agent,
-		model:       hello.Model,
-		mode:        hello.Mode,
-		mcp:         provider,
-		shadowDir:   shadowDir,
-		accountHome: accountHome,
-		stageDir:    stageDir,
-		sessRoot:    sessRoot,
-		view:        view,
-		lease:       lease,
-		gw:          g,
-		spool:       NewSpool(g.cfg.SpoolBytes),
-		ctx:         ctx,
-		cancel:      cancel,
-		clipWaiters: map[string]chan shim.ClipResult{},
-		ts:          ts,
-		firstAttach: make(chan struct{}),
-		startedAt:   time.Now(),
+		keep:         keep,
+		historySaved: make(chan struct{}),
+		id:           id,
+		userID:       userID,
+		agent:        hello.Agent,
+		model:        hello.Model,
+		mode:         hello.Mode,
+		mcp:          provider,
+		shadowDir:    shadowDir,
+		accountHome:  accountHome,
+		stageDir:     stageDir,
+		sessRoot:     sessRoot,
+		view:         view,
+		lease:        lease,
+		gw:           g,
+		spool:        NewSpool(g.cfg.SpoolBytes),
+		ctx:          ctx,
+		cancel:       cancel,
+		clipWaiters:  map[string]chan shim.ClipResult{},
+		ts:           ts,
+		firstAttach:  make(chan struct{}),
+		startedAt:    time.Now(),
 	}
 
 	if hello.Mode == proto.ModeACP && (hello.Agent == "pi" || hello.Agent == "omp") {
@@ -531,6 +603,11 @@ func (g *Gateway) startSession(
 	if err := ts.mount(historyDir); err != nil {
 		cancel()
 		return nil, fmt.Errorf("transcripts: %w", err)
+	}
+	s.historyDir = historyDir
+	if err := s.restoreHistory(); err != nil {
+		cancel()
+		return nil, fmt.Errorf("kept history: %w", err)
 	}
 	// Under ts.mu, so a background upload lands either before the meter's
 	// first pass (taken as counted) or through Exclude, never in between.
@@ -979,6 +1056,11 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 		s.handleClientFrame(env)
 	}
 
+	if s.keep != "" {
+		s.Shutdown(controlplane.ReleaseNormal)
+		return
+	}
+
 	// This provider cannot be rebound to a new socket. The client's Local
 	// Host, not a lingering remote process, owns an unattended ACP turn.
 	if s.mcp != nil {
@@ -1221,6 +1303,7 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 				s.gw.quotaAfterUse(s.lease.AccountID, s.agent)
 			}
 		}
+		s.saveHistory()
 		if s.sessRoot != "" {
 			_ = os.RemoveAll(s.sessRoot)
 		}

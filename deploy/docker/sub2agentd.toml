@@ -39,3 +39,13 @@ spool_bytes = 16777216
   claude = "claude-agent-acp"
   # pi = "pi-acp"
   # omp = "omp"
+
+# Cloud workspaces: agent sessions on this server, on a GitHub repository,
+# from the browser at /workspace. See docs/guide/cloud-workspaces.md.
+[workspace]
+  enabled = true
+
+[github]
+  # An OAuth app's client ID enables "Connect with GitHub" (device flow);
+  # without one, users paste a personal access token.
+  client_id = ""

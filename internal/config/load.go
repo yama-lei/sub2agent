@@ -327,6 +327,9 @@ func LoadServer(path string) (ServerConfig, error) {
 	if cfg.Sandbox.Home == "" {
 		cfg.Sandbox.Home = "/home/dev"
 	}
+	if v := os.Getenv("SUB2AGENTD_GITHUB_WEBHOOK_SECRET"); v != "" {
+		cfg.GitHub.WebhookSecret = v
+	}
 	if err := checkSandboxHome(cfg.Sandbox.Home); err != nil {
 		return cfg, err
 	}
