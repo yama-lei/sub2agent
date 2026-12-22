@@ -1027,7 +1027,9 @@ func (r *Runtime) doShell(ctx context.Context, command, workdir string, timeoutM
 
 	if workdir == "" {
 		if b, err := os.ReadFile(pwdFile); err == nil {
-			if next := strings.TrimSpace(string(b)); next != "" {
+			next := strings.TrimSpace(string(b))
+			// Only a folder that exists: without one no later command could start.
+			if st, err := os.Stat(next); err == nil && st.IsDir() {
 				r.mu.Lock()
 				r.cwd = next
 				r.mu.Unlock()

@@ -5,7 +5,7 @@ const repository = 'https://github.com/yama-lei/sub2agent'
 export default defineConfig({
   lang: 'zh-CN',
   title: 'sub2agent',
-  description: '在自己的终端里使用团队部署的 Coding Agent。',
+  description: '连接本地和云端 Agent 的 ACP 客户端，以及自托管的 Agent 代理服务端。',
   base: process.env.DOCS_BASE_PATH || '/',
   appearance: 'dark',
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/shades.svg' }]],

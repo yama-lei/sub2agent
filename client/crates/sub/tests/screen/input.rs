@@ -140,7 +140,8 @@ fn the_stash_keeps_a_draft_until_the_next_message_is_sent() {
 #[test]
 fn the_editor_changes_the_draft_and_gives_the_screen_back() {
     let dir = tempfile::tempdir().expect("dir");
-    let editor = "sed -i s/draft/edited/".to_string();
+    // Not `sed -i`, which takes other arguments on macOS.
+    let editor = "perl -pi -e s/draft/edited/".to_string();
     let mut app = App::mock_in(dir, Value::Null, &[("VISUAL", editor)]);
     app.see("for shortcuts");
     app.keys("my draft");
@@ -296,7 +297,12 @@ fn a_pasted_image_goes_out_as_an_image() {
     app.keys("look ");
     // Images wait for the agent's capabilities.
     app.see("Mock Fast");
-    app.keys("\x16");
+    // macOS reads its clipboard by absolute path, without a stand-in.
+    if cfg!(target_os = "macos") {
+        app.keys(&paste("shot.png"));
+    } else {
+        app.keys("\x16");
+    }
     app.see("❯ look [Image #1]");
     app.keys(&paste("shot.png"));
     app.see("[Image #2]");

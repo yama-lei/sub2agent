@@ -78,10 +78,9 @@ async fn dial_error_names_the_proxy() {
         "{message}"
     );
 
-    // Bound and not listening: refused, and no other test gets the port.
-    let closed = tokio::net::TcpSocket::new_v4().unwrap();
-    closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let address = closed.local_addr().unwrap();
+    // Nobody listens there, and no other test gets the port. One bound and
+    // not listening refuses on Linux, but never answers on macOS.
+    let address = "127.0.0.1:1";
     let mut options = server.options("fakeagent");
     let proxy = format!("http://me:hunter2@{address}");
     let env = move |name: &str| (name == "HTTPS_PROXY").then(|| proxy.clone());
