@@ -1,0 +1,79 @@
+{
+  "agent_info": {
+    "title": "Fixture: long command"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "thought": {
+            "text": "A release build shows whether the new renderer still links.",
+            "ms": 300
+          }
+        },
+        {
+          "text": {
+            "text": "I'll build the release version first.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-build",
+            "title": "cargo build --release",
+            "kind": "execute",
+            "status": "in_progress",
+            "rawInput": {
+              "command": "cargo build --release"
+            }
+          }
+        },
+        {
+          "output": {
+            "id": "{{turn}}-build",
+            "text": "   Compiling bitgrid v0.3.0\n   Compiling tinyvec-lite v0.4.1\n   Compiling lantern-core v0.5.2\n   Compiling reef-math v0.6.3\n   Compiling reef-noise v0.7.4\n   Compiling tide-clock v0.3.5\n   Compiling tide-tables v0.4.6\n   Compiling kelp-render v0.5.0\n   Compiling kelp-shaders v0.6.1\n   Compiling driftwood v0.7.2\n   Compiling anemone-ui v0.3.3\n   Compiling anemone-text v0.4.4\n   Compiling plankton-sim v0.5.5\n   Compiling coral-assets v0.6.6\n   Compiling coral-pack v0.7.0\n   Compiling urchin-audio v0.3.1\n   Compiling urchin-mix v0.4.2\n   Compiling tidepool-save v0.5.3\n   Compiling tidepool-world v0.6.4\n   Compiling tidepool-input v0.7.5\n   Compiling tidepool v0.3.6\n    Finished `release` profile [optimized] target(s) in 41.27s\n",
+            "ms": 2000
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-build",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "   Compiling bitgrid v0.3.0\n   Compiling tinyvec-lite v0.4.1\n   Compiling lantern-core v0.5.2\n   Compiling reef-math v0.6.3\n   Compiling reef-noise v0.7.4\n   Compiling tide-clock v0.3.5\n   Compiling tide-tables v0.4.6\n   Compiling kelp-render v0.5.0\n   Compiling kelp-shaders v0.6.1\n   Compiling driftwood v0.7.2\n   Compiling anemone-ui v0.3.3\n   Compiling anemone-text v0.4.4\n   Compiling plankton-sim v0.5.5\n   Compiling coral-assets v0.6.6\n   Compiling coral-pack v0.7.0\n   Compiling urchin-audio v0.3.1\n   Compiling urchin-mix v0.4.2\n   Compiling tidepool-save v0.5.3\n   Compiling tidepool-world v0.6.4\n   Compiling tidepool-input v0.7.5\n   Compiling tidepool v0.3.6\n    Finished `release` profile [optimized] target(s) in 41.27s\n"
+                }
+              }
+            ],
+            "rawOutput": {
+              "exit_code": 0
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "usage": {
+            "used": 18200,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "The release build succeeds: all 21 crates compile without warnings.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

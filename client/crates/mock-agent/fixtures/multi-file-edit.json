@@ -1,0 +1,273 @@
+{
+  "agent_info": {
+    "title": "Fixture: edits in several files"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "A crab needs a way back out, so I'll change the crab, the pool and add a test.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-crab",
+            "title": "Edit src/crab.js",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/crab.js",
+              "old_string": "    if (isNear(this, gull, 3)) this.hide();\n    this.x += 1;\n",
+              "new_string": "    if (isNear(this, gull, 3)) return this.hide();\n    this.show();\n    this.x += 1;\n"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/crab.js",
+                "oldText": "    if (isNear(this, gull, 3)) this.hide();\n    this.x += 1;\n",
+                "newText": "    if (isNear(this, gull, 3)) return this.hide();\n    this.show();\n    this.x += 1;\n"
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/src/crab.js"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-crab",
+            "status": "completed",
+            "rawOutput": "The file {{cwd}}/src/crab.js has been updated successfully.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-pool",
+            "title": "Edit src/pool.js",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/pool.js",
+              "old_string": "    this.crabs = [new Crab(0, 0)];\n",
+              "new_string": "    this.crabs = [new Crab(0, 0), new Crab(4, 0)];\n"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/pool.js",
+                "oldText": "    this.crabs = [new Crab(0, 0)];\n",
+                "newText": "    this.crabs = [new Crab(0, 0), new Crab(4, 0)];\n"
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/src/pool.js"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-pool",
+            "status": "completed",
+            "rawOutput": "The file {{cwd}}/src/pool.js has been updated successfully.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-test",
+            "title": "Write test/crab.test.js",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/test/crab.test.js",
+              "content": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { Crab } from '../src/crab.js';\n\ntest('a crab comes back once the gull is gone', () => {\n  const crab = new Crab(0, 0);\n  crab.step({ x: 1 });\n  assert.equal(crab.state, 'hidden');\n  crab.step({ x: 90 });\n  assert.equal(crab.state, 'walking');\n});\n"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/test/crab.test.js",
+                "oldText": null,
+                "newText": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { Crab } from '../src/crab.js';\n\ntest('a crab comes back once the gull is gone', () => {\n  const crab = new Crab(0, 0);\n  crab.step({ x: 1 });\n  assert.equal(crab.state, 'hidden');\n  crab.step({ x: 90 });\n  assert.equal(crab.state, 'walking');\n});\n"
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/test/crab.test.js"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Write"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-test",
+            "status": "completed",
+            "rawOutput": "File created successfully at: {{cwd}}/test/crab.test.js",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Write"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-docs",
+            "title": "Edit README.md",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/README.md",
+              "old_string": "Crabs hide.",
+              "new_string": "Crabs hide and come back."
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/README.md",
+                "oldText": "Crabs hide.",
+                "newText": "Crabs hide and come back."
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/README.md"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 100
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-docs",
+            "status": "failed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\nString to replace not found in file.\n```"
+                }
+              }
+            ],
+            "rawOutput": "String to replace not found in file.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-patch",
+            "title": "Edit src/tide.js, src/old-tide.js",
+            "kind": "edit",
+            "status": "in_progress",
+            "locations": [
+              {
+                "path": "{{cwd}}/src/tide.js"
+              },
+              {
+                "path": "{{cwd}}/src/old-tide.js"
+              }
+            ],
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/tide.js",
+                "oldText": "export const HOURS = 12;\n",
+                "newText": "export const HOURS = 12.4;\n"
+              },
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/old-tide.js",
+                "oldText": "export const HOURS = 12;\n",
+                "newText": ""
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-patch",
+            "status": "completed"
+          }
+        },
+        {
+          "usage": {
+            "used": 36800,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "Crabs now come back out when the gull leaves:\n\n| File | Change |\n| --- | --- |\n| `src/crab.js` | shows the crab again |\n| `src/pool.js` | starts with two crabs |\n| `test/crab.test.js` | new test |\n| `src/tide.js` | tides last 12.4 hours |\n\nThe README has no line about hiding, so I left it as it is.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

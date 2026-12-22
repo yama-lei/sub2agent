@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema::AuthMethod;
 use agent_client_protocol::v1::schema::AvailableCommand;
@@ -44,6 +45,14 @@ pub struct Scenario {
     pub broken_sessions: Vec<String>,
     /// Scripted prompt turns; prompts matching none get the demo behavior.
     pub turns: Vec<Turn>,
+    /// The nth prompt of a session plays the nth turn, whatever it says; the
+    /// prompts after the last turn are matched as usual.
+    pub in_order: bool,
+    /// Mark the tool calls still running `failed` when a scripted turn is
+    /// cancelled, as real agents do.
+    pub cancel_open_calls: bool,
+    /// How many times faster than written to play; 0 leaves out every pause.
+    pub speed: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,6 +144,7 @@ impl Scenario {
 
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let scenario: Self = serde_json::from_str(text)?;
+        check_speed(scenario.speed)?;
         let mut ids = std::collections::BTreeSet::new();
         for record in &scenario.sessions {
             record
@@ -149,12 +159,36 @@ impl Scenario {
         Ok(scenario)
     }
 
+    /// The scripted turn for the prompt that follows `earlier` others.
+    pub fn turn_for(&self, prompt: &str, earlier: usize) -> Option<&Turn> {
+        self.turns
+            .get(earlier)
+            .filter(|_| self.in_order)
+            .or_else(|| self.find_turn(prompt))
+    }
+
+    /// A pause at the scenario's speed.
+    pub fn scaled(&self, pause: Duration) -> Duration {
+        if self.speed == 0.0 {
+            return Duration::ZERO;
+        }
+        Duration::try_from_secs_f64(pause.as_secs_f64() / self.speed).unwrap_or(Duration::MAX)
+    }
+
     /// The first scripted turn whose `match` occurs in `prompt`.
     pub fn find_turn(&self, prompt: &str) -> Option<&Turn> {
         self.turns
             .iter()
             .find(|turn| prompt.contains(turn.pattern.as_str()))
     }
+}
+
+pub fn check_speed(speed: f64) -> anyhow::Result<f64> {
+    anyhow::ensure!(
+        speed.is_finite() && speed >= 0.0,
+        "speed must be a number from 0 up, got {speed}"
+    );
+    Ok(speed)
 }
 
 impl Default for Scenario {
@@ -172,6 +206,9 @@ impl Default for Scenario {
             commands: demo_commands(),
             sessions: Vec::new(),
             turns: Vec::new(),
+            in_order: false,
+            cancel_open_calls: false,
+            speed: 1.0,
         }
     }
 }
@@ -345,6 +382,34 @@ mod tests {
             scenario.find_turn("dog").map(|t| t.stop_reason),
             Some(StopReason::MaxTokens)
         );
+    }
+
+    #[test]
+    fn in_order_turns_ignore_the_prompt_until_they_run_out() {
+        let scenario = Scenario::parse(
+            r#"{"in_order": true, "turns": [
+                {"match": "a", "stop_reason": "refusal"},
+                {"match": "b", "stop_reason": "max_tokens"}
+            ]}"#,
+        )
+        .expect("parse");
+        let stop = |prompt, earlier| scenario.turn_for(prompt, earlier).map(|t| t.stop_reason);
+        assert_eq!(stop("b", 0), Some(StopReason::Refusal));
+        assert_eq!(stop("x", 1), Some(StopReason::MaxTokens));
+        assert_eq!(stop("a", 2), Some(StopReason::Refusal));
+        assert_eq!(stop("x", 2), None);
+    }
+
+    #[test]
+    fn speed_scales_pauses() {
+        let at = |speed: f64| {
+            let text = json!({ "speed": speed }).to_string();
+            Scenario::parse(&text).map(|s| s.scaled(Duration::from_millis(100)))
+        };
+        assert_eq!(at(4.0).expect("fast"), Duration::from_millis(25));
+        assert_eq!(at(0.5).expect("slow"), Duration::from_millis(200));
+        assert_eq!(at(0.0).expect("none"), Duration::ZERO);
+        assert!(at(-1.0).is_err());
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub(crate) struct Session {
     /// The running prompt turn, if any.
     pub turn: Option<TurnHandle>,
     pub used_tokens: u64,
+    /// Prompts taken since the agent started.
+    pub prompts: usize,
     /// Given with new/load/resume besides the cwd.
     pub folders: Vec<std::path::PathBuf>,
 }
@@ -88,6 +90,7 @@ impl Session {
             modes: scenario.modes.clone(),
             turn: None,
             used_tokens: 0,
+            prompts: 0,
             folders: Vec::new(),
         }
     }
