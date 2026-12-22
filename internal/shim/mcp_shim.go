@@ -160,12 +160,13 @@ func RunMCP(args []string) error {
 		go func(req rpcRequest) {
 			defer wg.Done()
 			defer cancel()
-			defer func() {
+			release := sync.OnceFunc(func() {
 				activeMu.Lock()
 				delete(active, key)
 				retained -= size
 				activeMu.Unlock()
-			}()
+			})
+			defer release()
 			var result any
 			var rpcErr any
 			switch req.Method {
@@ -263,6 +264,9 @@ func RunMCP(args []string) error {
 			} else {
 				msg["result"] = result
 			}
+			// Free the ID first: the peer may use it again as soon as it
+			// has read the answer.
+			release()
 			respond(msg)
 		}(req)
 	}

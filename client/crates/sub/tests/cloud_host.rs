@@ -22,7 +22,7 @@ use sub_host::ipc;
 use sub_host::paths::Paths;
 use sub_wire::config::{self, ClientConfig, ShellPolicy};
 
-const LIMIT: Duration = Duration::from_secs(60);
+const LIMIT: Duration = Duration::from_secs(25);
 
 // "go" waits for the interactive client to leave. A read and two refused
 // operations exercise the provider without any UI attached. A subsequent
