@@ -171,6 +171,7 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: digest-*
@@ -197,3 +198,10 @@ jobs:
           for f in digests/*; do refs+=("$IMAGE@sha256:$(basename "$f")"); done
           docker buildx imagetools create "${tags[@]}" "${refs[@]}"
           docker buildx imagetools inspect "$IMAGE:$VERSION"
+      - name: smoke test the published image
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 "$IMAGE:$VERSION"
+          scripts/image-smoke.sh "$IMAGE:$VERSION"

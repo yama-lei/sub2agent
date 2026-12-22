@@ -35,7 +35,10 @@ case "$1" in
     trap 'echo got-TERM >> "$STUB_LOG"; exit 42' TERM
     trap 'echo got-INT >> "$STUB_LOG"' INT
     echo ready >> "$STUB_LOG"
-    while :; do sleep 0.05; done ;;
+    while :; do
+      sleep 5 &
+      wait $!
+    done ;;
 esac
 `;
 
