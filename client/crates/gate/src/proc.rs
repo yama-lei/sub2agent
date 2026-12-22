@@ -118,12 +118,22 @@ impl Group {
     pub fn stop(&mut self, mut done: impl FnMut(&mut Group) -> bool) {
         self.signal(false);
         if !wait_until(GRACE, || done(self)) {
-            self.signal(true);
+            self.force();
             // Something that left the group cannot be waited for.
             wait_until(Duration::from_secs(1), || done(self));
         } else {
-            self.signal(true);
+            self.force();
         }
+    }
+
+    /// Kills the leader before its group, so a shell cannot report its
+    /// children being killed on the way out.
+    fn force(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.child.kill();
+        }
+        self.signal(true);
     }
 
     /// Collects the ended process. Call it last.
