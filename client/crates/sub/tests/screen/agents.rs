@@ -61,6 +61,7 @@ fn stop_host(mut app: App) {
 fn switch(app: &mut App, handover: &str) {
     app.send("pineapple");
     app.see("First here");
+    app.gone("esc to interrupt");
     app.send("/agent");
     app.see("Second");
     app.keys("Second");

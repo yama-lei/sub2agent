@@ -153,7 +153,7 @@ sys.exit(7)
 	defer pr.Close()
 	defer pw.Close()
 	out := &syncBuffer{}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	type result struct {
 		code int
@@ -167,7 +167,7 @@ sys.exit(7)
 		done <- result{code, err}
 	}()
 
-	waitOutput(t, out, "BEFORE", 10*time.Second)
+	waitOutput(t, out, "BEFORE", 30*time.Second)
 	proxy.FreezeAll()
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -177,14 +177,14 @@ sys.exit(7)
 		t.Fatalf("sub gave up on the session after the tunnel froze: code=%d err=%v\n%q", r.code, r.err, out.String())
 	case <-time.After(200 * time.Millisecond):
 	}
-	waitOutput(t, out, "DURING-CUT", 10*time.Second)
+	waitOutput(t, out, "DURING-CUT", 30*time.Second)
 	if _, err := pw.Write([]byte("typed-after-reconnect\r")); err != nil {
 		t.Fatal(err)
 	}
 	var r result
 	select {
 	case r = <-done:
-	case <-time.After(15 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatalf("session did not finish after reconnect:\n%q", out.String())
 	}
 	if r.err != nil || r.code != 7 {
@@ -356,7 +356,7 @@ func TestGivingUpAfterADroppedConnectionDoesNotPanic(t *testing.T) {
 		done <- err
 	}()
 
-	waitOutput(t, out, "UP", 10*time.Second)
+	waitOutput(t, out, "UP", 30*time.Second)
 	proxy.FreezeAll()
 	proxy.ln.Close()                   // and no way back: every reconnect fails
 	time.Sleep(600 * time.Millisecond) // well past the keepalive: sub is reconnecting

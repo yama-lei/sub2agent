@@ -158,6 +158,22 @@ fn folder_of_the_last_command_is_kept() {
     assert_eq!(sh("ls"), "x");
 }
 
+/// A command that removed its own folder left every later one without a
+/// place to start. So did text that the bash of macOS put before the folder.
+#[test]
+fn folder_that_is_gone_is_not_kept() {
+    let home = Home::new(&[("proj/x", "")]);
+    let rt = home.runtime(Shell::Allow);
+    let sh = |c: &str| run(&rt, "Bash", json!({"command": c}));
+    let _ = sh("mkdir gone; cd gone; rmdir ../gone");
+    assert_eq!(sh("ls").unwrap(), "x");
+    let _ = sh("exec 1>&-; echo x");
+    assert_eq!(sh("ls").unwrap(), "x");
+    // The same on every system.
+    let _ = sh("pwd() { printf 'x\\n/\\n'; }");
+    assert_eq!(sh("ls").unwrap(), "x");
+}
+
 /// Bash starts its messages with the name it was called by, and that was the
 /// full path.
 #[test]
