@@ -6,6 +6,8 @@ image=${1:?usage: scripts/image-smoke.sh IMAGE}
 docker run --rm --network none --entrypoint sh "$image" -ec '
     test "$(id -u)" != 0
     sub2agentd --version
+    test -x /etc/sub2agent
+    test -r /etc/sub2agent/config.toml
     cd /usr/local/share/sub2agent
     for file in LICENSE THIRD_PARTY_NOTICES; do
         test -r "$file" || { echo "unreadable $file" >&2; exit 1; }
