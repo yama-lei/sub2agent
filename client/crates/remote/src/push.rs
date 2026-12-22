@@ -326,6 +326,8 @@ mod tests {
     fn a_project_folder_is_named_as_go_names_it() {
         let cwd = std::env::current_dir().unwrap();
         assert_eq!(absolute(Path::new("a/../b/./c")).unwrap(), cwd.join("b/c"));
-        assert_eq!(absolute(Path::new("/x/y/..")).unwrap(), PathBuf::from("/x"));
+        // On Windows a path without a drive is on the current one.
+        let root = cwd.ancestors().last().unwrap();
+        assert_eq!(absolute(Path::new("/x/y/..")).unwrap(), root.join("x"));
     }
 }

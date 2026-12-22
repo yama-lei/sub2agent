@@ -183,9 +183,15 @@ fn stricter_than_go_only_where_listed() {
         (Arguments, "Glob", json!({"pattern": "*.txt", "path": 5})),
         (Arguments, "BashOutput", json!({"job_id": 5})),
     ];
+    // Where the file system ignores case, as on macOS, Go refuses it too.
+    let ignores_case = p.tree.ws.join("SECRETS").exists();
     for (why, tool, args) in cases {
         p.seen.clear();
         p.same(tool, args.clone());
+        if ignores_case && why == LetterCase {
+            assert!(p.seen.is_empty(), "{tool} {args}");
+            continue;
+        }
         assert_eq!(p.seen.keys().collect::<Vec<_>>(), [&why], "{tool} {args}");
     }
     for t in [&p.go_tree, &p.tree] {

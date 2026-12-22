@@ -63,7 +63,8 @@ fn timeout_holds_for_a_process_that_left_the_group() {
 fn timeout_stops_everything_the_command_started() {
     let home = Home::new(&[]);
     let rt = home.runtime(Shell::Allow);
-    let cmd = "trap '' TERM; (trap '' TERM; echo $BASHPID > pid; sleep 30; sleep 30) & wait; wait";
+    let cmd =
+        "trap '' TERM; (trap '' TERM; sh -c 'echo $PPID' > pid; sleep 30; sleep 30) & wait; wait";
     let out = run(&rt, "Bash", json!({"command": cmd, "timeout": 1000})).unwrap_err();
     assert!(out.ends_with("[command timed out after 1s]"), "{out}");
     let pid = pid(&home.ws.join("pid"));
@@ -157,6 +158,22 @@ fn folder_of_the_last_command_is_kept() {
     assert_eq!(sh("ls"), "x");
 }
 
+/// A command that removed its own folder left every later one without a
+/// place to start. So did text that the bash of macOS put before the folder.
+#[test]
+fn folder_that_is_gone_is_not_kept() {
+    let home = Home::new(&[("proj/x", "")]);
+    let rt = home.runtime(Shell::Allow);
+    let sh = |c: &str| run(&rt, "Bash", json!({"command": c}));
+    let _ = sh("mkdir gone; cd gone; rmdir ../gone");
+    assert_eq!(sh("ls").unwrap(), "x");
+    let _ = sh("exec 1>&-; echo x");
+    assert_eq!(sh("ls").unwrap(), "x");
+    // The same on every system.
+    let _ = sh("pwd() { printf 'x\\n/\\n'; }");
+    assert_eq!(sh("ls").unwrap(), "x");
+}
+
 /// Bash starts its messages with the name it was called by, and that was the
 /// full path.
 #[test]
@@ -164,8 +181,21 @@ fn errors_of_bash_name_it_without_its_folder() {
     let home = Home::new(&[]);
     let rt = home.runtime(Shell::Allow);
     let out = run(&rt, "Bash", json!({"command": "no-such-program"})).unwrap_err();
-    assert_eq!(
-        out,
-        "bash: line 3: no-such-program: command not found\n[exit status 127]"
-    );
+    let want =
+        |line| format!("bash: line {line}: no-such-program: command not found\n[exit status 127]");
+    // The bash 3.2 of macOS counts the lines of `-c` from zero.
+    let old = cfg!(target_os = "macos") && out == want(2);
+    assert!(old || out == want(3), "{out}");
+}
+
+/// macOS said "exit status 258" where the shell itself says 2.
+#[cfg(unix)]
+#[test]
+fn exit_status_has_eight_bits() {
+    let home = Home::new(&[]);
+    let rt = home.runtime(Shell::Allow);
+    let sh = |c: &str| run(&rt, "Bash", json!({"command": c}));
+    let out = sh("exec perl -e 'exit 258'").unwrap_err();
+    assert_eq!(out, "exit status 2");
+    assert_eq!(sh("exec perl -e 'exit 256'").unwrap(), "(no output)");
 }

@@ -139,11 +139,14 @@ impl Shells {
             .unwrap_or_else(|| Err("signal: killed".into()));
         group.reap();
 
+        // Only a folder that exists: without one no later command could start.
         if workdir.is_none()
             && let Ok(next) = std::fs::read(pwd.path())
-            && !next.trim_ascii().is_empty()
+            && let next = to_path(next.strip_suffix(b"\n").unwrap_or(&next))
+            && next.is_absolute()
+            && next.is_dir()
         {
-            *lock(&self.cwd) = to_path(next.strip_suffix(b"\n").unwrap_or(&next));
+            *lock(&self.cwd) = next;
         }
         let out = lock(&out).text();
         match exit {
