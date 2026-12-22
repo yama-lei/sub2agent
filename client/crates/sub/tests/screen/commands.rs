@@ -43,6 +43,10 @@ fn help_lists_commands_and_keys() {
     let scenario = json!({"commands": [{"name": "web", "description": "Search"}]});
     let mut app = App::sized(scenario, 100, 60);
     app.see("Mock Fast");
+    // The agent tells its commands after the session has opened.
+    app.keys("/web");
+    app.see("Search");
+    app.keys(&"\x7f".repeat(4));
     app.send("/help");
     app.see("Commands");
     app.see("/add-dir <path>");
