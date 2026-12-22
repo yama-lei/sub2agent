@@ -24,7 +24,7 @@ type QuotaWindow struct {
 type AccountQuota struct {
 	Agent string `json:"agent"`
 	// Account is the account's name for an admin; others see "#1", "#2"
-	// (its rank in the agent's pool), never the vendor sign-in.
+	// (its fixed place in the agent's pool), never the vendor sign-in.
 	Account string        `json:"account"`
 	ReadAt  int64         `json:"read_at,omitempty"`  // last good reading; 0 never
 	TriedAt int64         `json:"tried_at,omitempty"` // last attempt

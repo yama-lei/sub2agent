@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,9 @@ type TapEvent struct {
 	CacheRead   int64
 	CacheCreate int64
 	RateLimited bool
+	// ResetsAt is when the vendor said the limit behind a 429 ends; zero
+	// when it did not say, or when the limit is one model's only.
+	ResetsAt time.Time
 }
 
 // Tap manages the per-session tap.js preload file and passive JSONL log.
@@ -105,6 +109,25 @@ func (t *Tap) Watch(ctx context.Context, onEvent func(TapEvent)) {
 	}
 }
 
+// limitReset reads when the limit behind a 429 ends from Anthropic's
+// response headers: the subscription allowance's reset when that is what
+// refused the request, else retry-after.
+func limitReset(h map[string]string, now time.Time) time.Time {
+	const unified = "anthropic-ratelimit-unified-"
+	if h[unified+"status"] == "rejected" {
+		if strings.HasPrefix(h[unified+"representative-claim"], "seven_day_") {
+			return time.Time{} // one model's weekly limit; the others still answer
+		}
+		if at, err := strconv.ParseInt(h[unified+"reset"], 10, 64); err == nil && at > 0 {
+			return time.Unix(at, 0)
+		}
+	}
+	if secs, err := strconv.ParseInt(h["retry-after"], 10, 32); err == nil && secs > 0 {
+		return now.Add(time.Duration(secs) * time.Second)
+	}
+	return time.Time{}
+}
+
 func parseTapLine(line string) (TapEvent, bool) {
 	var raw struct {
 		Kind   string            `json:"kind"`
@@ -123,11 +146,11 @@ func parseTapLine(line string) (TapEvent, bool) {
 	}
 	switch raw.Kind {
 	case "headers":
-		return TapEvent{
-			Kind:        "headers",
-			Status:      raw.Status,
-			RateLimited: raw.Status == 429,
-		}, true
+		ev := TapEvent{Kind: "headers", Status: raw.Status, RateLimited: raw.Status == 429}
+		if ev.RateLimited {
+			ev.ResetsAt = limitReset(raw.Limits, time.Now())
+		}
+		return ev, true
 	case "usage":
 		return TapEvent{
 			Kind:        "usage",
