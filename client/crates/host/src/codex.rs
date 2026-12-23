@@ -12,6 +12,9 @@ use crate::jsonrpc::{
     id_key, raw,
 };
 
+mod items;
+use items::{Agents, Update};
+
 /// What one message led to.
 #[derive(Default)]
 pub struct Out {
@@ -88,6 +91,7 @@ enum Ask {
 
 pub struct CodexBridge {
     settings: HashMap<String, Settings>,
+    agents: Agents,
     version: String,
     next: u64,
     calls: HashMap<u64, Call>,
@@ -125,6 +129,12 @@ impl Out {
             .push(Msg::notification("session/update", raw(&params)));
     }
 
+    fn updates(&mut self, updates: impl IntoIterator<Item = Update>) {
+        for (session, update) in updates {
+            self.update(&session, update);
+        }
+    }
+
     fn answer_codex(&mut self, id: Raw, result: Value) {
         self.agent.push(Msg::answer(id, Ok(raw(&result))));
     }
@@ -134,6 +144,7 @@ impl CodexBridge {
     pub fn new(version: &str) -> Self {
         Self {
             settings: HashMap::new(),
+            agents: Agents::default(),
             version: version.into(),
             next: 0,
             calls: HashMap::new(),
@@ -350,33 +361,46 @@ impl CodexBridge {
             }
         } else if msg.method == "item/tool/requestUserInput" {
             let p = params(&msg);
-            let thread = text(&p, "/threadId");
+            let thread = self.agents.session(text(&p, "/threadId"));
             let mut props = json!({});
-            let mut keys = Vec::new();
-            for q in p["questions"].as_array().into_iter().flatten() {
+            let mut keys: Vec<String> = Vec::new();
+            let questions = p["questions"].as_array().map_or(&[][..], Vec::as_slice);
+            for q in questions {
                 let k = text(q, "/id");
-                if k.is_empty() || q["isSecret"] == true || props.get(k).is_some() {
+                if k.is_empty() || q["isSecret"] == true || keys.iter().any(|known| known == k) {
                     keys.clear();
                     break;
                 }
-                let choices = q["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|o| text(o, "/label"))
-                    .collect::<Vec<_>>();
-                props[k] = json!({"type":"string","title":text(q,"/header"),"description":text(q,"/question")});
-                if !choices.is_empty() && q["isOther"] != true {
-                    props[k]["enum"] = json!(choices);
+                // The names that say to the editor that these are questions
+                // and belong together.
+                let name = format!("question_{}", keys.len());
+                props[&name] = json!({"type":"string","title":text(q,"/header"),"description":text(q,"/question")});
+                let options = q["options"].as_array().map_or(&[][..], Vec::as_slice);
+                let options: Vec<_> = options
+                    .iter()
+                    .map(|o| {
+                        let label = text(o, "/label");
+                        json!({"const":label,"title":label,"description":text(o,"/description")})
+                    })
+                    .collect();
+                if !options.is_empty() {
+                    props[&name]["oneOf"] = options.into();
+                    if q["isOther"] == true {
+                        props[format!("{name}_custom")] = json!({"type":"string","title":"Other"});
+                    }
                 }
                 keys.push(k.to_string());
             }
+            let message = match questions {
+                [question] => text(question, "/question"),
+                _ => "Please answer these questions",
+            };
             if keys.is_empty() || !self.turns.contains_key(thread) {
                 out.answer_codex(id, json!({"answers":{}}));
             } else {
                 self.next += 1;
                 let aid = raw(&format!("codex-form-{}", self.next));
-                let form = json!({"sessionId":thread,"mode":"form","message":"Codex","requestedSchema":{"type":"object","properties":props,"required":keys}});
+                let form = json!({"sessionId":thread,"mode":"form","message":message,"requestedSchema":{"type":"object","properties":props}});
                 self.asks
                     .insert(id_key(&aid), Ask::Questions { request: id, keys });
                 out.client
@@ -450,11 +474,8 @@ impl CodexBridge {
                 let thread = text(&v, "/thread/id");
                 for turn in v["thread"]["turns"].as_array().into_iter().flatten() {
                     for item in turn["items"].as_array().into_iter().flatten() {
-                        if let Some(update) = tool_update(item, false) {
-                            out.update(thread, update);
-                            if let Some(done) = tool_update(item, true) {
-                                out.update(thread, done);
-                            }
+                        for done in [false, true] {
+                            out.updates(self.agents.item(thread, item, done, true));
                         }
                         match text(item, "/type") {
                             "exitedReviewMode" => out.update(
@@ -536,7 +557,10 @@ impl CodexBridge {
     /// any other request.
     fn ask_tool(&mut self, request: &Raw, msg: &Msg, out: &mut Out) -> bool {
         let p = params(msg);
-        let (thread, name) = (text(&p, "/threadId"), text(&p, "/_meta/tool_name"));
+        // An agent of codex asks where the user can see it.
+        let thread = self.agents.session(text(&p, "/threadId")).to_string();
+        let thread = thread.as_str();
+        let name = text(&p, "/_meta/tool_name");
         if msg.method != "mcpServer/elicitation/request"
             || text(&p, "/serverName") != "remote"
             || text(&p, "/_meta/codex_approval_kind") != "mcp_tool_call"
@@ -569,7 +593,8 @@ impl CodexBridge {
     /// user: the harness decides when to ask, sub only carries it.
     fn ask_harness(&mut self, request: &Raw, msg: &Msg, out: &mut Out) -> bool {
         let p = params(msg);
-        let (thread, item) = (text(&p, "/threadId"), text(&p, "/itemId"));
+        let thread = self.agents.session(text(&p, "/threadId")).to_string();
+        let (thread, item) = (thread.as_str(), text(&p, "/itemId"));
         if thread.is_empty() || item.is_empty() {
             return false;
         }
@@ -641,9 +666,14 @@ impl CodexBridge {
             Ask::Questions { request, keys } => {
                 let mut answers = json!({});
                 if result["action"] == "accept" {
-                    for k in keys {
-                        if let Some(a) = result["content"][&k].as_str() {
-                            answers[k] = json!({"answers":[a]});
+                    for (index, key) in keys.into_iter().enumerate() {
+                        let name = format!("question_{index}");
+                        let given: Vec<_> = [name.clone(), format!("{name}_custom")]
+                            .iter()
+                            .filter_map(|name| result["content"][name].as_str())
+                            .collect();
+                        if !given.is_empty() {
+                            answers[key] = json!({ "answers": given });
                         }
                     }
                 }
@@ -704,6 +734,25 @@ impl CodexBridge {
         if thread.is_empty() {
             return;
         }
+        if self.agents.has(thread) {
+            let item = &p["item"];
+            match msg.method.as_str() {
+                "item/completed" if text(item, "/type") == "agentMessage" => {
+                    out.updates(self.agents.said(thread, item));
+                }
+                "item/started" | "item/completed" => {
+                    let done = msg.method == "item/completed";
+                    out.updates(self.agents.item(thread, item, done, false));
+                }
+                "turn/completed" => {
+                    let (status, why) = (text(&p, "/turn/status"), text(&p, "/turn/error/message"));
+                    out.updates(self.agents.ended(thread, status, why));
+                }
+                // What it thinks, plans and uses is its own business.
+                _ => {}
+            }
+            return;
+        }
         let chunk = |kind: &str, body: &str| {
             let content = json!({ "type": "text", "text": body });
             json!({ "sessionUpdate": kind, "content": content })
@@ -736,9 +785,7 @@ impl CodexBridge {
                         chunk("agent_message_chunk", text(&p, "/item/review")),
                     );
                 }
-                if let Some(update) = p.get("item").and_then(|i| tool_update(i, done)) {
-                    out.update(thread, update);
-                }
+                out.updates(self.agents.item(thread, &p["item"], done, false));
             }
             "turn/started" => {
                 if let Some(t) = self.turns.get_mut(thread)
@@ -882,61 +929,6 @@ fn plan_entry(step: &Value) -> Value {
         _ => "pending",
     };
     json!({ "content": text(step, "/step"), "priority": "medium", "status": status })
-}
-
-/// A tool-like thread item as an ACP tool call.
-fn tool_update(item: &Value, done: bool) -> Option<Value> {
-    let id = text(item, "/id");
-    if id.is_empty() {
-        return None;
-    }
-    let given = |name: &str| item.get(name).filter(|v| !v.is_null());
-    let command = text(item, "/command");
-    let query = text(item, "/query");
-    let (title, kind, input) = match text(item, "/type") {
-        "mcpToolCall" | "dynamicToolCall" => {
-            let tool = text(item, "/tool");
-            let title = match text(item, "/server") {
-                "" | "remote" => tool.to_string(),
-                server => format!("{server}/{tool}"),
-            };
-            (title, tool_kind(tool), given("arguments").cloned())
-        }
-        "webSearch" => {
-            let input = json!({ "query": query });
-            (format!("Web search: {query}"), "fetch", Some(input))
-        }
-        "commandExecution" => {
-            let input = json!({ "command": command });
-            (command.to_string(), "execute", Some(input))
-        }
-        "fileChange" => ("Edit files".to_string(), "edit", None),
-        "contextCompaction" => ("Compress context".to_string(), "other", None),
-        _ => return None,
-    };
-    if !done {
-        let mut update = json!({
-            "sessionUpdate": "tool_call", "toolCallId": id,
-            "title": title, "kind": kind, "status": "in_progress",
-        });
-        if let Some(input) = input {
-            update["rawInput"] = input;
-        }
-        return Some(update);
-    }
-    let error = given("error");
-    let failed = matches!(text(item, "/status"), "failed" | "declined") || error.is_some();
-    let status = if failed { "failed" } else { "completed" };
-    let mut update =
-        json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status });
-    if let Some(output) = given("result")
-        .or(error)
-        .or_else(|| given("aggregatedOutput"))
-        .or_else(|| given("changes"))
-    {
-        update["rawOutput"] = output.clone();
-    }
-    Some(update)
 }
 
 fn tool_kind(name: &str) -> &'static str {
