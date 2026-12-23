@@ -14,6 +14,8 @@
 //! Text is kept exactly as the agent sent it; making it safe for a terminal
 //! is the renderer's job.
 
+mod activity;
+mod ask;
 mod content;
 mod message;
 mod session;
@@ -21,6 +23,8 @@ mod tools;
 
 use acp_client::{PendingRequestId, schema as acp};
 
+pub use activity::{Activity, Edited, Group, Run, Web};
+pub use ask::{Answered, Asked, Outcome, custom_field, place};
 pub use message::{Message, Queued, Shell, ShellState};
 pub use session::Session;
 
@@ -51,6 +55,8 @@ pub enum BlockKind {
     Tool(Box<ToolCall>),
     Shell(Box<Shell>),
     Plan(Vec<acp::PlanEntry>),
+    /// A question the user answered that belongs to no shown call.
+    Asked(Asked),
     Notice {
         level: NoticeLevel,
         text: String,
@@ -67,6 +73,8 @@ pub enum NoticeLevel {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     pub id: String,
+    /// The harness's own name of the tool, e.g. `Bash`.
+    pub name: Option<String>,
     pub title: String,
     pub kind: acp::ToolKind,
     pub status: acp::ToolCallStatus,
@@ -80,9 +88,78 @@ pub struct ToolCall {
     pub subagent: bool,
     /// The calls of the subagent this call started, in order.
     pub children: Vec<ToolCall>,
+    /// What that subagent said between its calls.
+    pub said: Vec<Said>,
+    pub time: Time,
+    /// The exit code, if the agent reported one apart from the output.
+    pub exit_code: Option<i32>,
+    /// What the user answered to the question this call asked.
+    pub asked: Option<Asked>,
+}
+
+/// A message of a subagent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    /// How many calls the subagent had made before.
+    pub after: usize,
+    pub text: String,
+    pub(crate) message: Option<acp::MessageId>,
+}
+
+/// When a call ran, in the milliseconds of [`Session::set_time`]. Empty for
+/// replayed history, which does not say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Time {
+    pub started: Option<u64>,
+    pub finished: Option<u64>,
+    /// The duration the agent itself measured.
+    pub measured: Option<u64>,
+}
+
+impl Time {
+    /// Notes that the call is known, and maybe over, at this time.
+    pub(crate) fn pass(&mut self, finished: bool, now: Option<u64>) {
+        // One that is over when first seen says nothing about its time.
+        if !finished && self.started.is_none() {
+            self.started = now;
+        } else if finished && self.finished.is_none() && self.started.is_some() {
+            self.finished = now;
+        }
+    }
+
+    /// How long the call took, or has been running.
+    pub fn elapsed(&self, now: u64) -> Option<u64> {
+        self.measured
+            .or_else(|| Some(self.finished.unwrap_or(now).saturating_sub(self.started?)))
+    }
 }
 
 impl ToolCall {
+    /// A call of which nothing but the id is known.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: None,
+            title: "Tool call".to_string(),
+            kind: acp::ToolKind::Other,
+            status: acp::ToolCallStatus::Pending,
+            content: Vec::new(),
+            locations: Vec::new(),
+            raw_input: None,
+            raw_output: None,
+            subagent: false,
+            children: Vec::new(),
+            said: Vec::new(),
+            time: Time::default(),
+            exit_code: None,
+            asked: None,
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        tools::is_finished(self.status)
+    }
+
     /// This call or one of its subagent's.
     pub fn find(&self, id: &str) -> Option<&ToolCall> {
         if self.id == id {

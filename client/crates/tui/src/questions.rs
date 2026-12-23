@@ -1,0 +1,860 @@
+//! Questions with ready answers, asked one after the other.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use acp_client::{PendingRequestId, schema as acp};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use sub_core::{custom_field, place};
+
+use crate::choices::one_line;
+use crate::dialog::Panel;
+use crate::editor::{Editor, columns};
+use crate::{blocks, composer, theme};
+
+/// Rows of a preview under the answers; Ctrl+O shows all of it.
+const PREVIEW_ROWS: usize = 12;
+
+#[derive(Debug)]
+pub struct Questions {
+    pub id: PendingRequestId,
+    message: String,
+    all: Vec<Question>,
+    /// The question on the screen; after the last one, what was answered.
+    step: usize,
+    /// Starts empty, so that a stray Enter answers nothing.
+    at: Option<usize>,
+    /// The preview is in the part that scrolls.
+    unfolded: bool,
+    /// Rows of the panel with each entry, and the entries in full view.
+    rows: Vec<Range<usize>>,
+    visible: Range<usize>,
+}
+
+#[derive(Debug)]
+struct Question {
+    name: String,
+    /// The field for an answer in the user's own words.
+    own: Option<String>,
+    header: String,
+    text: String,
+    required: bool,
+    many: Option<Range<u64>>,
+    options: Vec<Answer>,
+    typed: Editor,
+    error: Option<String>,
+}
+
+#[derive(Debug)]
+struct Answer {
+    value: String,
+    label: String,
+    about: Option<String>,
+    preview: Option<String>,
+    chosen: bool,
+}
+
+/// What can be picked on one screen, in this order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Entry {
+    Option(usize),
+    Own,
+    Next,
+    Skip,
+}
+
+impl Questions {
+    /// `None` when the form is anything but questions with ready answers.
+    pub fn new(
+        id: PendingRequestId,
+        message: &str,
+        schema: &acp::ElicitationSchema,
+    ) -> Option<Self> {
+        let fields = &schema.properties;
+        let required = schema.required.as_deref().unwrap_or_default();
+        let mut names: Vec<&String> = fields
+            .keys()
+            .filter(|name| {
+                let question = name.strip_suffix("_custom");
+                question.is_none_or(|question| !fields.contains_key(question))
+            })
+            .collect();
+        names.sort_by_key(|name| place(name));
+        let single = names.len() == 1;
+        let mut all = Vec::new();
+        for name in names {
+            let own = custom_field(name);
+            let own = match fields.get(&own) {
+                Some(acp::ElicitationPropertySchema::String(_)) => Some(own),
+                Some(_) => return None,
+                None => None,
+            };
+            let mut question = Question::new(name, own, fields.get(name)?)?;
+            question.required = required.contains(name);
+            if single && !message.trim().is_empty() {
+                question.text = message.to_string();
+            }
+            all.push(question);
+        }
+        if all.is_empty() {
+            return None;
+        }
+        let mut questions = Self {
+            id,
+            message: if single { "" } else { message }.to_string(),
+            all,
+            step: 0,
+            at: None,
+            unfolded: false,
+            rows: Vec::new(),
+            visible: 0..0,
+        };
+        questions.go(0);
+        Some(questions)
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        let several = self.all.len() > 1;
+        let Some(question) = self.all.get(self.step) else {
+            return vec![Entry::Next, Entry::Skip];
+        };
+        let mut entries: Vec<_> = (0..question.options.len()).map(Entry::Option).collect();
+        if question.own.is_some() {
+            entries.push(Entry::Own);
+        }
+        if question.many.is_some() {
+            entries.push(Entry::Next);
+        }
+        if !several {
+            entries.push(Entry::Skip);
+        }
+        entries
+    }
+
+    fn current(&self) -> Option<Entry> {
+        self.at.and_then(|at| self.entries().get(at).copied())
+    }
+
+    fn go(&mut self, step: usize) {
+        self.step = step;
+        self.unfolded = false;
+        // Only a place to type may have the focus without being asked for.
+        self.at = match self.all.get(step) {
+            Some(question) if question.options.is_empty() => Some(0),
+            _ => None,
+        };
+    }
+
+    fn last(&self) -> usize {
+        // A single question needs no overview.
+        if self.all.len() > 1 {
+            self.all.len()
+        } else {
+            0
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.current() == Some(Entry::Own)
+            && let Some(question) = self.all.get_mut(self.step)
+        {
+            question.typed.insert(&one_line(text));
+            question.error = None;
+        }
+    }
+
+    pub fn key(&mut self, key: &KeyEvent) -> Option<acp::ElicitationAction> {
+        let count = self.entries().len();
+        let typing = self.current() == Some(Entry::Own);
+        let plain = key.modifiers.is_empty();
+        match key.code {
+            KeyCode::Char('o') if key.modifiers == KeyModifiers::CONTROL => {
+                self.unfolded = !self.unfolded;
+            }
+            KeyCode::Down => self.at = Some(self.at.map_or(0, |at| (at + 1) % count)),
+            KeyCode::Up => self.at = Some(self.at.map_or(count - 1, |at| (at + count - 1) % count)),
+            KeyCode::Tab if self.step < self.last() => self.go(self.step + 1),
+            KeyCode::BackTab if self.step > 0 => self.go(self.step - 1),
+            KeyCode::Enter if plain => return self.pick(self.at?, false),
+            _ if typing => {
+                // The answer is one line; Ctrl+J and friends do nothing.
+                if !composer::is_newline(key)
+                    && let Some(question) = self.all.get_mut(self.step)
+                {
+                    composer::edit(&mut question.typed, key);
+                    question.error = None;
+                }
+            }
+            KeyCode::Right if self.step < self.last() => self.go(self.step + 1),
+            KeyCode::Left if self.step > 0 => self.go(self.step - 1),
+            KeyCode::Char(' ') if plain => {
+                let at = self.at?;
+                if matches!(self.current(), Some(Entry::Option(_))) {
+                    return self.pick(at, false);
+                }
+            }
+            KeyCode::Char(c @ '1'..='9') if plain => return self.click(c),
+            _ => {}
+        }
+        None
+    }
+
+    /// Picks the entry with this number.
+    pub fn click(&mut self, digit: char) -> Option<acp::ElicitationAction> {
+        let index = usize::try_from(digit.to_digit(10)?).ok()?.checked_sub(1)?;
+        self.visible
+            .contains(&index)
+            .then(|| self.pick(index, true))?
+    }
+
+    /// `direct` when it was not selected before.
+    fn pick(&mut self, index: usize, direct: bool) -> Option<acp::ElicitationAction> {
+        let entry = *self.entries().get(index)?;
+        if !self.visible.contains(&index) {
+            return None;
+        }
+        self.at = Some(index);
+        let last = self.last();
+        let Some(question) = self.all.get_mut(self.step) else {
+            return match entry {
+                Entry::Skip => Some(acp::ElicitationAction::Decline),
+                _ => self.submit(),
+            };
+        };
+        question.error = None;
+        match entry {
+            Entry::Skip => return Some(acp::ElicitationAction::Decline),
+            Entry::Option(option) if question.many.is_some() => {
+                let option = question.options.get_mut(option)?;
+                option.chosen = !option.chosen;
+                return None;
+            }
+            Entry::Option(option) => {
+                question.typed.take();
+                for (at, other) in question.options.iter_mut().enumerate() {
+                    other.chosen = at == option;
+                }
+            }
+            Entry::Own if direct || question.typed.text().trim().is_empty() => return None,
+            Entry::Own if question.many.is_some() => {
+                self.at = Some(index + 1);
+                return None;
+            }
+            Entry::Own => {
+                for option in &mut question.options {
+                    option.chosen = false;
+                }
+            }
+            Entry::Next => {
+                question.error = question.wrong(last == 0);
+                if question.error.is_some() {
+                    return None;
+                }
+            }
+        }
+        if last == 0 {
+            return self.submit();
+        }
+        self.go(self.step + 1);
+        None
+    }
+
+    fn submit(&mut self) -> Option<acp::ElicitationAction> {
+        let mut content = BTreeMap::new();
+        for index in 0..self.all.len() {
+            let question = &mut self.all[index];
+            question.error = question.wrong(false);
+            if question.error.is_some() {
+                self.go(index);
+                return None;
+            }
+            question.answer(&mut content);
+        }
+        Some(acp::ElicitationAction::Accept(
+            acp::ElicitationAcceptAction::new().content(content),
+        ))
+    }
+
+    pub fn panel(&mut self, width: u16, muted: bool) -> Panel {
+        let mut panel = Panel {
+            detail: vec![Line::styled("The agent asks", theme::SELECTED)],
+            ..Panel::default()
+        };
+        if !self.message.trim().is_empty() {
+            let message = sub_render::plain(&self.message, width);
+            panel.detail.extend(blocks::styled(message, theme::DIM));
+        }
+        if self.last() > 0 {
+            panel.detail.push(self.steps(width));
+        }
+        self.rows.clear();
+        self.visible = 0..0;
+        let entries = self.entries();
+        let several = self.last() > 0;
+        let at = self.at;
+        let Some(question) = self.all.get_mut(self.step) else {
+            for question in &self.all {
+                panel.detail.extend(question.review(width));
+            }
+            panel.answers.push(Line::default());
+            for (index, label) in ["Submit these answers", "Skip all the questions"]
+                .into_iter()
+                .enumerate()
+            {
+                let focused = at == Some(index);
+                let start = panel.answers.len();
+                panel
+                    .answers
+                    .extend(entry(index, None, label, focused, muted, width));
+                self.rows.push(start..panel.answers.len());
+            }
+            panel.focus = at.map(|at| self.rows[at].end - 1);
+            panel.help = "↑/↓ or a number to choose · ← to go back · esc to cancel".to_string();
+            return panel;
+        };
+        panel.detail.push(Line::default());
+        let text = sub_render::plain(&question.text, width);
+        panel.detail.extend(blocks::styled(text, theme::BOLD));
+        let many = question.many.is_some();
+        let rows = &mut panel.answers;
+        rows.push(Line::default());
+        for (index, kind) in entries.iter().enumerate() {
+            let focused = at == Some(index);
+            let start = rows.len();
+            match *kind {
+                Entry::Option(option) => {
+                    let option = &question.options[option];
+                    let mark = mark(many, option.chosen);
+                    rows.extend(entry(index, mark, &option.label, focused, muted, width));
+                    if let Some(about) = &option.about {
+                        let indent = if many { "       " } else { "     " };
+                        let room = width.saturating_sub(columns(indent)).max(1);
+                        let about = sub_render::plain(&one_line(about), room);
+                        rows.extend(blocks::hang(
+                            blocks::styled(about, theme::DIM),
+                            Span::raw(indent),
+                            indent,
+                        ));
+                    }
+                }
+                Entry::Own if focused || !question.typed.is_empty() => {
+                    let chosen = !question.typed.text().trim().is_empty();
+                    let lead = lead(index, mark(many, chosen), focused);
+                    let indent = columns(&lead);
+                    let field = width.saturating_sub(indent).max(2);
+                    let (row, column) = question.typed.cursor(field);
+                    if focused {
+                        panel.cursor = Some((start + row, column + indent));
+                    }
+                    let spans = question.typed.rows(field).to_vec();
+                    for (part, range) in spans.into_iter().enumerate() {
+                        let lead = if part == 0 {
+                            lead.clone()
+                        } else {
+                            " ".repeat(usize::from(indent))
+                        };
+                        let text = question.typed.text()[range].to_string();
+                        let style = style(focused, muted);
+                        rows.push(Line::from(vec![
+                            Span::styled(lead, style),
+                            Span::styled(text, style),
+                        ]));
+                    }
+                }
+                Entry::Own => {
+                    let label = "Type something else…";
+                    rows.extend(entry(index, mark(many, false), label, false, muted, width));
+                }
+                Entry::Next => {
+                    let label = if several { "Next" } else { "Submit" };
+                    rows.extend(entry(index, None, label, focused, muted, width));
+                }
+                Entry::Skip => rows.extend(entry(
+                    index,
+                    None,
+                    "Skip the question",
+                    focused,
+                    muted,
+                    width,
+                )),
+            }
+            self.rows.push(start..rows.len());
+            if focused {
+                panel.focus = Some(rows.len() - 1);
+            }
+        }
+        if let Some(error) = &question.error {
+            rows.extend(blocks::styled(
+                sub_render::plain(error, width),
+                theme::ERROR,
+            ));
+        }
+        let previews = question.previews(width);
+        if !previews.is_empty() {
+            let shown = match at.and_then(|at| entries.get(at)) {
+                Some(Entry::Option(option)) => previews.get(*option).cloned().unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            if self.unfolded {
+                panel.detail.extend(shown);
+            } else {
+                // As tall as the tallest, or the screen jumps with each key.
+                let tallest = previews.iter().map(Vec::len).max().unwrap_or(0);
+                let height = tallest.min(PREVIEW_ROWS);
+                let hidden = shown.len().saturating_sub(height);
+                let mut shown = shown;
+                if hidden > 0 {
+                    shown.truncate(height - 1);
+                    shown.push(blocks::more(hidden + 1, width));
+                }
+                shown.resize(height, Line::default());
+                rows.push(Line::default());
+                rows.extend(shown);
+            }
+        }
+        panel.help = help(at.and_then(|at| entries.get(at).copied()), many, several);
+        panel
+    }
+
+    /// The questions by their short names, with what is done.
+    fn steps(&self, width: u16) -> Line<'static> {
+        let mut spans = Vec::new();
+        for (index, question) in self.all.iter().enumerate() {
+            let (mark, done) = if question.answered() {
+                ("✓", theme::OK)
+            } else {
+                ("○", theme::DIM)
+            };
+            let style = if index == self.step {
+                theme::SELECTED
+            } else {
+                Style::new()
+            };
+            spans.push(Span::styled(mark, done));
+            spans.push(Span::styled(format!(" {}", question.header), style));
+            spans.push(Span::raw("   "));
+        }
+        let review = self.step == self.all.len();
+        spans.push(Span::styled(
+            "Review",
+            if review { theme::SELECTED } else { theme::DIM },
+        ));
+        let line = Line::from(spans);
+        if line.width() <= usize::from(width) {
+            return line;
+        }
+        let text = match self.all.get(self.step) {
+            Some(question) => format!(
+                "{} of {}  {}",
+                self.step + 1,
+                self.all.len(),
+                question.header
+            ),
+            None => "Review".to_string(),
+        };
+        Line::styled(crate::view::cut(&text, width), theme::SELECTED)
+    }
+
+    /// The panel rows of each entry in view, with the number that picks it.
+    pub fn show(&mut self, rows: Range<usize>) -> impl Iterator<Item = (usize, char)> + '_ {
+        let first = self.rows.partition_point(|r| r.start < rows.start);
+        let end = self.rows.partition_point(|r| r.end <= rows.end);
+        self.visible = first..end.max(first);
+        self.visible
+            .clone()
+            .take_while(|index| *index < 9)
+            .flat_map(|index| {
+                let digit = char::from(b'1' + index as u8);
+                self.rows[index].clone().map(move |row| (row, digit))
+            })
+    }
+}
+
+fn help(at: Option<Entry>, many: bool, several: bool) -> String {
+    let mut help = match at {
+        Some(Entry::Own) => "type your answer · enter to go on".to_string(),
+        _ if many => "↑/↓ to move · space or a number to choose".to_string(),
+        _ => "↑/↓ or a number to choose · enter to confirm".to_string(),
+    };
+    if several {
+        help.push_str(match at {
+            Some(Entry::Own) => " · tab next question",
+            _ => " · ←/→ questions",
+        });
+    }
+    help.push_str(" · esc to cancel");
+    help
+}
+
+fn style(focused: bool, muted: bool) -> Style {
+    if muted {
+        theme::DIM
+    } else if focused {
+        theme::SELECTED
+    } else {
+        Style::new()
+    }
+}
+
+fn mark(many: bool, chosen: bool) -> Option<&'static str> {
+    match (many, chosen) {
+        (true, true) => Some("☒"),
+        (true, false) => Some("☐"),
+        (false, true) => Some("✓"),
+        (false, false) => None,
+    }
+}
+
+fn lead(index: usize, mark: Option<&str>, focused: bool) -> String {
+    let arrow = if focused { "❯" } else { " " };
+    let mark = mark.map_or(String::new(), |mark| format!("{mark} "));
+    format!("{arrow} {}. {mark}", index + 1)
+}
+
+fn entry(
+    index: usize,
+    mark: Option<&str>,
+    label: &str,
+    focused: bool,
+    muted: bool,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let lead = lead(index, mark, focused);
+    let indent = if mark.is_some() { "       " } else { "     " };
+    let room = width.saturating_sub(columns(&lead)).max(1);
+    let style = style(focused, muted);
+    let label = blocks::styled(sub_render::plain(&one_line(label), room), style);
+    blocks::hang(label, Span::styled(lead, style), indent)
+}
+
+impl Question {
+    fn new(
+        name: &str,
+        own: Option<String>,
+        property: &acp::ElicitationPropertySchema,
+    ) -> Option<Self> {
+        use acp::ElicitationPropertySchema as Schema;
+        let plain = |values: &[String]| {
+            let options = values.iter().map(|value| Answer {
+                value: value.clone(),
+                label: value.clone(),
+                about: None,
+                preview: None,
+                chosen: false,
+            });
+            options.collect::<Vec<_>>()
+        };
+        let titled = |options: &[acp::EnumOption]| options.iter().map(Answer::new).collect();
+        let (title, description, many, mut options, defaults) = match property {
+            Schema::String(s) => {
+                let options: Vec<_> = match (&s.one_of, &s.enum_values) {
+                    (Some(options), _) => titled(options),
+                    (None, Some(values)) => plain(values),
+                    // A question of the agent itself without ready answers.
+                    (None, None)
+                        if name.starts_with("question_")
+                            && own.is_none()
+                            && s.min_length.is_none()
+                            && s.max_length.is_none() =>
+                    {
+                        Vec::new()
+                    }
+                    (None, None) => return None,
+                };
+                (
+                    &s.title,
+                    &s.description,
+                    None,
+                    options,
+                    s.default.clone().into_iter().collect::<Vec<_>>(),
+                )
+            }
+            Schema::Array(s) => {
+                let options = match &s.items {
+                    acp::MultiSelectItems::String(items) => plain(&items.values),
+                    acp::MultiSelectItems::Titled(items) => titled(&items.options),
+                    _ => return None,
+                };
+                let limits = s.min_items.unwrap_or(0)..s.max_items.unwrap_or(u64::MAX);
+                (
+                    &s.title,
+                    &s.description,
+                    Some(limits),
+                    options,
+                    s.default.clone().unwrap_or_default(),
+                )
+            }
+            _ => return None,
+        };
+        for option in &mut options {
+            option.chosen = defaults.contains(&option.value);
+        }
+        let mut typed = Editor::default();
+        let own = if options.is_empty() && many.is_none() {
+            typed.insert(&one_line(&defaults.concat()));
+            Some(name.to_string())
+        } else {
+            own
+        };
+        let header = one_line(title.as_deref().unwrap_or(name));
+        Some(Self {
+            name: name.to_string(),
+            own,
+            text: description.clone().unwrap_or_else(|| header.clone()),
+            header,
+            required: false,
+            many,
+            options,
+            typed,
+            error: None,
+        })
+    }
+
+    fn answered(&self) -> bool {
+        self.options.iter().any(|option| option.chosen) || !self.typed.text().trim().is_empty()
+    }
+
+    /// Why it cannot be sent like this.
+    fn wrong(&self, needed: bool) -> Option<String> {
+        if !self.answered() {
+            return (needed || self.required).then(|| "Please choose an answer".to_string());
+        }
+        let limits = self.many.as_ref()?;
+        let chosen = self.options.iter().filter(|option| option.chosen).count() as u64;
+        // The user's own words stand for as many as they like.
+        if chosen < limits.start && self.typed.text().trim().is_empty() {
+            Some(format!("Choose at least {}", limits.start))
+        } else if chosen > limits.end {
+            Some(format!("Choose at most {}", limits.end))
+        } else {
+            None
+        }
+    }
+
+    fn answer(&self, content: &mut BTreeMap<String, acp::ElicitationContentValue>) {
+        use acp::ElicitationContentValue as Value;
+        let chosen = self.options.iter().filter(|option| option.chosen);
+        let mut chosen: Vec<String> = chosen.map(|option| option.value.clone()).collect();
+        if !chosen.is_empty() {
+            let value = if self.many.is_some() {
+                Value::StringArray(chosen)
+            } else {
+                Value::String(chosen.swap_remove(0))
+            };
+            content.insert(self.name.clone(), value);
+        }
+        let typed = self.typed.text().trim();
+        if let Some(own) = &self.own
+            && !typed.is_empty()
+        {
+            content.insert(own.clone(), Value::String(typed.to_string()));
+        }
+    }
+
+    fn review(&self, width: u16) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::default()];
+        lines.extend(blocks::styled(
+            sub_render::plain(&self.text, width),
+            theme::DIM,
+        ));
+        let chosen = self.options.iter().filter(|option| option.chosen);
+        let mut parts: Vec<_> = chosen.map(|option| one_line(&option.label)).collect();
+        let typed = self.typed.text().trim();
+        if !typed.is_empty() {
+            parts.push(typed.to_string());
+        }
+        let (text, style) = if parts.is_empty() {
+            ("(no answer)".to_string(), theme::DIM)
+        } else {
+            (parts.join(", "), theme::BOLD)
+        };
+        let text = sub_render::plain(&text, width.saturating_sub(2).max(1));
+        lines.extend(blocks::hang(
+            blocks::styled(text, style),
+            Span::styled("→ ", theme::ACCENT),
+            "  ",
+        ));
+        lines
+    }
+
+    /// One for each option, or none at all.
+    fn previews(&self, width: u16) -> Vec<Vec<Line<'static>>> {
+        if self.options.iter().all(|option| option.preview.is_none()) {
+            return Vec::new();
+        }
+        let inner = width.saturating_sub(2).max(1);
+        let options = self.options.iter().map(|option| match &option.preview {
+            Some(preview) => blocks::hang(
+                sub_render::plain(preview.trim_end(), inner),
+                Span::styled("│ ", theme::RULE),
+                "│ ",
+            ),
+            None => Vec::new(),
+        });
+        options.collect()
+    }
+}
+
+impl Answer {
+    fn new(option: &acp::EnumOption) -> Self {
+        let meta = option.meta.as_ref();
+        let preview = meta
+            .and_then(|meta| {
+                meta.get("_claude/askUserQuestionOption")?
+                    .get("preview")?
+                    .as_str()
+            })
+            .filter(|preview| !preview.trim().is_empty());
+        Self {
+            value: option.value.clone(),
+            label: option.title.clone(),
+            about: option.description.clone().filter(|text| !text.is_empty()),
+            preview: preview.map(str::to_string),
+            chosen: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use KeyCode::{BackTab, Char, Down, Enter, Left};
+    use serde_json::{Value, json};
+
+    fn questions(message: &str, fields: Value) -> Option<Questions> {
+        let schema = json!({"type": "object", "properties": fields});
+        let schema = serde_json::from_value(schema).expect("schema");
+        Questions::new(PendingRequestId(1), message, &schema)
+    }
+
+    fn screen(questions: &mut Questions) -> String {
+        let panel = questions.panel(60, false);
+        let _ = questions.show(0..panel.answers.len()).count();
+        let lines = panel.detail.iter().chain(&panel.answers);
+        lines.map(|line| format!("{line}\n")).collect()
+    }
+
+    /// Presses keys as a user does: each one after a look at the screen.
+    fn press(questions: &mut Questions, codes: &[KeyCode]) -> Option<acp::ElicitationAction> {
+        let mut answer = None;
+        for code in codes {
+            screen(questions);
+            answer = questions.key(&KeyEvent::new(*code, KeyModifiers::NONE));
+        }
+        answer
+    }
+
+    fn sent(answer: Option<acp::ElicitationAction>) -> Value {
+        let Some(acp::ElicitationAction::Accept(accept)) = answer else {
+            panic!("not accepted: {answer:?}");
+        };
+        json!(accept.content)
+    }
+
+    fn depth() -> Value {
+        json!({
+            "question_0": {"type": "string", "title": "Depth", "oneOf": [
+                {"const": "3", "title": "Three", "description": "As it is"},
+                {"const": "4", "title": "Four"}]},
+            "question_0_custom": {"type": "string", "title": "Other"}
+        })
+    }
+
+    #[test]
+    fn one_question_is_answered_with_one_key() {
+        let mut asked = questions("How deep?", depth()).expect("questions");
+        let text = screen(&mut asked);
+        for part in [
+            "How deep?",
+            "1. Three\n     As it is",
+            "3. Type something else",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert_eq!(press(&mut asked, &[Enter]), None, "nothing is selected yet");
+        assert_eq!(
+            sent(press(&mut asked, &[Char('2')])),
+            json!({"question_0": "4"})
+        );
+        let skipped = press(&mut asked, &[Char('4')]);
+        assert_eq!(skipped, Some(acp::ElicitationAction::Decline));
+    }
+
+    #[test]
+    fn own_words_replace_a_single_answer() {
+        let mut asked = questions("How deep?", depth()).expect("questions");
+        assert_eq!(press(&mut asked, &[Char('3'), Enter]), None, "still empty");
+        // Digits are text now.
+        let answer = press(&mut asked, &[Char('1'), Char('2'), Enter]);
+        assert_eq!(sent(answer), json!({"question_0_custom": "12"}));
+    }
+
+    #[test]
+    fn several_questions_end_with_a_review() {
+        let mut fields = depth();
+        fields["question_10"] =
+            json!({"type": "string", "title": "Name", "description": "Its name?"});
+        fields["question_2"] = json!({"type": "array", "title": "Who", "description": "Who lives there?",
+            "items": {"anyOf": [{"const": "crab", "title": "Crab"}, {"const": "kelp", "title": "Kelp"}]}});
+        fields["question_2_custom"] = json!({"type": "string"});
+        let mut asked = questions("Please answer", fields).expect("questions");
+        press(&mut asked, &[Char('1')]);
+        assert!(screen(&mut asked).contains("Who lives there?"));
+        press(
+            &mut asked,
+            &[Char('1'), Char('2'), Char('3'), Char('x'), Enter, Enter],
+        );
+        // A question without ready answers takes text at once.
+        assert!(screen(&mut asked).contains("Its name?"));
+        press(&mut asked, &[Char('9'), Enter]);
+        let review = screen(&mut asked);
+        for part in ["→ Three", "→ Crab, Kelp, x", "→ 9", "1. Submit"] {
+            assert!(review.contains(part), "{part}: {review}");
+        }
+        // Going back keeps the answers.
+        press(&mut asked, &[Left, BackTab]);
+        assert!(screen(&mut asked).contains("☒ Crab"));
+        press(&mut asked, &[Char('1'), Char('4')]);
+        press(&mut asked, &[Enter, Down]);
+        assert_eq!(
+            sent(press(&mut asked, &[Enter])),
+            json!({"question_0": "3", "question_2": ["kelp"], "question_2_custom": "x",
+                   "question_10": "9"})
+        );
+    }
+
+    #[test]
+    fn a_preview_shows_for_the_selected_answer() {
+        let preview = |text: &str| json!({"_claude/askUserQuestionOption": {"preview": text}});
+        let mut asked = questions(
+            "Which?",
+            json!({"question_0": {"type": "string", "oneOf": [
+            {"const": "a", "title": "A", "_meta": preview("one")},
+            {"const": "b", "title": "B", "_meta": preview("two\nrows")}]}}),
+        )
+        .expect("questions");
+        let before = screen(&mut asked);
+        assert!(!before.contains("one"));
+        press(&mut asked, &[Down]);
+        let one = screen(&mut asked);
+        assert!(one.contains("│ one"), "{one}");
+        press(&mut asked, &[Down]);
+        let two = screen(&mut asked);
+        assert!(two.contains("│ rows") && !two.contains("one"), "{two}");
+        assert_eq!(before.lines().count(), two.lines().count());
+    }
+
+    #[test]
+    fn any_other_form_is_not_a_list_of_questions() {
+        for fields in [
+            json!({}),
+            json!({"name": {"type": "string"}}),
+            json!({"question_0": {"type": "string", "maxLength": 3}}),
+            json!({"a": {"type": "string", "enum": ["x"]}, "b": {"type": "boolean"}}),
+        ] {
+            assert!(questions("?", fields.clone()).is_none(), "{fields}");
+        }
+    }
+}

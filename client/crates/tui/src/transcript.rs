@@ -5,13 +5,15 @@
 //! not grow with the length of the conversation.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
-use sub_core::{Block, BlockId, BlockKind};
+use sub_core::{Block, BlockId, BlockKind, ToolCall};
 use sub_render::MarkdownStream;
 
+use crate::cards::{self, Scene, View};
 use crate::{blocks, theme};
 
 /// Laid-out blocks kept around; far more than any screen shows.
@@ -27,8 +29,12 @@ enum Position {
     At { item: usize, row: usize },
 }
 
+/// What the lines of an item were made from: the number of its blocks, the
+/// sum of their revisions, and the second if its time is running.
+type Stamp = (usize, u64, u64);
+
 struct Entry {
-    rev: u64,
+    stamp: Stamp,
     width: u16,
     expanded: bool,
     lines: Vec<Line<'static>>,
@@ -46,6 +52,10 @@ pub struct Transcript {
     height: u16,
     frame: u64,
     cache: HashMap<BlockId, Entry>,
+    pub scene: Scene,
+    /// The group looked at last, so that a long one is not searched for
+    /// again for each of its blocks.
+    group: Range<usize>,
     expand_all: bool,
     /// Blocks shown the other way round than `expand_all`.
     flipped: HashSet<BlockId>,
@@ -75,6 +85,8 @@ impl Default for Transcript {
             height: 0,
             frame: 0,
             cache: HashMap::new(),
+            scene: Scene::default(),
+            group: 0..0,
             expand_all: false,
             flipped: HashSet::new(),
             rows: Vec::new(),
@@ -141,15 +153,19 @@ impl Transcript {
     /// Moves to the next row that contains `query`, ignoring case; false if
     /// there is none in that direction.
     pub fn find(&mut self, query: &str, forward: bool, all: &[Block]) -> bool {
+        self.group = 0..0;
         let query = query.to_lowercase();
         if query.is_empty() || self.width == 0 {
             return false;
         }
         let found = |t: &mut Self, item: usize| -> Vec<usize> {
-            let Some(block) = item.checked_sub(1).and_then(|index| all.get(index)) else {
+            let Some(index) = item.checked_sub(1).filter(|index| *index < all.len()) else {
                 return Vec::new();
             };
-            t.layout(block);
+            if t.layout(index, all) == 0 {
+                return Vec::new();
+            }
+            let block = &all[index];
             let lines = t.cache.get(&block.id).map_or(&[][..], |e| &e.lines);
             let rows = lines.iter().enumerate();
             rows.filter(|(_, line)| text_of(line).to_lowercase().contains(&query))
@@ -247,6 +263,7 @@ impl Transcript {
     pub fn draw(&mut self, area: Rect, buf: &mut Buffer, header: &[Line<'static>], all: &[Block]) {
         self.frame += 1;
         self.area = area;
+        self.group = 0..0;
         self.rows.clear();
         if area.is_empty() {
             return;
@@ -396,16 +413,57 @@ impl Transcript {
     fn height_of(&mut self, item: usize, header: &[Line<'static>], all: &[Block]) -> usize {
         match item.checked_sub(1) {
             None => header.len() + 1,
-            Some(index) => all.get(index).map_or(0, |block| self.layout(block) + 1),
+            Some(index) if index < all.len() => match self.layout(index, all) {
+                0 => 0,
+                rows => rows + 1,
+            },
+            Some(_) => 0,
         }
     }
 
-    fn layout(&mut self, block: &Block) -> usize {
+    /// The neighbouring blocks that are shown as one with block `index`.
+    fn group(&mut self, index: usize, all: &[Block]) -> Range<usize> {
+        if self.group.contains(&index) {
+            return self.group.clone();
+        }
+        let Some(group) = all[index].group() else {
+            return index..index + 1;
+        };
+        let same = |block: &&Block| block.group() == Some(group);
+        let before = all[..index].iter().rev().take_while(same).count();
+        let after = all[index..].iter().take_while(same).count();
+        self.group = index - before..index + after;
+        self.group.clone()
+    }
+
+    pub fn shows(&self, id: BlockId) -> bool {
+        self.rows.contains(&Some(id))
+    }
+
+    /// Lays out block `index`; its rows. The first block of a group stands
+    /// for all of it, the others have no rows.
+    fn layout(&mut self, index: usize, all: &[Block]) -> usize {
+        let group = self.group(index, all);
+        if group.start != index {
+            return 0;
+        }
+        let block = &all[index];
+        let calls: Vec<&ToolCall> = all[group.clone()]
+            .iter()
+            .filter_map(|block| match &block.kind {
+                BlockKind::Tool(call) => Some(&**call),
+                _ => None,
+            })
+            .collect();
+        let running = calls.iter().any(|call| !call.finished());
+        let revs = all[group].iter().map(|block| block.rev).sum();
+        let second = if running { self.scene.now / 1000 } else { 0 };
+        let stamp = (calls.len(), revs, second);
         let expanded = self.expand_all != self.flipped.contains(&block.id);
         let (width, frame) = (self.width, self.frame);
         let mut stream = None;
         if let Some(entry) = self.cache.get_mut(&block.id) {
-            if entry.rev == block.rev && entry.width == width && entry.expanded == expanded {
+            if entry.stamp == stamp && entry.width == width && entry.expanded == expanded {
                 entry.used = frame;
                 return entry.lines.len();
             }
@@ -424,13 +482,24 @@ impl Transcript {
                 let lines = blocks::agent(markdown.lines(width.saturating_sub(2).max(1)));
                 (lines, Some((markdown, pushed)))
             }
-            kind => (blocks::render(kind, width, expanded), None),
+            kind => {
+                let view = View {
+                    width,
+                    expanded,
+                    scene: &self.scene,
+                };
+                let lines = match block.group() {
+                    Some(group) => cards::calls(&calls, Some(group), view),
+                    None => blocks::render(kind, view),
+                };
+                (lines, None)
+            }
         };
         let height = lines.len();
         self.cache.insert(
             block.id,
             Entry {
-                rev: block.rev,
+                stamp,
                 width,
                 expanded,
                 lines,
@@ -668,5 +737,39 @@ mod tests {
         assert_eq!(screen(&mut t, 40, 10, &all)[1], "❯ message 1");
         assert!(!t.find("nowhere", true, &all));
         assert!(t.find("message 1", true, &all), "from the top again");
+    }
+
+    /// Several looks in a row are one card, until something else comes.
+    #[test]
+    fn neighbouring_looks_are_one_card() {
+        let look = |id: u64| {
+            let call = ToolCall {
+                id: format!("c{id}"),
+                name: None,
+                title: "Read a.rs".into(),
+                kind: acp_client::schema::ToolKind::Read,
+                status: acp_client::schema::ToolCallStatus::Completed,
+                content: Vec::new(),
+                locations: Vec::new(),
+                raw_input: None,
+                raw_output: None,
+                subagent: false,
+                children: Vec::new(),
+                said: Vec::new(),
+                time: Default::default(),
+                exit_code: None,
+                asked: None,
+            };
+            Block {
+                id: BlockId(id),
+                rev: 1,
+                kind: BlockKind::Tool(Box::new(call)),
+            }
+        };
+        let all = [look(0), look(1), block(2, "stop"), look(3)];
+        let mut t = Transcript::default();
+        assert_eq!(t.group(1, &all), 0..2);
+        assert_eq!(t.group(2, &all), 2..3);
+        assert_eq!(t.group(3, &all), 3..4);
     }
 }

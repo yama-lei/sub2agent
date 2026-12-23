@@ -156,6 +156,7 @@ fn outline(session: &Session) -> Vec<String> {
             BlockKind::Thought { text, .. } => format!("thought: {text}"),
             BlockKind::Tool(tool) => format!("tool: {} {:?}", tool.title, tool.status),
             BlockKind::Plan(entries) => format!("plan: {}", entries.len()),
+            BlockKind::Asked(asked) => format!("asked: {:?}", asked.outcome),
             BlockKind::Shell(shell) => format!("shell: {}", shell.command),
             BlockKind::Notice { level, text } => format!("{level:?}: {text}"),
         })

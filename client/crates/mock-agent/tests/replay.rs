@@ -91,6 +91,10 @@ fn text_of(call: &Value) -> &str {
         .expect("text content")
 }
 
+fn everything_runs(update: &acp::SessionUpdate) -> bool {
+    message_text(std::slice::from_ref(update)).ends_with("running.")
+}
+
 fn server_is_up(update: &acp::SessionUpdate) -> bool {
     matches!(update, acp::SessionUpdate::ToolCallUpdate(call)
         if serde_json::to_string(call).is_ok_and(|json| json.contains("Watching src")))
@@ -105,8 +109,21 @@ async fn every_fixture_plays_to_the_end() {
         if path.extension().is_none_or(|extension| extension != "json") {
             continue;
         }
-        let cancelled = path.ends_with("cancelled-call.json");
-        let turn = play(&path, cancelled.then_some(server_is_up)).await;
+        played += 1;
+        // It asks; `the_questions_go_on_with_the_answers` plays it.
+        if path.ends_with("gallery-questions.json") {
+            continue;
+        }
+        let cancel: Option<fn(&acp::SessionUpdate) -> bool> =
+            if path.ends_with("cancelled-call.json") {
+                Some(server_is_up)
+            } else if path.ends_with("gallery-running.json") {
+                Some(everything_runs)
+            } else {
+                None
+            };
+        let cancelled = cancel.is_some();
+        let turn = play(&path, cancel).await;
         let name = path.display();
         let stop = if cancelled {
             acp::StopReason::Cancelled
@@ -123,9 +140,8 @@ async fn every_fixture_plays_to_the_end() {
         }
         let all = json!(turn.updates).to_string();
         assert!(!all.contains("{{"), "{name}: a placeholder is left");
-        played += 1;
     }
-    assert_eq!(played, 8);
+    assert_eq!(played, 16);
 }
 
 #[tokio::test]
@@ -297,4 +313,32 @@ async fn a_bad_speed_is_refused() {
         assert_eq!(output.status.code(), Some(2), "{speed}");
         assert!(String::from_utf8_lossy(&output.stderr).contains("speed must be"));
     }
+}
+
+#[tokio::test]
+async fn the_questions_go_on_with_the_answers() {
+    let agent = MockAgent::replay(&fixture("gallery-questions"));
+    let cwd = agent.cwd().to_path_buf();
+    let text = agent
+        .connect(async |mut conn| {
+            let form = acp::ElicitationFormCapabilities::new();
+            let caps = acp::ElicitationCapabilities::new().form(form);
+            let caps = acp::ClientCapabilities::new().elicitation(caps);
+            conn.initialize(caps).await;
+            let session = conn.request(acp::NewSessionRequest::new(&cwd)).await?;
+            let prompt = conn.send_prompt(&session.session_id, "go");
+            for _ in 0..4 {
+                let (_, responder) = conn.next_elicitation().await;
+                let action = acp::ElicitationAction::Decline;
+                responder.respond(acp::CreateElicitationResponse::new(action))?;
+            }
+            for _ in 0..2 {
+                let (_, responder) = conn.next_permission().await;
+                responder.respond(common::select("allow_once"))?;
+            }
+            prompt.await?;
+            Ok(message_text(&conn.drain()))
+        })
+        .await;
+    assert!(text.ends_with("Those were the questions."), "{text}");
 }
