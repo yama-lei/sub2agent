@@ -22,7 +22,7 @@ ARG BIN_STAGE=build
 
 # Keep the Rust version in sync with client/rust-toolchain.toml and the Zig
 # tools with ci.yml. The release and prebuilt stages skip both toolchains.
-FROM --platform=$BUILDPLATFORM rust:1.96.0-trixie AS clients
+FROM --platform=$BUILDPLATFORM rust:1.100.0-trixie AS clients
 WORKDIR /src
 ARG ZIG_VERSION=0.15.2
 ARG CARGO_ZIGBUILD_VERSION=0.23.0
