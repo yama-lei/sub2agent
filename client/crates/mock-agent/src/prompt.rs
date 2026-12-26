@@ -29,6 +29,8 @@ pub struct TurnPlan {
     pub turn: TurnHandle,
     pub client: acp::ClientCapabilities,
     pub vars: Vars,
+    /// Mark running tool calls `failed` if the turn is cancelled.
+    pub cancel_open_calls: bool,
 }
 
 /// Handles `session/prompt`: validates and records the prompt, then runs the
@@ -91,12 +93,13 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
         let vars: Vars = [
             ("prompt", text.clone()),
             ("session_id", request.session_id.to_string()),
+            ("turn", turn_id.clone()),
             ("cwd", session.record.cwd.display().to_string()),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_string(), value))
         .collect();
-        let (steps, stop_reason) = match agent.scenario.find_turn(&text) {
+        let (steps, stop_reason) = match agent.scenario.turn_for(&text, session.prompts) {
             Some(turn) => (turn.steps.clone(), turn.stop_reason),
             None => demo::plan(&demo::DemoInput {
                 prompt: &input,
@@ -113,6 +116,7 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
                 folders: &session.folders,
             }),
         };
+        session.prompts += 1;
         let turn = TurnHandle::new();
         session.turn = Some(turn.clone());
         Ok(TurnPlan {
@@ -122,6 +126,7 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
             turn,
             client: client.clone(),
             vars,
+            cancel_open_calls: agent.scenario.cancel_open_calls,
         })
     })
 }

@@ -2,6 +2,8 @@ package acp
 
 import (
 	"encoding/json"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -376,8 +378,85 @@ func TestCodexModelSelectionAndPlanReachTurn(t *testing.T) {
 	if ask.Method != "elicitation/create" {
 		t.Fatal(ask)
 	}
-	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"action":"accept","content":{"q":"yes"}}}`))
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"action":"accept","content":{"question_0":"yes"}}}`))
 	if !strings.Contains(string(r.lastAgent(t).Result), `"answers":["yes"]`) {
 		t.Fatal("answer lost")
+	}
+}
+
+// The Rust bridge plays the same file in client/crates/host/src/codex_tests.rs.
+func TestCodexItemsAreShownInFull(t *testing.T) {
+	raw, err := os.ReadFile("testdata/codex_items.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name       string
+		Codex, ACP []json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatal(err, len(cases))
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			r := newCodexRig()
+			for _, m := range c.Codex {
+				r.b.FromAgent(m)
+			}
+			for i := 0; i < max(len(r.toClient), len(c.ACP)); i++ {
+				var got struct {
+					SessionID string
+					Update    any
+				}
+				var want any
+				if i < len(r.toClient) {
+					_ = json.Unmarshal(r.toClient[i].Params, &got)
+				}
+				if i < len(c.ACP) {
+					_ = json.Unmarshal(c.ACP[i], &want)
+				}
+				if !reflect.DeepEqual(got.Update, want) || got.SessionID != "th1" {
+					t.Errorf("update %d\n got %v %v\nwant %v", i, got.SessionID, got.Update, want)
+				}
+			}
+		})
+	}
+}
+
+// They asked in a session that the editor did not know, so every tool of an
+// agent was turned down.
+func TestCodexAgentsAskInTheSessionOfTheUser(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromAgent([]byte(`{"method":"item/completed","params":{"threadId":"th1","item":{"type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"completed","receiverThreadIds":["kid"]}}}`))
+	r.b.FromAgent([]byte(`{"id":5,"method":"mcpServer/elicitation/request","params":{"threadId":"kid","serverName":"remote","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"exec_command"}}}`))
+	ask := r.lastClient(t)
+	if ask.Method != "session/request_permission" || !strings.Contains(string(ask.Params), `"sessionId":"th1"`) {
+		t.Fatal(ask.Method, string(ask.Params))
+	}
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}`))
+	if got := string(r.lastAgent(t).Result); !strings.Contains(got, "accept") {
+		t.Fatal(got)
+	}
+}
+
+func TestCodexQuestionsKeepTheirAnswersAndDescriptions(t *testing.T) {
+	r := newCodexRig()
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"th1","prompt":[{"type":"text","text":"x"}]}}`))
+	r.b.FromAgent([]byte(`{"id":5,"method":"item/tool/requestUserInput","params":{"threadId":"th1","questions":[
+		{"id":"db","header":"Database","question":"Which?","isOther":true,"options":[{"label":"JSON","description":"One file"},{"label":"SQLite","description":""}]},
+		{"id":"name","header":"Name","question":"What name?"},
+		{"id":"os","header":"System","question":"Where?","options":[{"label":"Linux","description":""}]}]}}`))
+	ask := r.lastClient(t)
+	for _, part := range []string{`"question_0":`, `"question_0_custom":`, `"const":"JSON"`, `"description":"One file"`, `"question_1":`, `"question_2":`} {
+		if !strings.Contains(string(ask.Params), part) {
+			t.Errorf("no %s in %s", part, ask.Params)
+		}
+	}
+	if strings.Contains(string(ask.Params), "question_2_custom") {
+		t.Error("an answer of their own that codex did not ask for")
+	}
+	r.b.FromClient([]byte(`{"jsonrpc":"2.0","id":` + string(ask.ID) + `,"result":{"action":"accept","content":{"question_0_custom":"Redis","question_2":"Linux"}}}`))
+	if got := string(r.lastAgent(t).Result); got != `{"answers":{"db":{"answers":["Redis"]},"os":{"answers":["Linux"]}}}` {
+		t.Fatal(got)
 	}
 }

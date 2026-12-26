@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,27 +166,38 @@ func (b *CodexBridge) questions(m *Msg) {
 		Questions []struct {
 			ID, Header, Question string
 			IsSecret, IsOther    bool
-			Options              []struct{ Label string }
+			Options              []struct{ Label, Description string }
 		}
 	}
 	_ = json.Unmarshal(m.Params, &p)
 	props := map[string]any{}
 	var keys []string
 	for _, q := range p.Questions {
-		if q.ID == "" || q.IsSecret || props[q.ID] != nil {
+		if q.ID == "" || q.IsSecret || slices.Contains(keys, q.ID) {
 			keys = nil
 			break
 		}
 		field := map[string]any{"type": "string", "title": q.Header, "description": q.Question}
-		if len(q.Options) > 0 && !q.IsOther {
-			var values []string
+		// The names that say to the editor that these are questions and
+		// belong together.
+		name := "question_" + strconv.Itoa(len(keys))
+		if len(q.Options) > 0 {
+			var options []map[string]string
 			for _, o := range q.Options {
-				values = append(values, o.Label)
+				options = append(options, map[string]string{"const": o.Label, "title": o.Label, "description": o.Description})
 			}
-			field["enum"] = values
+			field["oneOf"] = options
+			if q.IsOther {
+				props[name+"_custom"] = map[string]any{"type": "string", "title": "Other"}
+			}
 		}
-		props[q.ID] = field
+		props[name] = field
 		keys = append(keys, q.ID)
+	}
+	p.ThreadID = b.sessionOf(p.ThreadID)
+	message := "Please answer these questions"
+	if len(p.Questions) == 1 {
+		message = p.Questions[0].Question
 	}
 	answer := func(r *Msg) {
 		var result struct {
@@ -194,9 +206,16 @@ func (b *CodexBridge) questions(m *Msg) {
 		}
 		answers := map[string]any{}
 		if r != nil && r.Error == nil && json.Unmarshal(r.Result, &result) == nil && result.Action == "accept" {
-			for _, key := range keys {
-				if v, ok := result.Content[key]; ok {
-					answers[key] = map[string][]string{"answers": {v}}
+			for i, key := range keys {
+				var given []string
+				name := "question_" + strconv.Itoa(i)
+				for _, name := range []string{name, name + "_custom"} {
+					if v, ok := result.Content[name]; ok {
+						given = append(given, v)
+					}
+				}
+				if given != nil {
+					answers[key] = map[string][]string{"answers": given}
 				}
 			}
 		}
@@ -212,7 +231,7 @@ func (b *CodexBridge) questions(m *Msg) {
 	id := "codex-form-" + strconv.FormatInt(b.nextID, 10)
 	b.asks["s:"+id] = answer
 	b.mu.Unlock()
-	b.reply(Request(json.RawMessage(strconv.Quote(id)), "elicitation/create", map[string]any{"sessionId": p.ThreadID, "mode": "form", "message": "Codex", "requestedSchema": map[string]any{"type": "object", "properties": props, "required": keys}}))
+	b.reply(Request(json.RawMessage(strconv.Quote(id)), "elicitation/create", map[string]any{"sessionId": p.ThreadID, "mode": "form", "message": message, "requestedSchema": map[string]any{"type": "object", "properties": props}}))
 }
 
 func (b *CodexBridge) replay(thread string, result json.RawMessage) {
@@ -235,10 +254,9 @@ func (b *CodexBridge) replay(thread string, result json.RawMessage) {
 	}
 	for _, turn := range v.Thread.Turns {
 		for _, item := range turn.Items {
-			if update := codexToolUpdate(item.codexItem, false); update != nil {
-				b.update(thread, update)
-				b.update(thread, codexToolUpdate(item.codexItem, true))
-			}
+			b.show(func(as codexAgents) []sessionUpdate {
+				return append(as.item(thread, item.codexItem, false, true), as.item(thread, item.codexItem, true, true)...)
+			})
 			switch item.Type {
 			case "agentMessage":
 				emit("agent_message_chunk", item.Text)

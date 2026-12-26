@@ -15,6 +15,8 @@ use crate::agent::Cx;
 use crate::agent::MockAgent;
 use crate::prompt::TurnPlan;
 use crate::step::ElicitationStep;
+use crate::step::OutputStep;
+use crate::step::PacedText;
 use crate::step::Payload;
 use crate::step::PermissionStep;
 use crate::step::Step;
@@ -22,6 +24,14 @@ use crate::step::Vars;
 
 /// Pause between streamed text chunks.
 const CHUNK_DELAY: Duration = Duration::from_millis(15);
+/// Chunks of [`Step::Text`] and [`Step::Thought`].
+const TEXT_CHUNKS: usize = 4;
+/// Most chunks of a [`Step::Paced`], and the time each one should take.
+const PACED_CHUNKS: u128 = 200;
+const PACED_DELAY_MS: u128 = 30;
+/// Most updates of a [`Step::Output`], and the time each one should take.
+const OUTPUT_UPDATES: u128 = 20;
+const OUTPUT_DELAY_MS: u128 = 100;
 /// How long to wait for the client to answer a pending request after the
 /// turn was cancelled (it must answer with `cancelled`).
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
@@ -39,6 +49,7 @@ pub async fn run(
         turn,
         client,
         vars,
+        cancel_open_calls,
     } = plan;
     // Close and delete answer once this fires: after the prompt response,
     // so the client sees nothing for the session after their response.
@@ -52,6 +63,7 @@ pub async fn run(
         client: &client,
         vars,
         cleanup: false,
+        open_calls: Vec::new(),
     };
     // `$/cancel_request` on the prompt request acts like `session/cancel`.
     let request_cancel = responder.cancellation();
@@ -64,6 +76,9 @@ pub async fn run(
         flow = runner.run(&steps) => flow,
         () = watch_request_cancel => Flow::Continue,
     };
+    if cancel_open_calls && cancel.is_cancelled() {
+        runner.fail_open_calls();
+    }
     // The spec requires `cancelled` once the client cancelled, whatever happened.
     let result = match flow {
         _ if cancel.is_cancelled() => Ok(acp::StopReason::Cancelled),
@@ -94,6 +109,8 @@ struct Runner<'a> {
     /// Running a `cancelled`/`cancel` branch after the turn was cancelled:
     /// its steps run to completion and sleeps are not interrupted.
     cleanup: bool,
+    /// Announced tool calls that have not ended, oldest first.
+    open_calls: Vec<acp::ToolCallId>,
 }
 
 impl Runner<'_> {
@@ -139,6 +156,8 @@ impl Runner<'_> {
                 self.stream(text, acp::SessionUpdate::AgentThoughtChunk)
                     .await
             }
+            Step::Paced(paced) => self.paced(paced).await,
+            Step::Output(output) => self.output(output).await,
             Step::Permission(permission) => self.permission(permission).await,
             Step::Elicitation(elicitation) => self.elicitation(elicitation).await,
             Step::WaitForCancel => {
@@ -166,7 +185,8 @@ impl Runner<'_> {
     }
 
     /// Sends a `session/update` and records it for `session/load`.
-    fn send(&self, update: acp::SessionUpdate) -> Flow {
+    fn send(&mut self, update: acp::SessionUpdate) -> Flow {
+        self.track(&update);
         // Notices are explicitly not part of the session history.
         if !matches!(update, acp::SessionUpdate::Notice(_)) {
             self.agent.record(&self.session_id, update.clone());
@@ -178,7 +198,38 @@ impl Runner<'_> {
         }
     }
 
+    fn track(&mut self, update: &acp::SessionUpdate) {
+        let (id, status) = match update {
+            acp::SessionUpdate::ToolCall(call) => (&call.tool_call_id, Some(call.status)),
+            acp::SessionUpdate::ToolCallUpdate(call) => (&call.tool_call_id, call.fields.status),
+            _ => return,
+        };
+        let known = self.open_calls.iter().position(|open| open == id);
+        match (status, known) {
+            (Some(acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed), Some(index)) => {
+                self.open_calls.remove(index);
+            }
+            (Some(acp::ToolCallStatus::Pending | acp::ToolCallStatus::InProgress), None) => {
+                self.open_calls.push(id.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// What a real agent does when its turn is cancelled.
+    fn fail_open_calls(&mut self) {
+        for id in std::mem::take(&mut self.open_calls) {
+            let fields = acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Failed);
+            let update = acp::ToolCallUpdate::new(id, fields);
+            if let Flow::Fail(err) = self.send(acp::SessionUpdate::ToolCallUpdate(update)) {
+                log!("failed to end a cancelled tool call: {err}");
+                return;
+            }
+        }
+    }
+
     async fn sleep(&self, duration: Duration) -> Flow {
+        let duration = self.agent.scenario.scaled(duration);
         if self.cleanup {
             tokio::time::sleep(duration).await;
             return Flow::Continue;
@@ -190,21 +241,50 @@ impl Runner<'_> {
     }
 
     async fn stream(
-        &self,
+        &mut self,
         text: &Payload<String>,
         wrap: fn(acp::ContentChunk) -> acp::SessionUpdate,
     ) -> Flow {
-        let text = match self.render(text) {
+        match self.render(text) {
+            Ok(text) => {
+                self.send_chunks(&chunks(&text, TEXT_CHUNKS), CHUNK_DELAY, wrap)
+                    .await
+            }
+            Err(flow) => flow,
+        }
+    }
+
+    async fn paced(&mut self, step: &PacedText) -> Flow {
+        let text = match self.render(&step.text) {
             Ok(text) => text,
             Err(flow) => return flow,
         };
-        for (index, chunk) in chunks(&text).into_iter().enumerate() {
-            if index > 0
-                && let Flow::Stop(reason) = self.sleep(CHUNK_DELAY).await
-            {
+        let chunks = chunks(&text, pieces(step.time, PACED_DELAY_MS, PACED_CHUNKS));
+        let delay = step.time / u32::try_from(chunks.len()).unwrap_or(u32::MAX).max(1);
+        let wrap = if step.thought {
+            acp::SessionUpdate::AgentThoughtChunk
+        } else {
+            acp::SessionUpdate::AgentMessageChunk
+        };
+        self.send_chunks(&chunks, delay, wrap).await
+    }
+
+    async fn output(&mut self, step: &OutputStep) -> Flow {
+        let (id, text) = match (self.render(&step.id), self.render(&step.text)) {
+            (Ok(id), Ok(text)) => (id, text),
+            (Err(flow), _) | (_, Err(flow)) => return flow,
+        };
+        let ends = line_ends(&text, pieces(step.time, OUTPUT_DELAY_MS, OUTPUT_UPDATES));
+        let delay = step.time / u32::try_from(ends.len()).unwrap_or(u32::MAX).max(1);
+        for end in ends {
+            if let Flow::Stop(reason) = self.sleep(delay).await {
                 return Flow::Stop(reason);
             }
-            match self.send(wrap(acp::ContentChunk::new(chunk.into()))) {
+            let fields = acp::ToolCallUpdateFields::new()
+                .status(acp::ToolCallStatus::InProgress)
+                .content(vec![text[..end].into()]);
+            let update = acp::ToolCallUpdate::new(id.clone(), fields);
+            match self.send(acp::SessionUpdate::ToolCallUpdate(update)) {
                 Flow::Continue => {}
                 other => return other,
             }
@@ -212,7 +292,27 @@ impl Runner<'_> {
         Flow::Continue
     }
 
-    fn notice(&self, notice: &acp::Notice) -> Flow {
+    async fn send_chunks(
+        &mut self,
+        chunks: &[&str],
+        delay: Duration,
+        wrap: fn(acp::ContentChunk) -> acp::SessionUpdate,
+    ) -> Flow {
+        for (index, chunk) in chunks.iter().enumerate() {
+            if index > 0
+                && let Flow::Stop(reason) = self.sleep(delay).await
+            {
+                return Flow::Stop(reason);
+            }
+            match self.send(wrap(acp::ContentChunk::new((*chunk).into()))) {
+                Flow::Continue => {}
+                other => return other,
+            }
+        }
+        Flow::Continue
+    }
+
+    fn notice(&mut self, notice: &acp::Notice) -> Flow {
         let supported = self
             .client
             .session
@@ -361,11 +461,31 @@ impl Runner<'_> {
     }
 }
 
-/// Splits text into up to four chunks at whitespace boundaries.
-fn chunks(text: &str) -> Vec<&str> {
-    const MAX_CHUNKS: usize = 4;
+/// How many pieces fit in `time` at one per `each_ms`, between 1 and `max`.
+fn pieces(time: Duration, each_ms: u128, max: u128) -> usize {
+    usize::try_from((time.as_millis() / each_ms).clamp(1, max)).unwrap_or(1)
+}
+
+/// Where each of up to `max` growing pieces of `text` ends, always after a
+/// whole line; the last one is all of the text.
+fn line_ends(text: &str, max: usize) -> Vec<usize> {
+    let lines = text.split_inclusive('\n').count();
+    let per_piece = lines.div_ceil(max).max(1);
+    let mut ends = Vec::new();
+    let mut end = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        end += line.len();
+        if (index + 1) % per_piece == 0 || index + 1 == lines {
+            ends.push(end);
+        }
+    }
+    ends
+}
+
+/// Splits text into up to `max` chunks at whitespace boundaries.
+fn chunks(text: &str, max: usize) -> Vec<&str> {
     let words = text.split_inclusive(char::is_whitespace).count();
-    let per_chunk = words.div_ceil(MAX_CHUNKS).max(1);
+    let per_chunk = words.div_ceil(max).max(1);
     let mut out = Vec::new();
     let (mut start, mut end) = (0, 0);
     for (index, word) in text.split_inclusive(char::is_whitespace).enumerate() {
@@ -388,11 +508,23 @@ mod tests {
 
     #[test]
     fn chunks_cover_the_text() {
-        assert_eq!(chunks("You said: hello"), vec!["You ", "said: ", "hello"]);
+        assert_eq!(
+            chunks("You said: hello", 4),
+            vec!["You ", "said: ", "hello"]
+        );
         let long = "one two three four five six seven eight nine";
-        let parts = chunks(long);
+        let parts = chunks(long, 4);
         assert!((2..=4).contains(&parts.len()), "{parts:?}");
         assert_eq!(parts.concat(), long);
-        assert!(chunks("").is_empty());
+        assert!(chunks("", 4).is_empty());
+    }
+
+    #[test]
+    fn output_grows_by_whole_lines() {
+        assert_eq!(line_ends("a\nbb\nc\n", 2), vec![5, 7]);
+        assert_eq!(line_ends("a\nbb", 9), vec![2, 4]);
+        assert!(line_ends("", 3).is_empty());
+        assert_eq!(pieces(Duration::ZERO, 100, 20), 1);
+        assert_eq!(pieces(Duration::from_secs(60), 100, 20), 20);
     }
 }

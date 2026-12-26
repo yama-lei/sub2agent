@@ -10,6 +10,7 @@ use sub_core::{ToolCall, ToolContent};
 
 use crate::choices::{Choice, Choices, one_line};
 use crate::form::Form;
+use crate::questions::Questions;
 use crate::{blocks, theme};
 
 /// How long a new dialog ignores keys, and how long typing must have paused:
@@ -76,6 +77,7 @@ pub struct Panel {
 pub enum Dialog {
     Permission(Box<Permission>),
     Form(Form),
+    Questions(Box<Questions>),
     Url(Url),
     Auth(Auth),
 }
@@ -94,6 +96,7 @@ impl Dialog {
         match self {
             Self::Permission(dialog) => Some(dialog.id),
             Self::Form(form) => Some(form.id),
+            Self::Questions(questions) => Some(questions.id),
             Self::Url(dialog) => Some(dialog.id),
             Self::Auth(_) => None,
         }
@@ -103,15 +106,37 @@ impl Dialog {
         match self {
             Self::Permission(dialog) => dialog.key(key),
             Self::Form(form) => form.key(key).map(Answer::Elicitation),
+            Self::Questions(questions) => questions.key(key).map(Answer::Elicitation),
             Self::Url(dialog) => dialog.key(key),
             Self::Auth(dialog) => dialog.key(key),
         }
     }
 
     pub fn paste(&mut self, text: &str) {
-        if let Self::Form(form) = self {
-            form.paste(text);
+        match self {
+            Self::Form(form) => form.paste(text),
+            Self::Questions(questions) => questions.paste(text),
+            _ => {}
         }
+    }
+
+    /// A click on the answer with this number.
+    pub fn click(&mut self, digit: char) -> Option<Answer> {
+        match self {
+            // Its keys may be going into a text.
+            Self::Questions(questions) => questions.click(digit).map(Answer::Elicitation),
+            Self::Form(_) => None,
+            _ => self.key(&KeyEvent::new(KeyCode::Char(digit), KeyModifiers::NONE)),
+        }
+    }
+
+    /// The rows of the panel that a click can pick, once `rows` are shown.
+    pub fn show(&mut self, rows: std::ops::Range<usize>) -> Vec<(usize, char)> {
+        if let Self::Questions(questions) = self {
+            return questions.show(rows).collect();
+        }
+        let choices = self.choices();
+        choices.map_or_else(Vec::new, |choices| choices.show(rows).collect())
     }
 
     pub fn choices(&mut self) -> Option<&mut Choices> {
@@ -119,7 +144,7 @@ impl Dialog {
             Self::Permission(dialog) => Some(&mut dialog.choices),
             Self::Url(dialog) => Some(&mut dialog.choices),
             Self::Auth(dialog) if dialog.busy.is_none() => Some(&mut dialog.choices),
-            Self::Auth(_) | Self::Form(_) => None,
+            Self::Auth(_) | Self::Form(_) | Self::Questions(_) => None,
         }
     }
 
@@ -128,6 +153,7 @@ impl Dialog {
         match self {
             Self::Permission(dialog) => dialog.panel(width, muted),
             Self::Form(form) => form.panel(width),
+            Self::Questions(questions) => questions.panel(width, muted),
             Self::Url(dialog) => dialog.panel(width, muted),
             Self::Auth(dialog) => dialog.panel(width, muted),
         }

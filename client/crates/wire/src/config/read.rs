@@ -89,6 +89,10 @@ fn read_root(
         if s.string("theme", &mut theme)? {
             config.tui.theme = Some(theme.parse()?);
         }
+        let mut layout = String::new();
+        if s.string("layout", &mut layout)? {
+            config.tui.layout = Some(layout.parse()?);
+        }
         let mut notify = false;
         if s.boolean("notify", &mut notify)? {
             config.tui.notify = Some(notify);

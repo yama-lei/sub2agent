@@ -1,0 +1,33 @@
+{
+  "agent_info": {"title": "Fixture: gallery-running"},
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {"text": {"text": "Every tool while it runs. Cancel the turn to see them stopped.", "ms": 200}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-run", "title": "npm run build", "kind": "execute", "status": "pending", "rawInput": {"command": "npm run build"}, "_meta": {"claudeCode": {"toolName": "Bash"}}}},
+        {"output": {"id": "{{turn}}-run", "text": "[1/40] bundling chunk 1\n[2/40] bundling chunk 2\n[3/40] bundling chunk 3\n[4/40] bundling chunk 4\n[5/40] bundling chunk 5\n[6/40] bundling chunk 6\n[7/40] bundling chunk 7\n[8/40] bundling chunk 8\n[9/40] bundling chunk 9\n[10/40] bundling chunk 10\n[11/40] bundling chunk 11\n[12/40] bundling chunk 12\n", "ms": 300}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-quiet", "title": "sleep 600", "kind": "execute", "status": "pending", "rawInput": {"command": "sleep 600"}, "_meta": {"claudeCode": {"toolName": "Bash"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-edit", "title": "Edit src/pool.js", "kind": "edit", "status": "pending", "rawInput": {"file_path": "{{cwd}}/src/pool.js"}, "content": [{"type": "diff", "path": "{{cwd}}/src/pool.js", "newText": "b\n", "oldText": "a\n"}], "_meta": {"claudeCode": {"toolName": "Edit"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-write", "title": "Write", "kind": "edit", "status": "pending", "rawInput": {}, "_meta": {"claudeCode": {"toolName": "Write"}}}},
+        {"text": {"text": "Reading:", "ms": 200}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-read", "title": "Read src/pool.js", "kind": "read", "status": "pending", "rawInput": {"file_path": "{{cwd}}/src/pool.js"}, "_meta": {"claudeCode": {"toolName": "Read"}}}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-read", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "```\n1→x\n```"}}], "_meta": {"claudeCode": {"toolName": "Read"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-grep", "title": "grep \"DEPTH\"", "kind": "search", "status": "pending", "rawInput": {"pattern": "DEPTH"}, "_meta": {"claudeCode": {"toolName": "Grep"}}}},
+        {"text": {"text": "Elsewhere:", "ms": 200}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-search", "title": "Search \"tides\"", "kind": "fetch", "status": "pending", "rawInput": {"query": "tides"}, "_meta": {"claudeCode": {"toolName": "WebSearch"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-fetch", "title": "Fetch https://tides.example.com/a", "kind": "fetch", "status": "pending", "rawInput": {"url": "https://tides.example.com/a"}, "_meta": {"claudeCode": {"toolName": "WebFetch"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-mcp", "title": "mcp__weather__get_tide", "kind": "other", "status": "pending", "rawInput": {"station": "8443970"}, "_meta": {"claudeCode": {"toolName": "mcp__weather__get_tide"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-one", "title": "Check the tide length", "kind": "think", "status": "pending", "rawInput": {"description": "Check the tide length", "prompt": "Look at it closely.", "subagent_type": "Explore"}, "content": [{"type": "content", "content": {"type": "text", "text": "Look at it closely."}}], "_meta": {"claudeCode": {"toolName": "Agent"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-one-read", "title": "Read src/tide.js", "kind": "read", "status": "pending", "rawInput": {"file_path": "{{cwd}}/src/tide.js"}, "_meta": {"claudeCode": {"toolName": "Read", "parentToolUseId": "{{turn}}-one"}}}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-one-read", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "```\n1→x\n```"}}], "_meta": {"claudeCode": {"toolName": "Read", "parentToolUseId": "{{turn}}-one"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-one-run", "title": "node --check src/tide.js", "kind": "execute", "status": "pending", "rawInput": {"command": "node --check src/tide.js"}, "_meta": {"claudeCode": {"toolName": "Bash", "parentToolUseId": "{{turn}}-one"}}}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-two", "title": "Check the crabs", "kind": "think", "status": "pending", "rawInput": {"description": "Check the crabs", "prompt": "Look at it closely.", "subagent_type": "Explore"}, "content": [{"type": "content", "content": {"type": "text", "text": "Look at it closely."}}], "_meta": {"claudeCode": {"toolName": "Agent"}}}},
+        {"update": {"sessionUpdate": "plan", "entries": [{"content": "Read the code", "priority": "medium", "status": "completed"}, {"content": "Build it", "priority": "high", "status": "in_progress"}, {"content": "Report", "priority": "low", "status": "pending"}]}},
+        {"text": {"text": "Everything is running.", "ms": 200}},
+        {"wait_for_cancel": true}
+      ]
+    }
+  ]
+}

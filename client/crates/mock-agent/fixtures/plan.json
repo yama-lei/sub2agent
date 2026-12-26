@@ -1,0 +1,366 @@
+{
+  "agent_info": {
+    "title": "Fixture: plan"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "This takes a few steps, so here is a plan.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the save format",
+                "priority": "medium",
+                "status": "in_progress"
+              },
+              {
+                "content": "Add a version field",
+                "priority": "medium",
+                "status": "pending"
+              },
+              {
+                "content": "Migrate old saves",
+                "priority": "medium",
+                "status": "pending"
+              },
+              {
+                "content": "Test the migration",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-save",
+            "title": "Read src/save.js",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/save.js"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src/save.js",
+                "line": 1
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-save",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n     1→export function save(pool) {\n     2→  return JSON.stringify(pool);\n     3→}\n```"
+                }
+              }
+            ],
+            "rawOutput": "     1→export function save(pool) {\n     2→  return JSON.stringify(pool);\n     3→}\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the save format",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Add a version field",
+                "priority": "medium",
+                "status": "in_progress"
+              },
+              {
+                "content": "Migrate old saves",
+                "priority": "medium",
+                "status": "pending"
+              },
+              {
+                "content": "Test the migration",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-version",
+            "title": "Edit src/save.js",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/save.js",
+              "old_string": "  return JSON.stringify(pool);\n",
+              "new_string": "  return JSON.stringify({ version: 2, pool });\n"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/save.js",
+                "oldText": "  return JSON.stringify(pool);\n",
+                "newText": "  return JSON.stringify({ version: 2, pool });\n"
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/src/save.js"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-version",
+            "status": "completed",
+            "rawOutput": "The file {{cwd}}/src/save.js has been updated successfully.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the save format",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Add a version field",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Migrate old saves",
+                "priority": "medium",
+                "status": "in_progress"
+              },
+              {
+                "content": "Test the migration",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-migrate",
+            "title": "Edit src/load.js",
+            "kind": "edit",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/load.js",
+              "old_string": "  return JSON.parse(text);\n",
+              "new_string": "  const data = JSON.parse(text);\n  return data.version ? data.pool : data;\n"
+            },
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/load.js",
+                "oldText": "  return JSON.parse(text);\n",
+                "newText": "  const data = JSON.parse(text);\n  return data.version ? data.pool : data;\n"
+              }
+            ],
+            "locations": [
+              {
+                "path": "{{cwd}}/src/load.js"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-migrate",
+            "status": "completed",
+            "rawOutput": "The file {{cwd}}/src/load.js has been updated successfully.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Edit"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the save format",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Add a version field",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Migrate old saves",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Test the migration",
+                "priority": "medium",
+                "status": "in_progress"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-test",
+            "title": "node --test test/save.test.js",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {
+              "command": "node --test test/save.test.js",
+              "description": "Test the migration"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-test",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```console\n✔ loads a save without a version (2.1ms)\n✔ loads a save with a version (0.8ms)\n```"
+                }
+              }
+            ],
+            "rawOutput": "✔ loads a save without a version (2.1ms)\n✔ loads a save with a version (0.8ms)",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Read the save format",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Add a version field",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Migrate old saves",
+                "priority": "medium",
+                "status": "completed"
+              },
+              {
+                "content": "Test the migration",
+                "priority": "medium",
+                "status": "completed"
+              }
+            ]
+          }
+        },
+        {
+          "usage": {
+            "used": 29900,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "Old saves still load, and new ones carry `version: 2`.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

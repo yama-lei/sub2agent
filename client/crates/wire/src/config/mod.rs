@@ -141,6 +141,8 @@ pub struct TuiConfig {
     pub theme: Option<TuiTheme>,
     /// Terminal notifications. When unset, notify only when unfocused.
     pub notify: Option<bool>,
+    /// How tool calls are laid out; cards when unset.
+    pub layout: Option<TuiLayout>,
 }
 
 word_enum! {
@@ -148,6 +150,17 @@ word_enum! {
         Dark = "dark",
         Light = "light",
         Plain = "none",
+    }
+}
+
+word_enum! {
+    #[derive(Default)]
+    TuiLayout, "tui.layout", {
+        /// A frame around each call with something to show.
+        #[default]
+        Cards = "cards",
+        /// Rows without frames.
+        Compact = "compact",
     }
 }
 

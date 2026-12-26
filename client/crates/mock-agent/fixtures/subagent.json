@@ -1,0 +1,278 @@
+{
+  "agent_info": {
+    "title": "Fixture: subagent"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "I'll have a subagent check where the tide length is used.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-agent",
+            "title": "Find uses of the tide length",
+            "kind": "think",
+            "status": "pending",
+            "rawInput": {
+              "description": "Find uses of the tide length",
+              "prompt": "Find every use of HOURS under src.",
+              "subagent_type": "Explore"
+            },
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "Find every use of HOURS under src."
+                }
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 300
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "I'll search for the constant."
+            },
+            "_meta": {
+              "claudeCode": {
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 100
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-agent-grep",
+            "title": "grep \"HOURS\" src",
+            "kind": "search",
+            "status": "pending",
+            "rawInput": {
+              "pattern": "HOURS",
+              "path": "{{cwd}}/src"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 250
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-agent-grep",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "src/tide.js:1:export const HOURS = 12.4;"
+                }
+              }
+            ],
+            "rawOutput": "src/tide.js:1:export const HOURS = 12.4;",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 100
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-agent-read",
+            "title": "Read src/tide.js",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/tide.js"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src/tide.js",
+                "line": 1
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-agent-read",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n     1→export const HOURS = 12.4;\n     2→export class Tide {}\n```"
+                }
+              }
+            ],
+            "rawOutput": "     1→export const HOURS = 12.4;\n     2→export class Tide {}\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-agent-run",
+            "title": "node --check src/tide.js",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {
+              "command": "node --check src/tide.js",
+              "description": "Check the syntax"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 250
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-agent-run",
+            "status": "failed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\nExit code 127\nnode: command not found\n```"
+                }
+              }
+            ],
+            "rawOutput": "Exit code 127\nnode: command not found",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash",
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {
+              "type": "text",
+              "text": "`HOURS` is defined in `src/tide.js` and used nowhere else."
+            },
+            "_meta": {
+              "claudeCode": {
+                "parentToolUseId": "{{turn}}-agent"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-agent",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "`HOURS` is defined in `src/tide.js` and used nowhere else."
+                }
+              }
+            ],
+            "rawOutput": [
+              {
+                "type": "text",
+                "text": "`HOURS` is defined in `src/tide.js` and used nowhere else."
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Agent"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "usage": {
+            "used": 27300,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "Only `src/tide.js` mentions the tide length, so changing it is safe.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}
