@@ -182,6 +182,9 @@ fn leaving_without_background_cancels_after_the_grace() {
     let mut a = terminal(&f);
     let id = a.new_session(&f.ws);
     a.send_prompt(&id, "forever");
+    // Windows drops what the Host has not read when the socket shuts down:
+    // hang up only once it has the turn.
+    assert!(!status(&mut a, &id)["activeTaskId"].is_null());
     a.hang_up();
     wait_for("the turn to be cancelled", || r.host.busy_count() == 0);
     let mut b = terminal(&f);
