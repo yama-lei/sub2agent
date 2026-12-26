@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yama-lei/sub2agent/internal/crypto"
+	"github.com/yama-lei/sub2agent/internal/proto"
 	_ "modernc.org/sqlite"
 )
 
@@ -404,10 +406,12 @@ type accountRow struct {
 	proxyEnc       []byte
 	maxConcurrency int
 	priority       int
+	quotaLeft      float64 // percent, see quotaLeft; only AcquireLease fills it
 }
 
 // AcquireLease selects a healthy, non-cooled-down account with free concurrency
-// (preferring sticky affinity), decrypts its credentials, and returns a lease.
+// (the session's own account first, then in rankLocked's order), decrypts its
+// credentials, and returns a lease.
 func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*AccountLease, error) {
 	if req.Principal != nil {
 		if len(req.Principal.AllowedAgents) > 0 && !slices.Contains(req.Principal.AllowedAgents, req.Agent) {
@@ -420,10 +424,10 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 
 	now := time.Now()
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, agent, method, config_dir, creds_enc, env_enc, proxy_url_enc, max_concurrency, priority
-		FROM accounts
-		WHERE agent = ? AND status = 'active' AND cooldown_until <= ?
-		ORDER BY priority DESC, id ASC
+		SELECT a.id, a.agent, a.method, a.config_dir, a.creds_enc, a.env_enc, a.proxy_url_enc, a.max_concurrency, a.priority,
+		       COALESCE(q.windows, '[]'), COALESCE(q.read_at, 0)
+		FROM accounts a LEFT JOIN account_quota q ON q.account_id = a.id
+		WHERE a.agent = ? AND a.status = 'active' AND a.cooldown_until <= ?
 	`, req.Agent, now.Unix())
 	if err != nil {
 		return nil, err
@@ -433,12 +437,21 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 	var candidates []accountRow
 	for rows.Next() {
 		var r accountRow
-		if err := rows.Scan(&r.id, &r.agent, &r.method, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority); err != nil {
+		var quota string
+		var readAt int64
+		if err := rows.Scan(&r.id, &r.agent, &r.method, &r.configDir, &r.credsEnc, &r.envEnc, &r.proxyEnc, &r.maxConcurrency, &r.priority, &quota, &readAt); err != nil {
 			return nil, err
 		}
 		if slices.Contains(req.ExcludeIDs, r.id) {
 			continue
 		}
+		var windows []proto.QuotaWindow
+		if err := json.Unmarshal([]byte(quota), &windows); err != nil {
+			// The reading only orders accounts: a bad one is no reading.
+			log.Printf("sub2agentd: quota reading of account %s: %v", r.id, err)
+			windows = nil
+		}
+		r.quotaLeft = quotaLeft(windows, readAt, now)
 		candidates = append(candidates, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -447,6 +460,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 
 	p.mu.Lock()
 	p.reapExpiredLocked(now)
+	p.rankLocked(candidates)
 	var chosen *accountRow
 	if req.StickySession != "" {
 		if stickyID, ok := p.sticky[req.StickySession]; ok {
@@ -655,11 +669,7 @@ func (p *SQLiteProvider) ReleaseLease(ctx context.Context, leaseID string, reaso
 		return nil
 	}
 	if reason == ReleaseRateLimited {
-		until := time.Now().Add(p.cooldownDur).Unix()
-		_, err := p.db.ExecContext(ctx,
-			`UPDATE accounts SET cooldown_until = ?, last_error = ?, updated_at = ? WHERE id = ?`,
-			until, string(reason), time.Now().Unix(), l.accountID)
-		return err
+		return p.CoolDown(ctx, l.accountID, time.Time{})
 	}
 	if reason == ReleaseAuthFailed {
 		_, err := p.db.ExecContext(ctx,

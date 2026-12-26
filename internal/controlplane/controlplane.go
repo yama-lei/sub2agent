@@ -79,4 +79,9 @@ type Provider interface {
 	StoreCredentials(ctx context.Context, accountID string, files map[string][]byte) error
 	ReportUsage(ctx context.Context, leaseID string, report UsageReport) error
 	ReleaseLease(ctx context.Context, leaseID string, reason ReleaseReason) error
+	// CoolDown keeps new leases off a rate-limited account until resetsAt,
+	// or for as long as the provider judges when resetsAt is zero or not
+	// believable. Leases already out stay as they are: their sessions go on
+	// using the account, hold their slots and are still billed.
+	CoolDown(ctx context.Context, accountID string, resetsAt time.Time) error
 }
