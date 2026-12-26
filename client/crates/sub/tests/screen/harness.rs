@@ -2,6 +2,7 @@
 //! terminal emulator.
 
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -280,8 +281,8 @@ impl App {
 
         let screen: Shared = Arc::new((
             Mutex::new(vt100::Parser::new_with_callbacks(
-                rows,
-                columns,
+                NonZeroU16::new(rows).expect("rows"),
+                NonZeroU16::new(columns).expect("columns"),
                 0,
                 Seen::default(),
             )),
@@ -399,7 +400,10 @@ impl App {
             cols: columns,
             ..PtySize::default()
         };
-        locked(&self.screen).screen_mut().set_size(rows, columns);
+        locked(&self.screen).screen_mut().set_size(
+            NonZeroU16::new(rows).expect("rows"),
+            NonZeroU16::new(columns).expect("columns"),
+        );
         self.master.resize(size).expect("resize");
     }
 

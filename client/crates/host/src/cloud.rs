@@ -30,7 +30,12 @@ pub fn scope(cfg: &ClientConfig) -> Option<String> {
     digest.update((server.len() as u64).to_be_bytes());
     digest.update(server);
     digest.update(cfg.token.expose());
-    Some(format!("{PREFIX}{:x}", digest.finalize()))
+    let sum: String = digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some(format!("{PREFIX}{sum}"))
 }
 
 /// Remote agent names come from the server, never a local command.
