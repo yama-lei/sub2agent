@@ -1,5 +1,6 @@
 //! A file change with line numbers.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -23,30 +24,32 @@ const MAX_WORDS: usize = 400;
 /// Renders a file change with line numbers; `old` is `None` for a new file.
 /// `path` only selects the highlighting; it is not shown.
 pub fn diff_rows(path: &str, old: Option<&str>, new: &str, width: u16, theme: &Theme) -> Vec<Row> {
-    let old = old.unwrap_or("");
-    let ended = |text: &str| text.is_empty() || text.ends_with('\n');
-    let full = |text: &str| format!("{text}{}", if ended(text) { "" } else { "\n" });
-    let (full_old, full_new) = (full(old), full(new));
-    // Agents send fragments without a last line end. It says nothing about
-    // that line, unless it is all that changed.
-    let (old, new) = if full_old == full_new {
-        (old, new)
-    } else {
-        (full_old.as_str(), full_new.as_str())
-    };
+    diff_rows_from(path, old, new, Some(1), width, theme)
+}
+
+/// Like [`diff_rows`] for a part of a file that starts at line `first`;
+/// without line numbers if nobody knows where that is.
+pub fn diff_rows_from(
+    path: &str,
+    old: Option<&str>,
+    new: &str,
+    first: Option<u32>,
+    width: u16,
+    theme: &Theme,
+) -> Vec<Row> {
+    let (old, new) = normal(old.unwrap_or(""), new);
     let old: Vec<&str> = old.split_inclusive('\n').collect();
     let new: Vec<&str> = new.split_inclusive('\n').collect();
-    // The raw lines are compared, so a change that only touches line ends or
-    // invisible characters still shows up.
-    let diff = TextDiff::configure()
-        .algorithm(Algorithm::Myers)
-        .timeout(TIME_LIMIT)
-        .diff_slices(&old, &new);
-    let digits = old.len().max(new.len()).to_string().len();
+    let diff = compare(&old, &new);
+    let before = first.map(|first| usize::try_from(first.saturating_sub(1)).unwrap_or(0));
+    let digits = before.map_or(0, |before| {
+        (before + old.len().max(new.len())).to_string().len()
+    });
     let mut view = View {
         theme,
         width,
         digits,
+        before,
         rows: Vec::new(),
     };
     for (index, hunk) in diff.grouped_ops(CONTEXT).iter().enumerate() {
@@ -102,6 +105,46 @@ pub fn diff_rows(path: &str, old: Option<&str>, new: &str, width: u16, theme: &T
     view.rows
 }
 
+/// How many lines a change adds and removes.
+pub fn change_count(old: Option<&str>, new: &str) -> (usize, usize) {
+    let (old, new) = normal(old.unwrap_or(""), new);
+    let old: Vec<&str> = old.split_inclusive('\n').collect();
+    let new: Vec<&str> = new.split_inclusive('\n').collect();
+    let diff = compare(&old, &new);
+    let changed = diff
+        .ops()
+        .iter()
+        .filter(|op| !matches!(op, DiffOp::Equal { .. }));
+    changed.fold((0, 0), |(added, removed), op| {
+        (added + op.new_range().len(), removed + op.old_range().len())
+    })
+}
+
+/// Agents send fragments without a last line end. It says nothing about
+/// that line, unless it is all that changed.
+fn normal<'a>(old: &'a str, new: &'a str) -> (Cow<'a, str>, Cow<'a, str>) {
+    let full = |text: &'a str| match text {
+        "" => Cow::Borrowed(text),
+        text if text.ends_with('\n') => Cow::Borrowed(text),
+        text => Cow::Owned(format!("{text}\n")),
+    };
+    let (full_old, full_new) = (full(old), full(new));
+    if full_old == full_new {
+        (Cow::Borrowed(old), Cow::Borrowed(new))
+    } else {
+        (full_old, full_new)
+    }
+}
+
+/// The raw lines are compared, so a change that only touches line ends or
+/// invisible characters still shows up.
+fn compare<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> TextDiff<'a, 'a, 'a, str> {
+    TextDiff::configure()
+        .algorithm(Algorithm::Myers)
+        .timeout(TIME_LIMIT)
+        .diff_slices(old, new)
+}
+
 /// A line as it can be shown.
 fn clean(line: &str) -> String {
     let line = line.strip_suffix('\n').unwrap_or(line);
@@ -120,6 +163,8 @@ struct View<'a> {
     theme: &'a Theme,
     width: u16,
     digits: usize,
+    /// Lines of the file before the shown part, if known.
+    before: Option<usize>,
     rows: Vec<Row>,
 }
 
@@ -137,8 +182,10 @@ impl View<'_> {
             sign_style
         };
         let mut prefix = Prefix::default();
-        let number = format!("{:>1$} ", index + 1, self.digits);
-        prefix.push(&number, number_style, true);
+        if let Some(before) = self.before {
+            let number = format!("{:>1$} ", before + index + 1, self.digits);
+            prefix.push(&number, number_style, true);
+        }
         prefix.push(&format!("{sign} "), sign_style, true);
         self.row(text, prefix, line_style);
     }

@@ -54,6 +54,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>, now: Instant) {
         draw_status(app, frame, &mut rest, now);
     }
     let header = header(app, rest.width);
+    app.transcript.scene = app.scene(now);
     let blocks = app.session.as_ref().unwrap_or(&app.lobby).blocks();
     app.transcript
         .draw(rest, frame.buffer_mut(), &header, blocks);
@@ -103,17 +104,30 @@ fn draw_reading(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) {
 
 /// The newest checklist of the agent, while Ctrl+T shows it.
 fn draw_plan(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) {
-    if !app.show_plan || rest.height < 8 {
+    if rest.height < 8 {
         return;
     }
-    let plan = app
+    let found = app
         .blocks()
         .iter()
         .rev()
         .find_map(|block| match &block.kind {
-            sub_core::BlockKind::Plan(entries) => Some(entries),
+            sub_core::BlockKind::Plan(entries) => Some((block.id, entries)),
             _ => None,
         });
+    let plan = found.map(|(_, entries)| entries);
+    if !app.show_plan {
+        // While it works, the current step stays in sight.
+        if let Some((id, entries)) = found
+            && app.phase() == Phase::Running
+            && !app.transcript.shows(id)
+            && let Some(line) = crate::blocks::step(entries, rest.width)
+        {
+            let area = take(rest, 1);
+            put(frame, area, &[line]);
+        }
+        return;
+    }
     let lines = match plan {
         Some(entries) => {
             crate::blocks::plan(entries, rest.width, Some(usize::from(rest.height / 3)))
@@ -933,11 +947,9 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, rest: &mut Rect, now: Insta
 
     let area = take(rest, u16::try_from(lines.len()).unwrap_or(u16::MAX));
     put(frame, area, &lines);
-    if let Some(choices) = open.dialog.choices() {
-        for (row, digit) in choices.show(first..first + answers_height) {
-            let y = area.y + u16::try_from(answers_top + row - first).unwrap_or(0);
-            app.places.answers.push((y, digit));
-        }
+    for (row, digit) in open.dialog.show(first..first + answers_height) {
+        let y = area.y + u16::try_from(answers_top + row - first).unwrap_or(0);
+        app.places.answers.push((y, digit));
     }
     if let Some((row, column)) = panel.cursor
         && (first..first + answers_height).contains(&row)

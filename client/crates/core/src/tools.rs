@@ -1,6 +1,7 @@
 //! Merging of tool calls and their partial updates.
 
 use acp_client::schema as acp;
+use serde_json::Value;
 
 use crate::ToolCall;
 use crate::content::tool_content;
@@ -18,24 +19,55 @@ pub(crate) struct ToolSlot {
     pub child: Option<usize>,
 }
 
-/// What Claude's ACP adapter says of a call or a text chunk in `_meta`:
-/// the call of the subagent it belongs to, and the tool's name.
+/// What `_meta` says of a call or a text chunk: Claude's ACP adapter in
+/// `claudeCode`, our own Codex bridges in `com.subagent/tool`.
 #[derive(Debug, Default)]
-pub(crate) struct Claude {
+pub(crate) struct About {
+    /// The call of the subagent it belongs to.
     pub parent: Option<acp::ToolCallId>,
+    pub name: Option<String>,
     pub subagent: bool,
+    pub exit_code: Option<i32>,
+    pub measured: Option<u64>,
 }
 
-impl Claude {
+impl About {
     pub fn read(meta: Option<&acp::Meta>) -> Self {
-        let claude = meta.and_then(|meta| meta.get("claudeCode"));
-        let text = |key: &str| claude.and_then(|c| c.get(key)).and_then(|v| v.as_str());
+        let part = |key: &str| meta.and_then(|meta| meta.get(key));
+        let (claude, own) = (part("claudeCode"), part("com.subagent/tool"));
+        let text = |value: Option<&Value>, key: &str| {
+            let text = value?.get(key)?.as_str()?;
+            (!text.is_empty()).then(|| text.to_string())
+        };
+        let name = text(claude, "toolName").or_else(|| text(own, "name"));
+        let number = |key: &str| own.and_then(|own| own.get(key));
         Self {
-            parent: text("parentToolUseId")
-                .filter(|id| !id.is_empty())
-                .map(|id| acp::ToolCallId::new(id.to_string())),
-            subagent: matches!(text("toolName"), Some("Agent" | "Task")),
+            parent: text(claude, "parentToolUseId")
+                .or_else(|| text(own, "parent"))
+                .map(acp::ToolCallId::new),
+            subagent: matches!(text(claude, "toolName").as_deref(), Some("Agent" | "Task"))
+                || number("subagent").and_then(Value::as_bool) == Some(true),
+            name,
+            exit_code: number("exitCode")
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok()),
+            measured: number("durationMs").and_then(Value::as_u64),
         }
+    }
+
+    /// Adds what it says to the call; it never takes anything back.
+    pub fn add_to(self, tool: &mut ToolCall) -> bool {
+        let mut changed = self.subagent && !std::mem::replace(&mut tool.subagent, true);
+        if self.name.is_some() {
+            changed |= set(&mut tool.name, self.name);
+        }
+        if self.exit_code.is_some() {
+            changed |= set(&mut tool.exit_code, self.exit_code);
+        }
+        if self.measured.is_some() {
+            changed |= set(&mut tool.time.measured, self.measured);
+        }
+        changed
     }
 }
 
@@ -44,22 +76,6 @@ pub(crate) fn is_finished(status: acp::ToolCallStatus) -> bool {
         status,
         acp::ToolCallStatus::Completed | acp::ToolCallStatus::Failed
     )
-}
-
-/// A call known only by its id.
-pub(crate) fn unknown(id: &acp::ToolCallId) -> ToolCall {
-    ToolCall {
-        id: id.0.to_string(),
-        title: "Tool call".to_string(),
-        kind: acp::ToolKind::Other,
-        status: acp::ToolCallStatus::Pending,
-        content: Vec::new(),
-        locations: Vec::new(),
-        raw_input: None,
-        raw_output: None,
-        subagent: false,
-        children: Vec::new(),
-    }
 }
 
 /// Applies a partial update: fields it does not mention keep their value.

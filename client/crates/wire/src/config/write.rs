@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use super::{ClientConfig, LocalAgent};
+use super::{ClientConfig, LocalAgent, TuiConfig};
 
 pub(super) fn client(config: &ClientConfig) -> String {
     let mut out = Output::default();
@@ -49,13 +49,16 @@ pub(super) fn client(config: &ClientConfig) -> String {
             local_agent(&mut out, agent);
         }
     }
-    if config.tui.notify.is_some() || config.tui.theme.is_some() {
+    if config.tui != TuiConfig::default() {
         out.section("tui");
         if let Some(notify) = config.tui.notify {
             out.boolean("notify", notify);
         }
         if let Some(theme) = config.tui.theme {
             out.string("theme", theme.as_str());
+        }
+        if let Some(layout) = config.tui.layout {
+            out.string("layout", layout.as_str());
         }
     }
     out.text

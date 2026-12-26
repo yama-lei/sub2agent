@@ -7,8 +7,8 @@ use acp_client::{
 use crate::content::{block_text, can_show, elicitation_session, error_text, exit_text};
 use crate::tools::{self, ToolSlot};
 use crate::{
-    Block, BlockId, BlockKind, Effect, Interaction, Message, NoticeLevel, Phase, Queued, Shell,
-    ShellState, ToolCall,
+    Asked, Block, BlockId, BlockKind, Effect, Interaction, Message, NoticeLevel, Phase, Queued,
+    Said, Shell, ShellState, ToolCall,
 };
 
 /// The state of one conversation. See the crate documentation for the order
@@ -41,6 +41,8 @@ pub struct Session {
     /// The current turn's plan.
     plan: Option<usize>,
     tools: HashMap<acp::ToolCallId, ToolSlot>,
+    /// The time the UI told last; `None` until it does.
+    now: Option<u64>,
     /// Compactions shown, by id: block index and whether it still runs.
     compactions: BTreeMap<String, (usize, bool)>,
     /// Requests that were answered or withdrawn. A withdrawal can overtake
@@ -97,6 +99,7 @@ impl Session {
             turn_start: 0,
             plan: None,
             tools: HashMap::new(),
+            now: None,
             compactions: BTreeMap::new(),
             settled: BTreeSet::new(),
             opened_links: BTreeSet::new(),
@@ -108,6 +111,12 @@ impl Session {
             config_options: Vec::new(),
             commands: Vec::new(),
         }
+    }
+
+    /// Tells the current time as milliseconds since any fixed moment, before
+    /// what happened at that time is reported.
+    pub fn set_time(&mut self, now: u64) {
+        self.now = Some(now);
     }
 
     pub fn session_id(&self) -> &acp::SessionId {
@@ -396,7 +405,18 @@ impl Session {
         }) else {
             return Vec::new();
         };
-        self.interactions.remove(index);
+        if let Interaction::Permission { request, .. } = self.interactions.remove(index)
+            && let Some(slot) = self.tools.get(&request.tool_call.tool_call_id).cloned()
+        {
+            let now = self.now;
+            // Thinking about the answer is not the call's own time.
+            self.change_tool(&slot, |tool| {
+                if tool.time.started.is_some() && !tool.finished() {
+                    tool.time.started = now;
+                }
+                false
+            });
+        }
         self.settled.insert(id);
         let outcome = match option {
             Some(option) => acp::RequestPermissionOutcome::Selected(
@@ -421,11 +441,20 @@ impl Session {
         };
         let interaction = self.interactions.remove(index);
         self.settled.insert(id);
-        if let Interaction::Elicitation { request, .. } = interaction
-            && let acp::ElicitationMode::Url(url) = request.mode
-            && matches!(response.action, acp::ElicitationAction::Accept(_))
-        {
-            self.opened_links.insert(url.elicitation_id.0.to_string());
+        if let Interaction::Elicitation { request, .. } = interaction {
+            match &request.mode {
+                acp::ElicitationMode::Url(url)
+                    if matches!(response.action, acp::ElicitationAction::Accept(_)) =>
+                {
+                    self.opened_links.insert(url.elicitation_id.0.to_string());
+                }
+                acp::ElicitationMode::Form(form) => {
+                    let asked =
+                        Asked::new(&request.message, &form.requested_schema, &response.action);
+                    self.asked(&form.scope, asked);
+                }
+                _ => {}
+            }
         }
         vec![Effect::AnswerElicitation { id, response }]
     }
@@ -599,15 +628,16 @@ impl Session {
         if aborted {
             for block in &mut self.blocks[self.turn_start..] {
                 if let BlockKind::Tool(tool) = &mut block.kind {
-                    let calls = std::iter::once(&mut tool.status)
-                        .chain(tool.children.iter_mut().map(|child| &mut child.status));
-                    for status in calls {
-                        if !tools::is_finished(*status) {
+                    let mut stop = |tool: &mut ToolCall| {
+                        if !tool.finished() {
                             // The protocol has no status for "cancelled".
-                            *status = acp::ToolCallStatus::Failed;
+                            tool.status = acp::ToolCallStatus::Failed;
+                            tool.time.pass(true, self.now);
                             block.rev += 1;
                         }
-                    }
+                    };
+                    stop(tool);
+                    tool.children.iter_mut().for_each(stop);
                 }
             }
             for (index, running) in self.compactions.values_mut() {
@@ -665,16 +695,19 @@ impl Session {
     fn update(&mut self, update: acp::SessionUpdate) {
         match update {
             acp::SessionUpdate::UserMessageChunk(chunk) => self.user_chunk(chunk),
-            // A subagent's text is its own working; its result is the
-            // content of the call that started it.
-            acp::SessionUpdate::AgentMessageChunk(chunk)
-            | acp::SessionUpdate::AgentThoughtChunk(chunk)
-                if self.subagents(chunk.meta.as_ref()) => {}
+            // What a subagent says belongs to the call that started it.
             acp::SessionUpdate::AgentMessageChunk(chunk) => {
-                self.append(Voice::Agent, chunk.message_id, block_text(chunk.content));
+                match self.subagent(chunk.meta.as_ref()) {
+                    Some(index) => self.said(index, chunk),
+                    None => {
+                        self.append(Voice::Agent, chunk.message_id, block_text(chunk.content));
+                    }
+                }
             }
             acp::SessionUpdate::AgentThoughtChunk(chunk) => {
-                self.append(Voice::Thought, chunk.message_id, block_text(chunk.content));
+                if self.subagent(chunk.meta.as_ref()).is_none() {
+                    self.append(Voice::Thought, chunk.message_id, block_text(chunk.content));
+                }
             }
             acp::SessionUpdate::ToolCall(call) => self.tool_call(call),
             acp::SessionUpdate::ToolCallUpdate(update) => self.tool_update(update),
@@ -720,10 +753,33 @@ impl Session {
         }
     }
 
-    /// Whether text belongs to a subagent whose call is shown.
-    fn subagents(&self, meta: Option<&acp::Meta>) -> bool {
-        let parent = tools::Claude::read(meta).parent;
-        self.subagent_block(parent.as_ref()).is_some()
+    /// The block of the subagent that a chunk of text belongs to.
+    fn subagent(&self, meta: Option<&acp::Meta>) -> Option<usize> {
+        self.subagent_block(tools::About::read(meta).parent.as_ref())
+    }
+
+    fn said(&mut self, index: usize, chunk: acp::ContentChunk) {
+        let text = block_text(chunk.content);
+        let block = &mut self.blocks[index];
+        let BlockKind::Tool(tool) = &mut block.kind else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let after = tool.children.len();
+        match tool.said.last_mut() {
+            Some(last) if last.after == after && last.message == chunk.message_id => {
+                last.text.push_str(&text);
+            }
+            _ if text.trim().is_empty() => return,
+            _ => tool.said.push(Said {
+                after,
+                text,
+                message: chunk.message_id,
+            }),
+        }
+        block.rev += 1;
     }
 
     /// Shows a user message, unless it is this turn's own one coming back.
@@ -779,6 +835,7 @@ impl Session {
                     BlockKind::Tool(_)
                     | BlockKind::Shell(_)
                     | BlockKind::Plan(_)
+                    | BlockKind::Asked(_)
                     | BlockKind::Notice { .. } => {}
                 }
                 block.rev += 1;
@@ -788,6 +845,11 @@ impl Session {
                 }
                 return;
             }
+        }
+        // Codex sends messages of one space, which would part the calls
+        // around them.
+        if voice != Voice::User && text.trim().is_empty() {
+            return;
         }
         let index = self.push(match voice {
             Voice::User => BlockKind::User(text),
@@ -835,14 +897,14 @@ impl Session {
     fn tool_call(&mut self, call: acp::ToolCall) {
         self.close_stream();
         let id = call.tool_call_id.clone();
-        let claude = tools::Claude::read(call.meta.as_ref());
+        let about = tools::About::read(call.meta.as_ref());
         let mut slot = match self.tools.remove(&id) {
             Some(slot) if !self.is_reused(&slot) => slot,
-            _ => self.new_tool(&id, claude.parent.as_ref()),
+            _ => self.new_tool(&id, about.parent.as_ref()),
         };
         self.change_tool(&slot.clone(), |tool| {
-            let subagent = claude.subagent && !std::mem::replace(&mut tool.subagent, true);
-            tools::merge_call(tool, &mut slot, call) || subagent
+            let told = about.add_to(tool);
+            tools::merge_call(tool, &mut slot, call) || told
         });
         self.tools.insert(id, slot);
     }
@@ -850,14 +912,14 @@ impl Session {
     fn tool_update(&mut self, update: acp::ToolCallUpdate) {
         self.close_stream();
         let id = update.tool_call_id;
-        let claude = tools::Claude::read(update.meta.as_ref());
+        let about = tools::About::read(update.meta.as_ref());
         let mut slot = match self.tools.remove(&id) {
             Some(slot) => slot,
-            None => self.new_tool(&id, claude.parent.as_ref()),
+            None => self.new_tool(&id, about.parent.as_ref()),
         };
         self.change_tool(&slot.clone(), |tool| {
-            let subagent = claude.subagent && !std::mem::replace(&mut tool.subagent, true);
-            tools::merge_update(tool, &mut slot.titled, update.fields) || subagent
+            let told = about.add_to(tool);
+            tools::merge_update(tool, &mut slot.titled, update.fields) || told
         });
         self.tools.insert(id, slot);
     }
@@ -876,7 +938,7 @@ impl Session {
         if let Some(index) = self.subagent_block(parent)
             && let BlockKind::Tool(tool) = &mut self.blocks[index].kind
         {
-            tool.children.push(tools::unknown(id));
+            tool.children.push(ToolCall::new(id.0.to_string()));
             return ToolSlot {
                 index,
                 announced: false,
@@ -885,7 +947,7 @@ impl Session {
             };
         }
         ToolSlot {
-            index: self.push(BlockKind::Tool(Box::new(tools::unknown(id)))),
+            index: self.push(BlockKind::Tool(Box::new(ToolCall::new(id.0.to_string())))),
             announced: false,
             titled: false,
             child: None,
@@ -911,8 +973,32 @@ impl Session {
             },
             None => tool,
         };
-        if change(tool) {
+        let known = tool.time;
+        let mut changed = change(tool);
+        // A replay arrives at once, whatever the calls once took.
+        if self.loading.is_none() {
+            tool.time.pass(tool.finished(), self.now);
+            changed |= tool.time != known;
+        }
+        if changed {
             block.rev += 1;
+        }
+    }
+
+    /// Keeps an answer in the conversation: in the call that asked, if shown.
+    fn asked(&mut self, scope: &acp::ElicitationScope, asked: Asked) {
+        let acp::ElicitationScope::Session(scope) = scope else {
+            return;
+        };
+        let call = scope.tool_call_id.as_ref();
+        match call.and_then(|id| self.tools.get(id)).cloned() {
+            Some(slot) => self.change_tool(&slot, |tool| {
+                tool.asked = Some(asked);
+                true
+            }),
+            None => {
+                self.push(BlockKind::Asked(asked));
+            }
         }
     }
 

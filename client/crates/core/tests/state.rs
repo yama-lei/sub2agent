@@ -185,12 +185,29 @@ fn line(block: &Block) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        BlockKind::Asked(asked) => format!("asked: {:?}", asked.outcome),
         BlockKind::Shell(shell) => format!("shell: {} {:?}", shell.command, shell.state),
         BlockKind::Notice { level, text } => format!("{level:?}: {text}"),
     }
 }
 
 // --- Messages ---
+
+/// Codex sends a message with one space before many of its tool calls.
+#[test]
+fn a_blank_message_does_not_part_tool_calls() {
+    let mut s = session();
+    let _ = s.apply(tool("a", "Read a"));
+    let _ = s.apply(chunk_of("agent_message_chunk", "m1", " "));
+    let _ = s.apply(chunk_of("agent_thought_chunk", "t1", "\n"));
+    let _ = s.apply(tool("b", "Read b"));
+    assert_eq!(s.blocks().len(), 2);
+    // White space inside a message still counts.
+    for text in ["one", " ", "two"] {
+        let _ = s.apply(chunk_of("agent_message_chunk", "m2", text));
+    }
+    assert!(matches!(&s.blocks()[2].kind, BlockKind::Agent { text, .. } if text == "one two"));
+}
 
 #[test]
 fn chunks_merge_until_another_kind_arrives() {
@@ -347,7 +364,6 @@ fn partial_update_keeps_the_other_fields() {
     assert_eq!(
         tool_block(&s, "t"),
         &ToolCall {
-            id: "t".into(),
             title: "Edit a".into(),
             kind: acp::ToolKind::Edit,
             status: acp::ToolCallStatus::Completed,
@@ -359,8 +375,7 @@ fn partial_update_keeps_the_other_fields() {
             locations: vec![("/a".into(), Some(3))],
             raw_input: Some(json!({"p": 1})),
             raw_output: Some(json!({"ok": true})),
-            subagent: false,
-            children: Vec::new(),
+            ..ToolCall::new("t")
         }
     );
     feed(

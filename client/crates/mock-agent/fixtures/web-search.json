@@ -1,0 +1,120 @@
+{
+  "agent_info": {
+    "title": "Fixture: web search"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "thought": {
+            "text": "The length of a tide should come from a source.",
+            "ms": 300
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-search",
+            "title": "Search \"length of a semidiurnal tidal cycle\"",
+            "kind": "fetch",
+            "status": "pending",
+            "rawInput": {
+              "query": "length of a semidiurnal tidal cycle"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "WebSearch"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 900
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-search",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "How long is a tidal cycle? (https://tides.example.com/cycle)\nTides for beginners (https://beach.example.org/tides)\nSemidiurnal tide (https://encyclopedia.example.net/semidiurnal)"
+                }
+              }
+            ],
+            "rawOutput": "How long is a tidal cycle? (https://tides.example.com/cycle)\nTides for beginners (https://beach.example.org/tides)\nSemidiurnal tide (https://encyclopedia.example.net/semidiurnal)",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "WebSearch"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-fetch",
+            "title": "Fetch https://tides.example.com/cycle",
+            "kind": "fetch",
+            "status": "pending",
+            "rawInput": {
+              "url": "https://tides.example.com/cycle",
+              "prompt": "How long is one cycle?"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "WebFetch"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 700
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-fetch",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "One cycle takes about 12 hours and 25 minutes."
+                }
+              }
+            ],
+            "rawOutput": "One cycle takes about 12 hours and 25 minutes.",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "WebFetch"
+              }
+            }
+          }
+        },
+        {
+          "usage": {
+            "used": 12700,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "One tidal cycle takes about **12 hours and 25 minutes** ([source](https://tides.example.com/cycle)), so `HOURS = 12.4` is close enough.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

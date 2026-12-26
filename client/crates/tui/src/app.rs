@@ -39,6 +39,7 @@ use crate::menu::{self, Change, Entry, Menu, Pick, Then, Typed};
 use crate::modes::{Modes, Source, Switch};
 use crate::outside::Outside;
 use crate::page::{Action, Page, Reply};
+use crate::questions::Questions;
 use crate::select::Selection;
 use crate::sessions::Start;
 use crate::shell::Running;
@@ -144,6 +145,9 @@ pub struct App {
     pub command: AgentCommand,
     pub stage: Stage,
     pub since: Instant,
+    /// Where the clock of the conversation starts.
+    started: Instant,
+    layout: sub_wire::config::TuiLayout,
     pub welcome_until: Option<Instant>,
     pub connection: Option<Arc<AgentConnection>>,
     pub session: Option<Session>,
@@ -255,6 +259,8 @@ impl App {
             command,
             stage: Stage::Connecting,
             since: now,
+            started: now,
+            layout: prefs.layout.unwrap_or_default(),
             welcome_until: None,
             connection: None,
             session: None,
@@ -395,6 +401,20 @@ impl App {
         .into_iter()
         .flatten()
         .min()
+    }
+
+    /// The clock that tool calls are timed with.
+    fn clock(&self, now: Instant) -> u64 {
+        let passed = now.saturating_duration_since(self.started).as_millis();
+        u64::try_from(passed).unwrap_or(u64::MAX)
+    }
+
+    pub fn scene(&self, now: Instant) -> crate::cards::Scene {
+        crate::cards::Scene {
+            layout: self.layout,
+            now: self.clock(now),
+            cwd: self.cwd.display().to_string(),
+        }
     }
 
     pub fn spinner_frame(&self, now: Instant) -> usize {
@@ -622,10 +642,11 @@ impl App {
             // Nobody is left to take the answers.
             self.lobby = Session::new(acp::SessionId::new(""));
         }
-        let effects = self
-            .session
-            .as_mut()
-            .map_or_else(Vec::new, |session| session.apply(event));
+        let clock = self.clock(now);
+        let effects = self.session.as_mut().map_or_else(Vec::new, |session| {
+            session.set_time(clock);
+            session.apply(event)
+        });
         self.execute(effects, now);
         if loaded.is_some() {
             self.ready(now);
@@ -832,7 +853,10 @@ impl App {
             }
             Interaction::Elicitation { id, request } => match &request.mode {
                 acp::ElicitationMode::Form(form) => {
-                    Form::new(*id, &request.message, &form.requested_schema).map(Dialog::Form)
+                    let (message, schema) = (&request.message, &form.requested_schema);
+                    Questions::new(*id, message, schema)
+                        .map(|questions| Dialog::Questions(Box::new(questions)))
+                        .or_else(|| Form::new(*id, message, schema).map(Dialog::Form))
                 }
                 acp::ElicitationMode::Url(url) => {
                     Url::new(*id, &request.message, &url.url).map(Dialog::Url)
@@ -853,16 +877,10 @@ impl App {
                 _ => None,
             })
             .unwrap_or_else(|| ToolCall {
-                id,
                 title: update.fields.title.clone().unwrap_or_default(),
                 kind: update.fields.kind.unwrap_or_default(),
-                status: acp::ToolCallStatus::Pending,
-                content: Vec::new(),
-                locations: Vec::new(),
                 raw_input: update.fields.raw_input.clone(),
-                raw_output: None,
-                subagent: false,
-                children: Vec::new(),
+                ..ToolCall::new(id)
             })
     }
 
@@ -882,6 +900,10 @@ impl App {
     }
 
     fn answered(&mut self, answer: Answer, now: Instant) {
+        let clock = self.clock(now);
+        if let Some(session) = &mut self.session {
+            session.set_time(clock);
+        }
         let request = self.dialog.as_ref().and_then(|open| open.dialog.request());
         match (answer, request) {
             (Answer::Permission(option), Some(id)) => {
@@ -927,7 +949,7 @@ impl App {
                     self.execute(effects, now);
                 }
             }
-            Dialog::Form(_) | Dialog::Url(_) => {
+            Dialog::Form(_) | Dialog::Questions(_) | Dialog::Url(_) => {
                 if let Some(id) = open.dialog.request() {
                     self.answer_question(id, acp::ElicitationAction::Cancel, now);
                 }

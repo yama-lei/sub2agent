@@ -1,0 +1,22 @@
+{
+  "agent_info": {"title": "Fixture: gallery-text"},
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {"thought": {"text": "A thought with **Markdown**.\n\n- 先想一想\n- then answer", "ms": 200}},
+        {"text": {"text": "Everything a message can hold.\n\n# Heading one\n\n## Heading two with `code`\n\n### 三级标题：潮汐与螃蟹\n\nA paragraph with **bold**, *italic*, ***both***, ~~struck~~, `inline code`, a [link](https://example.com/a) and a bare https://example.com/bare address. It is long enough to wrap in any reasonable terminal, so that the second row can be compared with the first.\n\n中文段落：潮汐每天涨落两次，周期约为十二小时二十五分钟，**加粗的中文**和`行内代码`混排，English words 夹在中间，标点「引号」也要正确换行。\n\n- A list\n  - nested once\n    - nested twice, with text that is long enough to wrap onto a second row under its own first letter\n- [ ] an open task\n- [x] a finished task\n\n1. One\n2. Two\n\n   A paragraph inside the second item.\n\n10. Ten\n\n> A quote\n> > inside a quote\n>\n> - with a list\n\n| Creature | Legs | Notes |\n|:---------|-----:|:-----:|\n| Crab | 10 | walks sideways |\n| 海胆 🦔 | 0 | 棘皮动物，移动很慢 |\n| A cell with much more text than fits into a narrow column of a table | 1 | `code` and **bold** |\n\n| a | b | c | d | e | f | g | h | i | j | k | l |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |\n\n```rust\nfn main() {\n    // A comment that is much longer than the screen is wide, to see whether code is cut, wrapped or scrolled.\n    println!(\"潮汐 {}\", 12.4);\n}\n```\n\n```diff\n-let depth = 3;\n+let depth = 4;\n```\n\n````markdown\n```js\na fence inside a fence\n```\n````\n\n```\nno language\n\tand a tab\n```\n\n    indented code\n\n---\n\nInline math $E = mc^2$ and a block:\n\n$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n<details><summary>HTML</summary>stays readable</details>\n\nA footnote[^1], an entity &amp; an escape \\*not italic\\*, and a line  \nbreak.\n\n![A picture of a crab](https://example.com/crab.png)\n\n[^1]: The note.\n", "ms": 200}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-between", "title": "true", "kind": "execute", "status": "pending", "rawInput": {"command": "true"}, "_meta": {"claudeCode": {"toolName": "Bash"}}}},
+        {"sleep_ms": 30},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-between", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "```\n(no output)\n```"}}], "_meta": {"claudeCode": {"toolName": "Bash"}}}},
+        {"thought": {"text": "A second thought, long enough to wrap: the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, the tide comes in and goes out, ", "ms": 200}},
+        {"text": {"text": "Raw characters: \u001b[31mnot red\u001b[0m, bell \u0007, zero\u200bwidth, \u202eoverride\u202c.\n\nverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspacesverylongwordwithoutanyspaces\n\nhttps://example.com/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/a/long/path/\n\n", "ms": 200}},
+        {"notice": {"severity": "info", "title": "A notice: info", "description": "5 % is left until 18:00."}},
+        {"notice": {"severity": "warning", "title": "A notice: warning", "description": "5 % is left until 18:00."}},
+        {"notice": {"severity": "error", "title": "A notice: error", "description": "5 % is left until 18:00."}},
+        {"text": {"text": "```js\nconst unfinished = 'this fence is never closed';\n", "ms": 200}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,323 @@
+{
+  "agent_info": {
+    "title": "Fixture: reads and searches"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "I'll look at how the pool is put together.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-glob",
+            "title": "Find \"src/**/*.js\"",
+            "kind": "search",
+            "status": "pending",
+            "rawInput": {
+              "pattern": "src/**/*.js"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Glob"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-glob",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "src/crab.js\nsrc/gull.js\nsrc/pool.js\nsrc/tide.js"
+                }
+              }
+            ],
+            "rawOutput": "src/crab.js\nsrc/gull.js\nsrc/pool.js\nsrc/tide.js",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Glob"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-grep",
+            "title": "grep \"isNear\" src",
+            "kind": "search",
+            "status": "pending",
+            "rawInput": {
+              "pattern": "isNear",
+              "path": "{{cwd}}/src"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-grep",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "src/crab.js:12:  if (isNear(this, gull, 3)) this.hide();\nsrc/gull.js:27:export function isNear(a, b, range) {"
+                }
+              }
+            ],
+            "rawOutput": "src/crab.js:12:  if (isNear(this, gull, 3)) this.hide();\nsrc/gull.js:27:export function isNear(a, b, range) {",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-pool",
+            "title": "Read src/pool.js",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/pool.js"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src/pool.js",
+                "line": 1
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-crab",
+            "title": "Read src/crab.js",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/crab.js"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src/crab.js",
+                "line": 11
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-gull",
+            "title": "Read src/gull.js",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/src/gull.js"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src/gull.js",
+                "line": 27
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-crab",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n    11→step(gull) {\n    12→    if (isNear(this, gull, 3)) this.hide();\n    13→    this.x += 1;\n    14→  }\n```"
+                }
+              }
+            ],
+            "rawOutput": "    11→step(gull) {\n    12→    if (isNear(this, gull, 3)) this.hide();\n    13→    this.x += 1;\n    14→  }\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 80
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-pool",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n     1→import { Crab } from './crab.js';\n     2→import { Tide } from './tide.js';\n     3→\n     4→export class Pool {\n     5→  constructor(size) {\n     6→    this.size = size;\n     7→    this.tide = new Tide();\n     8→    this.crabs = [new Crab(0, 0)];\n     9→  }\n    10→}\n```"
+                }
+              }
+            ],
+            "rawOutput": "     1→import { Crab } from './crab.js';\n     2→import { Tide } from './tide.js';\n     3→\n     4→export class Pool {\n     5→  constructor(size) {\n     6→    this.size = size;\n     7→    this.tide = new Tide();\n     8→    this.crabs = [new Crab(0, 0)];\n     9→  }\n    10→}\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 80
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-gull",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n    27→export function isNear(a, b, range) {\n    28→  return Math.abs(a.x - b.x) <= range;\n    29→}\n```"
+                }
+              }
+            ],
+            "rawOutput": "    27→export function isNear(a, b, range) {\n    28→  return Math.abs(a.x - b.x) <= range;\n    29→}\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-none",
+            "title": "grep \"unhide\" src",
+            "kind": "search",
+            "status": "pending",
+            "rawInput": {
+              "pattern": "unhide",
+              "path": "{{cwd}}/src"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/src"
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 150
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-none",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "No matches found"
+                }
+              }
+            ],
+            "rawOutput": "No matches found",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Grep"
+              }
+            }
+          }
+        },
+        {
+          "usage": {
+            "used": 31400,
+            "size": 200000
+          }
+        },
+        {
+          "text": {
+            "text": "`Pool` owns the crabs, and each crab asks `isNear` whether to hide. Nothing ever brings a crab out again: `hide()` has no counterpart.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "agent_info": {
+    "title": "Fixture: cancelled call"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "I'll start the preview server and read its settings. Cancel the turn to stop it.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-config",
+            "title": "Read preview.json",
+            "kind": "read",
+            "status": "pending",
+            "rawInput": {
+              "file_path": "{{cwd}}/preview.json"
+            },
+            "locations": [
+              {
+                "path": "{{cwd}}/preview.json",
+                "line": 1
+              }
+            ],
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-config",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\n     1→{ \"port\": 4173 }\n```"
+                }
+              }
+            ],
+            "rawOutput": "     1→{ \"port\": 4173 }\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Read"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-serve",
+            "title": "npm run preview",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {
+              "command": "npm run preview",
+              "description": "Start the preview server"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-wait",
+            "title": "curl --retry 100 localhost:4173",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {
+              "command": "curl --retry 100 localhost:4173"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "output": {
+            "id": "{{turn}}-serve",
+            "text": "Serving ./dist on port 4173\nWatching src for changes\n",
+            "ms": 400
+          }
+        },
+        {
+          "wait_for_cancel": true
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

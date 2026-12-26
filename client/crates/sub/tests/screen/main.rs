@@ -8,6 +8,7 @@ mod cloud;
 #[cfg(target_os = "linux")]
 mod cloud_approval;
 mod commands;
+mod gallery;
 mod harness;
 mod host;
 mod input;
@@ -234,12 +235,13 @@ fn tools_fold_and_unfold() {
                     "content": [{"type": "content", "content": {"type": "text", "text": output}}]}}
     ]}]}));
     app.send("go");
-    app.see("+8 lines");
-    assert!(!app.text().contains("out 12"));
+    // The end of what a command wrote says how it went.
+    app.see("9 lines above");
+    assert!(app.text().contains("out 12") && !app.text().contains("out 9"));
     app.keys("\x0f");
-    app.see("out 12");
+    app.see("out 9");
     app.keys("\x0f");
-    app.gone("out 12");
+    app.gone("out 9");
     // A click on the title does the same for one block.
     let row = app
         .text()
@@ -247,7 +249,7 @@ fn tools_fold_and_unfold() {
         .position(|line| line.contains("Run it"))
         .expect("title");
     app.keys(&format!("\x1b[<0;4;{0}M\x1b[<0;4;{0}m", row + 1));
-    app.see("out 12");
+    app.see("out 9");
 }
 
 #[test]

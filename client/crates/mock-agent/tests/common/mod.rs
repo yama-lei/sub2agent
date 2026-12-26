@@ -47,6 +47,7 @@ pub struct MockAgent {
     pub state: tempfile::TempDir,
     pub cwd: tempfile::TempDir,
     scenario: Option<PathBuf>,
+    speed: Option<&'static str>,
 }
 
 impl MockAgent {
@@ -62,6 +63,16 @@ impl MockAgent {
             state,
             cwd,
             scenario,
+            speed: None,
+        }
+    }
+
+    /// Plays an existing scenario file without its pauses.
+    pub fn replay(scenario: &Path) -> Self {
+        Self {
+            scenario: Some(scenario.to_path_buf()),
+            speed: Some("0"),
+            ..Self::new(None)
         }
     }
 
@@ -74,6 +85,7 @@ impl MockAgent {
         command
             .env("SUB_MOCK_STATE", self.state.path())
             .env_remove("SUB_MOCK_SCENARIO")
+            .env_remove("SUB_MOCK_SPEED")
             .env_remove("SUB_MOCK_TRACE")
             .current_dir(self.cwd.path())
             .stdin(Stdio::piped())
@@ -84,6 +96,9 @@ impl MockAgent {
         }
         if let Some(path) = &self.scenario {
             command.arg("--scenario").arg(path);
+        }
+        if let Some(speed) = self.speed {
+            command.arg("--speed").arg(speed);
         }
         command
     }

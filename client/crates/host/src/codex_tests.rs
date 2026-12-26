@@ -450,11 +450,70 @@ fn codex_plan_accepts_question_and_records_context_usage() {
     r.agent(json!({"id":42,"method":"item/tool/requestUserInput","params":{"threadId":"th1","questions":[{"id":"test","question":"Pick","header":"Example"}]}}));
     let ask = r.last_client();
     assert_eq!(ask["method"], "elicitation/create");
-    r.client(json!({"jsonrpc":"2.0","id":ask["id"],"result":{"action":"accept","content":{"test":"yes"}}}));
+    r.client(json!({"jsonrpc":"2.0","id":ask["id"],"result":{"action":"accept","content":{"question_0":"yes"}}}));
     assert_eq!(
         r.last_agent()["result"]["answers"]["test"]["answers"],
         json!(["yes"])
     );
     r.agent(json!({"method":"thread/tokenUsage/updated","params":{"threadId":"th1","tokenUsage":{"last":{"totalTokens":5},"modelContextWindow":10}}}));
     assert_eq!(r.last_client()["params"]["update"]["used"], 5);
+}
+
+/// The Go bridge plays the same file in internal/acp/codex_test.go.
+#[test]
+fn codex_items_are_shown_in_full() {
+    let cases = include_str!("../../../../internal/acp/testdata/codex_items.json");
+    let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let mut r = Rig::new();
+        for message in case["codex"].as_array().unwrap() {
+            r.agent(message.clone());
+        }
+        let want: Vec<_> = case["acp"].as_array().unwrap().iter().collect();
+        let got: Vec<_> = r.to_client.iter().map(|m| &m["params"]["update"]).collect();
+        assert_eq!(got, want, "{}", case["name"]);
+        let known = |m: &Value| m["params"]["sessionId"] == "th1";
+        assert!(r.to_client.iter().all(known), "{}", case["name"]);
+    }
+}
+
+/// They asked in a session that the editor did not know.
+#[test]
+fn codex_agents_ask_in_the_session_of_the_user() {
+    let mut r = Rig::new();
+    r.agent(json!({"method":"item/completed","params":{"threadId":"th1","item":{
+        "type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"completed","receiverThreadIds":["kid"]}}}));
+    r.agent(
+        json!({"id":5,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":"kid","itemId":"c","command":"ls"}}),
+    );
+    let ask = r.last_client();
+    assert_eq!(ask["params"]["sessionId"], "th1");
+    r.choose(&ask, json!({"outcome":"selected","optionId":"allow_once"}));
+    assert_eq!(r.last_agent()["result"]["decision"], "accept");
+}
+
+#[test]
+fn codex_questions_keep_their_answers_and_descriptions() {
+    let mut r = Rig::new();
+    r.client(prompt(1, "x"));
+    r.agent(json!({"id":5,"method":"item/tool/requestUserInput","params":{"threadId":"th1","questions":[
+        {"id":"db","header":"Database","question":"Which?","isOther":true,"options":[{"label":"JSON","description":"One file"},{"label":"SQLite","description":""}]},
+        {"id":"name","header":"Name","question":"What name?"},
+        {"id":"os","header":"System","question":"Where?","options":[{"label":"Linux","description":""}]}]}}));
+    let ask = r.last_client();
+    let fields = &ask["params"]["requestedSchema"]["properties"];
+    assert_eq!(fields["question_0"]["oneOf"][0]["description"], "One file");
+    assert_eq!(fields["question_0_custom"]["type"], "string");
+    assert_eq!(fields["question_1"]["description"], "What name?");
+    assert!(fields["question_2_custom"].is_null());
+    r.client(
+        json!({"jsonrpc":"2.0","id":ask["id"],"result":{"action":"accept",
+        "content":{"question_0_custom":"Redis","question_2":"Linux"}}}),
+    );
+    assert_eq!(
+        r.last_agent()["result"],
+        json!({"answers":{"db":{"answers":["Redis"]},"os":{"answers":["Linux"]}}})
+    );
 }

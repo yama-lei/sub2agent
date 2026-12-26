@@ -4,7 +4,8 @@
 use pretty_assertions::assert_eq;
 use ratatui::style::{Color, Modifier};
 use sub_render::{
-    Row, Theme, ansi_rows, copy_range, copy_text, diff_rows, markdown_rows, plain_rows,
+    Row, Theme, ansi_rows, change_count, copy_range, copy_text, diff_rows, diff_rows_from,
+    markdown_rows, plain_rows,
 };
 
 fn screen(rows: &[Row]) -> String {
@@ -326,4 +327,19 @@ fn text_after_a_last_line_without_line_end_leaves_that_line_unchanged() {
     }
     // Where it is the only change, it shows.
     assert_eq!(sub_render::diff("x", Some("a"), "a\n", 80).len(), 2);
+}
+
+#[test]
+fn a_part_of_a_file_keeps_its_line_numbers_and_changes_are_counted() {
+    let rows = diff_rows_from("x", Some("a\nb"), "a\nc", Some(99), 80, &Theme::dark());
+    let text = screen(&rows);
+    assert!(
+        text.contains("100 - b") && text.contains("100 + c"),
+        "{text}"
+    );
+    let rows = diff_rows_from("x", Some("a\nb"), "a\nc", None, 80, &Theme::dark());
+    check(&rows, "  a\n- b\n+ c");
+    assert_eq!(change_count(Some("a\nb"), "a\nc\nd"), (2, 1));
+    assert_eq!(change_count(None, "a\nb"), (2, 0));
+    assert_eq!(change_count(Some("a\n"), "a"), (1, 1), "only the line end");
 }
