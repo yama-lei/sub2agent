@@ -120,14 +120,15 @@ impl App {
     /// The left button went down: a click, or the start of a selection.
     pub fn press(&mut self, mouse: &MouseEvent, now: Instant) {
         let at = Position::new(mouse.column, mouse.row);
-        if let Some(open) = &self.dialog
+        if let Some(open) = &mut self.dialog
             && !matches!(open.dialog, Dialog::Form(_))
             && let Some((_, digit)) = self.places.answers.iter().find(|(y, _)| *y == at.y)
         {
             // Not before the question can be answered at all.
-            if open.guard.open(now) {
-                let key = KeyEvent::new(KeyCode::Char(*digit), KeyModifiers::NONE);
-                self.dialog_key(key, now);
+            if open.guard.open(now)
+                && let Some(answer) = open.dialog.click(*digit)
+            {
+                self.answered(answer, now);
             }
             return;
         }

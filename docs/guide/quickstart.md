@@ -14,6 +14,12 @@ sub --help
 
 也可以使用团队门户 **Get started** 提供的安装脚本。macOS 和 Linux 默认安装到 `~/.local/bin`，Windows 默认安装到 `%LOCALAPPDATA%\Programs\sub2agent`。Windows 用户安装后请重新打开 PowerShell。
 
+想先看看界面，运行 `sub demo`。它播放一段脚本化的会话，无需登录，不调用模型，也不读写你的文件。
+
+![sub demo：查看计划、审批修改、运行测试](/demo.gif)
+
+以后用 `sub update` 更新。用 npm 全局安装的客户端会直接升级（Windows 上显示要运行的命令），其他安装方式会显示更新途径。
+
 本文介绍当前源码中的 Rust 客户端。如果帮助里没有 `--agent` 和 `sessions`，请使用包含这些命令的客户端版本，或在仓库根目录用 `make build-client` 构建后运行 `./bin/sub`。构建需要 Rust 工具链，版本见 `client/rust-toolchain.toml`。
 
 ### 从源码验证客户端 {#verify-client}
@@ -53,6 +59,8 @@ sub acp --login
 cd path/to/project
 sub
 ```
+
+首次运行时如果没有可用的 Agent，列表会提供 **Connect to a server** 和 **Try the demo**，并列出缺少的本地 Agent 及原因。
 
 在 **Agent** 列表里输入名称搜索，用 ↑↓ 选择，按 Enter 打开。名称旁的 `local` 和 `cloud` 表示 Agent 运行的位置。先试着问一句「请阅读 README，告诉我如何运行测试」。按 Ctrl+O 查看完整对话，输入 `/help` 查看当前可用的命令。
 

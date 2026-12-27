@@ -239,6 +239,10 @@ pub async fn open(ui: Ui, attach: bool) -> anyhow::Result<()> {
             Some(name) => name,
             None => qualify(&cfg.default_agent)?,
         };
+        if name.starts_with(sub_host::cloud::PREFIX) && sub_host::cloud::scope(&cfg).is_none() {
+            let error = crate::doctor::not_connected(&cfg);
+            std::process::exit(print::not_ready(ui.turn.output_format, &error));
+        }
         let resume = match start {
             Start::Reopen(info) => Some(Some(info.session_id.to_string())),
             _ => None,

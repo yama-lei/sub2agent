@@ -99,10 +99,10 @@ func (g *Gateway) LiveSessions() []LiveSession {
 	return out
 }
 
-// TerminateSession stops a running session from the portal: the client is
-// told who did it, the CLI is stopped and the account's lease released.
-// reason is controlplane.EndTerminated (an admin) or EndStopped (its own
-// user). False: no such live session here.
+// TerminateSession stops a running session: the client is told why, the
+// CLI is stopped and the account's lease released. reason is
+// controlplane.EndTerminated (an admin), EndStopped (its own user, from the
+// portal) or EndBudget. False: no such live session here.
 func (g *Gateway) TerminateSession(id, reason string) bool {
 	g.mu.Lock()
 	s := g.sessions[id]
@@ -118,8 +118,11 @@ func (g *Gateway) TerminateSession(id, reason string) bool {
 	s.endNote = reason
 	s.mu.Unlock()
 	msg := "an admin ended this session"
-	if reason == controlplane.EndStopped {
+	switch reason {
+	case controlplane.EndStopped:
 		msg = "you ended this session from the portal"
+	case controlplane.EndBudget:
+		msg = "your daily budget is used up; it starts again at 00:00 UTC, and the conversation can be resumed then"
 	}
 	s.sendControl(proto.FrameError, "", map[string]string{"code": "terminated", "message": msg})
 	env, _ := proto.NewEnvelope(proto.FrameClose, 0, 0, "", map[string]any{"reason": "terminated", "exit_code": 1})

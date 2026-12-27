@@ -1,0 +1,84 @@
+{
+  "agent_info": {
+    "title": "Fixture: failing command"
+  },
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": {
+            "text": "Let me run the test suite.",
+            "ms": 400
+          }
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-test",
+            "title": "npm test",
+            "kind": "execute",
+            "status": "pending",
+            "rawInput": {
+              "command": "npm test",
+              "description": "Run the test suite"
+            },
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 1200
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-test",
+            "status": "failed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "```\nExit code 1\n$ node --test\n✔ high_tide_covers_the_rocks #1 (3.0ms)\n✔ low_tide_shows_the_rocks #1 (10.1ms)\n✔ crab_walks_sideways #1 (17.2ms)\n✔ crab_hides_from_gulls #1 (24.3ms)\n✔ snail_never_leaves_the_pool #1 (8.4ms)\n✔ waves_wrap_at_the_edge #1 (15.5ms)\n✔ score_survives_a_restart #1 (22.6ms)\n✔ gull_returns_after_dusk #1 (6.7ms)\n✔ high_tide_covers_the_rocks #2 (13.8ms)\n✔ low_tide_shows_the_rocks #2 (20.9ms)\n✔ crab_walks_sideways #2 (4.0ms)\n✔ crab_hides_from_gulls #2 (11.1ms)\n✔ snail_never_leaves_the_pool #2 (18.2ms)\n✔ waves_wrap_at_the_edge #2 (25.3ms)\n✔ score_survives_a_restart #2 (9.4ms)\n✔ gull_returns_after_dusk #2 (16.5ms)\n✔ high_tide_covers_the_rocks #3 (23.6ms)\n✔ low_tide_shows_the_rocks #3 (7.7ms)\n✔ crab_walks_sideways #3 (14.8ms)\n✖ crab_hides_from_gulls #3 (21.9ms)\n✔ snail_never_leaves_the_pool #3 (5.0ms)\n✔ waves_wrap_at_the_edge #3 (12.1ms)\n✔ score_survives_a_restart #3 (19.2ms)\n✔ gull_returns_after_dusk #3 (3.3ms)\n✔ high_tide_covers_the_rocks #4 (10.4ms)\n✔ low_tide_shows_the_rocks #4 (17.5ms)\n✔ crab_walks_sideways #4 (24.6ms)\n✔ crab_hides_from_gulls #4 (8.7ms)\n✔ snail_never_leaves_the_pool #4 (15.8ms)\n✔ waves_wrap_at_the_edge #4 (22.9ms)\n✔ score_survives_a_restart #4 (6.0ms)\n✔ gull_returns_after_dusk #4 (13.1ms)\n✔ high_tide_covers_the_rocks #5 (20.2ms)\n✔ low_tide_shows_the_rocks #5 (4.3ms)\n✔ crab_walks_sideways #5 (11.4ms)\n✔ crab_hides_from_gulls #5 (18.5ms)\n✔ snail_never_leaves_the_pool #5 (25.6ms)\n✔ waves_wrap_at_the_edge #5 (9.7ms)\n✔ score_survives_a_restart #5 (16.8ms)\n✔ gull_returns_after_dusk #5 (23.9ms)\n✔ high_tide_covers_the_rocks #6 (7.0ms)\n✔ low_tide_shows_the_rocks #6 (14.1ms)\n✔ crab_walks_sideways #6 (21.2ms)\n✔ crab_hides_from_gulls #6 (5.3ms)\n✖ snail_never_leaves_the_pool #6 (12.4ms)\n✔ waves_wrap_at_the_edge #6 (19.5ms)\n✔ score_survives_a_restart #6 (3.6ms)\n✔ gull_returns_after_dusk #6 (10.7ms)\n✔ high_tide_covers_the_rocks #7 (17.8ms)\n✔ low_tide_shows_the_rocks #7 (24.9ms)\n✔ crab_walks_sideways #7 (8.0ms)\n✔ crab_hides_from_gulls #7 (15.1ms)\n✔ snail_never_leaves_the_pool #7 (22.2ms)\n✔ waves_wrap_at_the_edge #7 (6.3ms)\n✔ score_survives_a_restart #7 (13.4ms)\n✔ gull_returns_after_dusk #7 (20.5ms)\n✔ high_tide_covers_the_rocks #8 (4.6ms)\n✔ low_tide_shows_the_rocks #8 (11.7ms)\n✔ crab_walks_sideways #8 (18.8ms)\n✔ crab_hides_from_gulls #8 (25.9ms)\n✔ snail_never_leaves_the_pool #8 (9.0ms)\n✔ waves_wrap_at_the_edge #8 (16.1ms)\n✔ score_survives_a_restart #8 (23.2ms)\n✔ gull_returns_after_dusk #8 (7.3ms)\n\n✖ failing tests:\n\ncrab_hides_from_gulls #3\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  + 'walking'\n  - 'hidden'\n      at step0 (test/pool.test.js:59:5)\n      at step1 (test/pool.test.js:60:6)\n      at step2 (test/pool.test.js:61:7)\n      at step3 (test/pool.test.js:62:8)\n      at step4 (test/pool.test.js:63:9)\n      at step5 (test/pool.test.js:64:10)\n\nsnail_never_leaves_the_pool #6\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  + '4'\n  - '3'\n      at step0 (test/pool.test.js:84:5)\n      at step1 (test/pool.test.js:85:6)\n      at step2 (test/pool.test.js:86:7)\n      at step3 (test/pool.test.js:87:8)\n      at step4 (test/pool.test.js:88:9)\n      at step5 (test/pool.test.js:89:10)\n\nℹ tests 64\nℹ pass 62\nℹ fail 2\n```"
+                }
+              }
+            ],
+            "rawOutput": "Exit code 1\n$ node --test\n✔ high_tide_covers_the_rocks #1 (3.0ms)\n✔ low_tide_shows_the_rocks #1 (10.1ms)\n✔ crab_walks_sideways #1 (17.2ms)\n✔ crab_hides_from_gulls #1 (24.3ms)\n✔ snail_never_leaves_the_pool #1 (8.4ms)\n✔ waves_wrap_at_the_edge #1 (15.5ms)\n✔ score_survives_a_restart #1 (22.6ms)\n✔ gull_returns_after_dusk #1 (6.7ms)\n✔ high_tide_covers_the_rocks #2 (13.8ms)\n✔ low_tide_shows_the_rocks #2 (20.9ms)\n✔ crab_walks_sideways #2 (4.0ms)\n✔ crab_hides_from_gulls #2 (11.1ms)\n✔ snail_never_leaves_the_pool #2 (18.2ms)\n✔ waves_wrap_at_the_edge #2 (25.3ms)\n✔ score_survives_a_restart #2 (9.4ms)\n✔ gull_returns_after_dusk #2 (16.5ms)\n✔ high_tide_covers_the_rocks #3 (23.6ms)\n✔ low_tide_shows_the_rocks #3 (7.7ms)\n✔ crab_walks_sideways #3 (14.8ms)\n✖ crab_hides_from_gulls #3 (21.9ms)\n✔ snail_never_leaves_the_pool #3 (5.0ms)\n✔ waves_wrap_at_the_edge #3 (12.1ms)\n✔ score_survives_a_restart #3 (19.2ms)\n✔ gull_returns_after_dusk #3 (3.3ms)\n✔ high_tide_covers_the_rocks #4 (10.4ms)\n✔ low_tide_shows_the_rocks #4 (17.5ms)\n✔ crab_walks_sideways #4 (24.6ms)\n✔ crab_hides_from_gulls #4 (8.7ms)\n✔ snail_never_leaves_the_pool #4 (15.8ms)\n✔ waves_wrap_at_the_edge #4 (22.9ms)\n✔ score_survives_a_restart #4 (6.0ms)\n✔ gull_returns_after_dusk #4 (13.1ms)\n✔ high_tide_covers_the_rocks #5 (20.2ms)\n✔ low_tide_shows_the_rocks #5 (4.3ms)\n✔ crab_walks_sideways #5 (11.4ms)\n✔ crab_hides_from_gulls #5 (18.5ms)\n✔ snail_never_leaves_the_pool #5 (25.6ms)\n✔ waves_wrap_at_the_edge #5 (9.7ms)\n✔ score_survives_a_restart #5 (16.8ms)\n✔ gull_returns_after_dusk #5 (23.9ms)\n✔ high_tide_covers_the_rocks #6 (7.0ms)\n✔ low_tide_shows_the_rocks #6 (14.1ms)\n✔ crab_walks_sideways #6 (21.2ms)\n✔ crab_hides_from_gulls #6 (5.3ms)\n✖ snail_never_leaves_the_pool #6 (12.4ms)\n✔ waves_wrap_at_the_edge #6 (19.5ms)\n✔ score_survives_a_restart #6 (3.6ms)\n✔ gull_returns_after_dusk #6 (10.7ms)\n✔ high_tide_covers_the_rocks #7 (17.8ms)\n✔ low_tide_shows_the_rocks #7 (24.9ms)\n✔ crab_walks_sideways #7 (8.0ms)\n✔ crab_hides_from_gulls #7 (15.1ms)\n✔ snail_never_leaves_the_pool #7 (22.2ms)\n✔ waves_wrap_at_the_edge #7 (6.3ms)\n✔ score_survives_a_restart #7 (13.4ms)\n✔ gull_returns_after_dusk #7 (20.5ms)\n✔ high_tide_covers_the_rocks #8 (4.6ms)\n✔ low_tide_shows_the_rocks #8 (11.7ms)\n✔ crab_walks_sideways #8 (18.8ms)\n✔ crab_hides_from_gulls #8 (25.9ms)\n✔ snail_never_leaves_the_pool #8 (9.0ms)\n✔ waves_wrap_at_the_edge #8 (16.1ms)\n✔ score_survives_a_restart #8 (23.2ms)\n✔ gull_returns_after_dusk #8 (7.3ms)\n\n✖ failing tests:\n\ncrab_hides_from_gulls #3\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  + 'walking'\n  - 'hidden'\n      at step0 (test/pool.test.js:59:5)\n      at step1 (test/pool.test.js:60:6)\n      at step2 (test/pool.test.js:61:7)\n      at step3 (test/pool.test.js:62:8)\n      at step4 (test/pool.test.js:63:9)\n      at step5 (test/pool.test.js:64:10)\n\nsnail_never_leaves_the_pool #6\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  + '4'\n  - '3'\n      at step0 (test/pool.test.js:84:5)\n      at step1 (test/pool.test.js:85:6)\n      at step2 (test/pool.test.js:86:7)\n      at step3 (test/pool.test.js:87:8)\n      at step4 (test/pool.test.js:88:9)\n      at step5 (test/pool.test.js:89:10)\n\nℹ tests 64\nℹ pass 62\nℹ fail 2\n",
+            "_meta": {
+              "claudeCode": {
+                "toolName": "Bash"
+              }
+            }
+          }
+        },
+        {
+          "sleep_ms": 300
+        },
+        {
+          "usage": {
+            "used": 23900,
+            "size": 200000
+          }
+        },
+        {
+          "thought": {
+            "text": "Both failures come from the crab: it keeps walking while a gull is near.",
+            "ms": 300
+          }
+        },
+        {
+          "text": {
+            "text": "Two of the 64 tests fail:\n\n- `crab_hides_from_gulls #3`: the crab is `walking`, not `hidden`\n- `snail_never_leaves_the_pool #6`: one snail too many\n\nI haven't changed anything yet.",
+            "ms": 400
+          }
+        }
+      ],
+      "stop_reason": "end_turn"
+    }
+  ]
+}

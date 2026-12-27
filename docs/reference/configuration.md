@@ -37,7 +37,7 @@ predict = "adaptive"
 | `[tui].theme` | 全屏界面的主题，可选 `dark`、`light` 或 `none`。未设置时沿用之前的主题。设置非空 `NO_COLOR` 会关闭颜色。 |
 | `[tui].notify` | 当前轮结束时是否发出终端通知。设置为 `true` 时开启，`false` 时关闭。省略时只在终端失去焦点时通知。 |
 
-当前 Rust 客户端保留 `[tools].bridge_local_mcp` 和 `[project].run_local_hooks` 两个兼容字段。仅设置这两个字段不会自动加载项目 MCP 服务或运行本机钩子。
+旧配置里的 `[tools].bridge_local_mcp` 和 `[project].run_local_hooks` 会被忽略，下次保存设置时删除。客户端不会加载项目 MCP 服务或运行本机钩子。
 
 ### 使用多份客户端配置 {#profiles}
 

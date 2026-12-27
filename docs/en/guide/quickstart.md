@@ -1,0 +1,101 @@
+# Quick start
+
+Run `sub` in a project folder to use local or cloud agents in the same full-screen interface. If you only use local agents, skip the cloud setup.
+
+## Install the client
+
+With Node.js and npm installed, get the client from npm.
+
+```sh
+npm install -g sub2agent
+sub --version
+sub --help
+```
+
+You can also use the install script from **Get started** in your team portal. It installs to `~/.local/bin` on macOS and Linux, and to `%LOCALAPPDATA%\Programs\sub2agent` on Windows. On Windows, reopen PowerShell afterwards.
+
+To look at the interface first, run `sub demo`. It plays a scripted session: no login, no model, and none of your files are read or changed.
+
+![sub demo: a plan, an approved edit and a test run](/demo.gif)
+
+Update later with `sub update`. It upgrades a client installed globally with npm (on Windows it shows the command to run) and says how to update any other installation.
+
+This guide describes the Rust client in the current source. If the help does not list `--agent` and `sessions`, use a client version that has them, or run `make build-client` in the repository root and start `./bin/sub`. The build needs the Rust toolchain named in `client/rust-toolchain.toml`.
+
+### Check the client from source {#verify-client}
+
+On macOS or Linux, you can check the client with the test agent in the repository. The conversation below stays on your machine and needs no login or model quota. The first build may download dependencies.
+
+```sh
+make build-client
+(cd client && cargo build --locked -p sub-mock-agent --target-dir target)
+./bin/sub --version
+./bin/sub run -p "hello" -- ./client/target/debug/sub-mock-agent
+```
+
+The output should contain `You said: hello`. Then run `./bin/sub run -- ./client/target/debug/sub-mock-agent` to open the full-screen interface. Enter `plan` to see a plan, `edit` to see a simulated approval and `/exit` to leave. This example connects to the test program directly over stdio. To check background work and reattaching, choose an agent managed by the Local Host as described below.
+
+## Prepare an agent
+
+### Local
+
+Install the agent, sign in the way it asks you to, and make sure your terminal finds its program. The built-in local Codex uses `codex app-server`, and local Claude Code uses `claude-agent-acp`. Local pi needs both pi and svkozak's pi-acp: `npm install -g @earendil-works/pi-coding-agent@1.8.0 pi-acp@0.0.36`. Local omp uses `omp acp`. You can [add other ACP programs](../reference/configuration.md#local-agents) that speak over stdio.
+
+### Cloud
+
+1. Open the server address your admin gave you and sign in with your username or email and portal password. If the password is temporary, set your own first.
+2. Open **API keys** and choose **+ New key**. The one-line install command under **Use key** also configures that key in the client. Keep any command that contains a key private.
+3. If the client is installed but not connected yet, run the command below and enter the HTTPS server address and API key. Once they are verified, the client saves them to its `config.toml`.
+
+```sh
+sub acp --login
+```
+
+Your admin [deploys cloud agents on the server](./self-host.md). You only install the client. The full-screen interface needs a server driver that supports ACP, access for your user, and an available account for that agent.
+
+## Start a task in your project
+
+```sh
+cd path/to/project
+sub
+```
+
+If no agent can start on the first run, the list offers **Connect to a server** and **Try the demo**, and shows which local agents are missing and why.
+
+In the **Agent** list, type a name to search, choose with ↑↓ and press Enter to open. `local` or `cloud` beside the name tells where the agent runs. Try asking "Read the README and tell me how to run the tests". Press Ctrl+O for the full conversation and enter `/help` to see the available commands.
+
+You can also name the agent. Each of these commands starts one session; pick the one you need.
+
+```sh
+sub --agent local:codex  # local Codex, full screen
+sub --agent local:pi     # local pi
+sub --agent local:omp    # local oh-my-pi
+sub --agent claude       # cloud Claude Code, full screen
+sub codex                # cloud Codex in its own terminal UI
+```
+
+## Keep working after you exit {#background}
+
+Suppose you want to do something else while tests run. These steps apply to full-screen sessions managed by the Local Host, the background process on your machine.
+
+1. Enter `/rename Login tests` to name the session, then ask the agent to run the tests.
+2. While the turn runs, enter `/bg` to move it to the background and return to the agent list. To close the interface instead, enter `/exit`, select **Continue in background** and wait for the confirmation before closing the terminal.
+3. Choose another agent and start working. Press **Alt+S** to return to the session list and search for "Login tests". If you have exited, run `sub -r` in the original folder. When you see `waiting`, open that session and answer its request.
+
+Permission to run in the background covers the current turn only. If messages are still queued, take them back with ↑ or wait until they are done. Several sessions can change the same folder at once, so coordinate their edits. Keep your machine and the Local Host running; cloud sessions also need a connection. See [Troubleshooting](./troubleshooting.md#background) for closed terminals, lost connections and restarts.
+
+## Hand over to another agent
+
+When the current turn and queued work are finished, enter `/handoff` and choose the target agent. Check the target, where it runs and the handoff text, then press **Ctrl+Y** to confirm or **Esc** to cancel. After confirming, enter the next message in the new session, for example "Add a test based on the analysis above". The handoff text is sent with that message, and the original session is kept.
+
+A handoff contains excerpts of the conversation. Tool output, approvals and running processes do not move. The client filters common secrets, but check the preview for private content yourself. To return to an existing session, use **Alt+S** instead.
+
+## Turn on session sync {#enabling-transcript-sync}
+
+Claude, Codex, pi and omp can mirror their transcripts to your machine. To use the server's encrypted archive, set up your API key first, then run this command and enter your portal password.
+
+```sh
+sub login
+```
+
+After changing your portal password, run `sub login` again on each device that syncs. The archive restores history; running tasks still belong to their original Local Host. See [How it works](./architecture.md) and the [CLI reference](../reference/cli.md).

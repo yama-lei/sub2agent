@@ -297,3 +297,21 @@ func TestPortalNeverPrintsNullChildren(t *testing.T) {
 		t.Fatal("Element.fill helper is missing")
 	}
 }
+
+// A model without a list price is recorded at $0 and never counts against a
+// budget; only a line in the server log said so.
+func TestAdminUsageNamesModelsWithoutAPrice(t *testing.T) {
+	p, key := usageFixture(t)
+	spend(t, p, key, "claude", "claude-opus-5-5", "alice-2", 5)
+	p.do("POST", "/admin/api/login", asRoot)
+	code, d := p.do("GET", "/admin/api/admin/usage", nil)
+	got, _ := d["unpriced_models"].([]any)
+	if code != 200 || len(got) != 2 {
+		t.Fatalf("%d unpriced_models = %v, want the two unknown models", code, d["unpriced_models"])
+	}
+	for _, m := range got {
+		if m == "claude-opus-5-5" {
+			t.Fatal("a priced model is listed as unpriced")
+		}
+	}
+}

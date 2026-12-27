@@ -58,6 +58,8 @@ func (s *Session) meterPass() {
 		if s.lease != nil {
 			if err := s.gw.cp.ReportUsage(context.Background(), s.lease.LeaseID, controlplane.UsageReport{
 				SessionID:    s.id,
+				UserID:       s.userID,
+				AccountID:    s.lease.AccountID,
 				Agent:        s.agent,
 				Model:        model,
 				InputTokens:  r.Input,
@@ -82,6 +84,16 @@ func (s *Session) meterPass() {
 			if err := qs.SaveQuota(context.Background(), s.lease.AccountID, quota, "", time.Now()); err != nil {
 				log.Printf("session %s: save quota of account %s: %v", s.id, s.lease.AccountID, err)
 			}
+		}
+	}
+	// Last: it may end the session, and what it read is stored by then.
+	if len(recs) > 0 && s.userID != "" {
+		reached, err := s.gw.cp.BudgetReached(context.Background(), s.userID)
+		if err != nil {
+			log.Printf("session %s: check the daily budget: %v", s.id, err)
+		} else if reached {
+			// False once the session is ending: then there is nothing to stop.
+			s.gw.TerminateSession(s.id, controlplane.EndBudget)
 		}
 	}
 }

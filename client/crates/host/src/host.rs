@@ -458,8 +458,10 @@ fn block_digest(block: &Value) -> [u8; 32] {
         block
     };
     let mut hash = Sha256::new();
-    // Both serde_json::Value and writing to a digest are infallible.
-    let _ = serde_json::to_writer(&mut hash, block);
+    // Both serde_json::Value and writing into a Vec are infallible.
+    let mut bytes = Vec::new();
+    let _ = serde_json::to_writer(&mut bytes, block);
+    hash.update(&bytes);
     hash.finalize().into()
 }
 

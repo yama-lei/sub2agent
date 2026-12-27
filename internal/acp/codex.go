@@ -26,6 +26,7 @@ type CodexBridge struct {
 	ToClient func([]byte) // one ACP message
 
 	settings map[string]*codexSettings
+	agents   codexAgents
 	mu       sync.Mutex
 	nextID   int64
 	pending  map[int64]func(*Msg)  // app-server request id -> handler of its response
@@ -44,6 +45,7 @@ type codexTurn struct {
 func (b *CodexBridge) init() {
 	if b.pending == nil {
 		b.settings = map[string]*codexSettings{}
+		b.agents = codexAgents{}
 		b.pending = map[int64]func(*Msg){}
 		b.turns = map[string]*codexTurn{}
 		b.asks = map[string]func(*Msg){}
@@ -54,6 +56,24 @@ func (b *CodexBridge) init() {
 func (b *CodexBridge) reply(m *Msg) { b.ToClient(Encode(m)) }
 func (b *CodexBridge) update(threadID string, u any) {
 	b.ToClient(Encode(Notification("session/update", map[string]any{"sessionId": threadID, "update": u})))
+}
+
+// show runs f on the agents of codex and sends the updates it returns.
+func (b *CodexBridge) show(f func(codexAgents) []sessionUpdate) {
+	b.mu.Lock()
+	b.init()
+	updates := f(b.agents)
+	b.mu.Unlock()
+	for _, u := range updates {
+		b.update(u.session, u.update)
+	}
+}
+
+// sessionOf is the session in which the user sees this thread.
+func (b *CodexBridge) sessionOf(thread string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.agents.session(thread)
 }
 
 // call sends an app-server request and runs onResp with its response.
@@ -438,6 +458,8 @@ func (b *CodexBridge) askRemoteApproval(m *Msg) bool {
 	if json.Unmarshal(m.Params, &p) != nil || p.ServerName != "remote" || p.Meta.Kind != "mcp_tool_call" || p.Meta.ToolName == "" || p.ThreadID == "" {
 		return false
 	}
+	// An agent of codex asks where the user can see it.
+	p.ThreadID = b.sessionOf(p.ThreadID)
 	answer := func(action string) {
 		b.ToAgent(Encode(Response(m.ID, map[string]any{"action": action, "content": nil})))
 	}
@@ -537,6 +559,7 @@ func (b *CodexBridge) askHarnessApproval(m *Msg) bool {
 	if p.Reason != "" {
 		input["reason"] = p.Reason
 	}
+	p.ThreadID = b.sessionOf(p.ThreadID)
 	answer := func(decision string) {
 		b.ToAgent(Encode(Response(m.ID, map[string]any{"decision": decision})))
 	}
@@ -649,6 +672,30 @@ func (b *CodexBridge) notification(m *Msg) {
 	if json.Unmarshal(m.Params, &p) != nil || p.ThreadID == "" {
 		return
 	}
+	b.mu.Lock()
+	agent := b.agents[p.ThreadID]
+	b.mu.Unlock()
+	if agent != nil {
+		b.show(func(as codexAgents) []sessionUpdate {
+			switch m.Method {
+			case "item/started", "item/completed":
+				done := m.Method == "item/completed"
+				if done && p.Item.Type == "agentMessage" {
+					return agent.message(p.Item)
+				}
+				return as.item(p.ThreadID, p.Item, done, false)
+			case "turn/completed":
+				why := ""
+				if p.Turn.Error != nil {
+					why = p.Turn.Error.Message
+				}
+				return agent.end(p.Turn.Status != "completed", why)
+			}
+			// What it thinks, plans and uses is its own business.
+			return nil
+		})
+		return
+	}
 	emit := func(text string) {
 		if text != "" {
 			b.update(p.ThreadID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}})
@@ -687,8 +734,8 @@ func (b *CodexBridge) notification(m *Msg) {
 			emit(p.Item.Review)
 		} else if done && p.Item.Type == "agentMessage" {
 			emit(b.messageChunk(p.ThreadID, p.TurnID, p.Item.ID, p.Item.Text, true))
-		} else if u := codexToolUpdate(p.Item, done); u != nil {
-			b.update(p.ThreadID, u)
+		} else {
+			b.show(func(as codexAgents) []sessionUpdate { return as.item(p.ThreadID, p.Item, done, false) })
 		}
 	case "turn/plan/updated":
 		entries := make([]map[string]string, 0, len(p.Plan))
@@ -729,74 +776,6 @@ func (b *CodexBridge) notification(m *Msg) {
 			b.reply(Response(t.promptID, map[string]string{"stopReason": "end_turn"}))
 		}
 	}
-}
-
-type codexItem struct {
-	Review    string          `json:"review"`
-	Output    string          `json:"aggregatedOutput"`
-	Changes   json.RawMessage `json:"changes"`
-	Text      string          `json:"text"`
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	Status    string          `json:"status"`
-	Server    string          `json:"server"`
-	Tool      string          `json:"tool"`
-	Arguments json.RawMessage `json:"arguments"`
-	Result    json.RawMessage `json:"result"`
-	Error     json.RawMessage `json:"error"`
-	Query     string          `json:"query"`
-	Command   string          `json:"command"`
-}
-
-// codexToolUpdate renders a tool-like thread item as an ACP tool call.
-func codexToolUpdate(it codexItem, done bool) map[string]any {
-	if it.ID == "" {
-		return nil
-	}
-	var title, kind string
-	var input any
-	switch it.Type {
-	case "mcpToolCall", "dynamicToolCall":
-		title, kind = it.Tool, toolKind(it.Tool)
-		if it.Server != "" && it.Server != "remote" {
-			title = it.Server + "/" + it.Tool
-		}
-		if len(it.Arguments) > 0 {
-			input = it.Arguments
-		}
-	case "webSearch":
-		title, kind, input = "Web search: "+it.Query, "fetch", map[string]string{"query": it.Query}
-	case "commandExecution":
-		title, kind, input = it.Command, "execute", map[string]string{"command": it.Command}
-	case "contextCompaction":
-		title, kind = "Compress context", "other"
-	case "fileChange":
-		title, kind = "Edit files", "edit"
-	default:
-		return nil
-	}
-	if !done {
-		u := map[string]any{"sessionUpdate": "tool_call", "toolCallId": it.ID, "title": title, "kind": kind, "status": "in_progress"}
-		if input != nil {
-			u["rawInput"] = input
-		}
-		return u
-	}
-	status := "completed"
-	if it.Status == "failed" || it.Status == "declined" || (len(it.Error) > 0 && string(it.Error) != "null") {
-		status = "failed"
-	}
-	u := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": it.ID, "status": status}
-	if len(it.Result) > 0 && string(it.Result) != "null" {
-		u["rawOutput"] = it.Result
-	} else if len(it.Error) > 0 && string(it.Error) != "null" {
-		u["rawOutput"] = it.Error
-	} else if it.Output != "" {
-		u["rawOutput"] = it.Output
-	} else if len(it.Changes) > 0 {
-		u["rawOutput"] = it.Changes
-	}
-	return u
 }
 
 // toolKind maps a tool name to an ACP tool kind.

@@ -27,7 +27,7 @@ mod theme;
 use ratatui::text::Line;
 
 pub use ansi::ansi_rows;
-pub use diff::diff_rows;
+pub use diff::{change_count, diff_rows, diff_rows_from};
 pub use escape::{count_hidden, sanitize};
 pub use highlight::preload as preload_highlighting;
 pub use row::{Join, Row, copy_range, copy_text, into_lines};
@@ -63,4 +63,22 @@ pub fn ansi(output: &str, width: u16) -> Vec<Line<'static>> {
 /// `path` only selects the highlighting; it is not shown.
 pub fn diff(path: &str, old: Option<&str>, new: &str, width: u16) -> Vec<Line<'static>> {
     into_lines(diff_rows(path, old, new, width, &Theme::default()))
+}
+
+/// Like [`diff`] for a part of a file that starts at line `first`, if known.
+pub fn diff_from(
+    path: &str,
+    old: Option<&str>,
+    new: &str,
+    first: Option<u32>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    into_lines(diff_rows_from(
+        path,
+        old,
+        new,
+        first,
+        width,
+        &Theme::default(),
+    ))
 }

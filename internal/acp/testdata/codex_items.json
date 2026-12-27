@@ -1,0 +1,1546 @@
+[
+ {
+  "name": "a command with its exit code and time",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "c",
+      "command": "npm test",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "npm test"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "c",
+      "command": "npm test",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "npm test"
+       }
+      ],
+      "cwd": "/p",
+      "status": "failed",
+      "aggregatedOutput": "1 failed\n",
+      "exitCode": 1,
+      "durationMs": 2500
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "c",
+    "status": "in_progress",
+    "title": "npm test",
+    "kind": "execute",
+    "rawInput": {
+     "command": "npm test"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "c",
+    "status": "failed",
+    "rawOutput": "1 failed\n",
+    "_meta": {
+     "com.subagent/tool": {
+      "exitCode": 1,
+      "durationMs": 2500
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "a command that only looks is shown as that, any other is not",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "r",
+      "command": "cat a.rs",
+      "commandActions": [
+       {
+        "type": "read",
+        "command": "cat a.rs",
+        "name": "a.rs",
+        "path": "/p/a.rs"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "g",
+      "command": "rg tide src",
+      "commandActions": [
+       {
+        "type": "search",
+        "command": "rg tide src",
+        "query": "tide",
+        "path": "src"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "t",
+      "command": "cat a && rm b",
+      "commandActions": [
+       {
+        "type": "read",
+        "command": "cat a",
+        "name": "a",
+        "path": "a"
+       },
+       {
+        "type": "unknown",
+        "command": "rm b"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "r",
+    "status": "in_progress",
+    "title": "cat a.rs",
+    "kind": "read",
+    "rawInput": {
+     "command": "cat a.rs",
+     "path": "/p/a.rs"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "g",
+    "status": "in_progress",
+    "title": "rg tide src",
+    "kind": "search",
+    "rawInput": {
+     "command": "rg tide src",
+     "query": "tide",
+     "path": "src"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "t",
+    "status": "in_progress",
+    "title": "cat a && rm b",
+    "kind": "execute",
+    "rawInput": {
+     "command": "cat a && rm b"
+    }
+   }
+  ]
+ },
+ {
+  "name": "every part of a changed file has its lines",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "fileChange",
+      "id": "f",
+      "status": "inProgress",
+      "changes": [
+       {
+        "path": "/p/a.rs",
+        "kind": {
+         "type": "update",
+         "move_path": null
+        },
+        "diff": "@@ -2,3 +2,3 @@ fn main\n a\n-b\n+B\n c\n@@ -20 +20,2 @@\n-x\n\\ No newline at end of file\n+x\n+--- y\n"
+       },
+       {
+        "path": "/p/new",
+        "kind": {
+         "type": "add"
+        },
+        "diff": "one\ntwo\n"
+       },
+       {
+        "path": "/p/old",
+        "kind": {
+         "type": "delete"
+        },
+        "diff": "gone\n"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "fileChange",
+      "id": "f",
+      "status": "completed",
+      "changes": [
+       {
+        "path": "/p/a.rs",
+        "kind": {
+         "type": "update",
+         "move_path": null
+        },
+        "diff": "@@ -2,3 +2,3 @@ fn main\n a\n-b\n+B\n c\n@@ -20 +20,2 @@\n-x\n\\ No newline at end of file\n+x\n+--- y\n"
+       },
+       {
+        "path": "/p/new",
+        "kind": {
+         "type": "add"
+        },
+        "diff": "one\ntwo\n"
+       },
+       {
+        "path": "/p/old",
+        "kind": {
+         "type": "delete"
+        },
+        "diff": "gone\n"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "f",
+    "status": "in_progress",
+    "title": "Edit 3 files",
+    "kind": "edit",
+    "content": [
+     {
+      "type": "diff",
+      "path": "/p/a.rs",
+      "oldText": "a\nb\nc\n",
+      "newText": "a\nB\nc\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/a.rs",
+      "oldText": "x",
+      "newText": "x\n--- y\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/new",
+      "oldText": null,
+      "newText": "one\ntwo\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/old",
+      "oldText": "gone\n",
+      "newText": ""
+     }
+    ],
+    "locations": [
+     {
+      "path": "/p/a.rs",
+      "line": 2
+     },
+     {
+      "path": "/p/a.rs",
+      "line": 20
+     },
+     {
+      "path": "/p/new",
+      "line": 1
+     },
+     {
+      "path": "/p/old",
+      "line": 1
+     }
+    ],
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "apply_patch"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "f",
+    "status": "completed",
+    "content": [
+     {
+      "type": "diff",
+      "path": "/p/a.rs",
+      "oldText": "a\nb\nc\n",
+      "newText": "a\nB\nc\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/a.rs",
+      "oldText": "x",
+      "newText": "x\n--- y\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/new",
+      "oldText": null,
+      "newText": "one\ntwo\n"
+     },
+     {
+      "type": "diff",
+      "path": "/p/old",
+      "oldText": "gone\n",
+      "newText": ""
+     }
+    ],
+    "locations": [
+     {
+      "path": "/p/a.rs",
+      "line": 2
+     },
+     {
+      "path": "/p/a.rs",
+      "line": 20
+     },
+     {
+      "path": "/p/new",
+      "line": 1
+     },
+     {
+      "path": "/p/old",
+      "line": 1
+     }
+    ],
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "apply_patch"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "a moved file is shown at its new place",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "fileChange",
+      "id": "m",
+      "status": "inProgress",
+      "changes": [
+       {
+        "path": "/p/a",
+        "kind": {
+         "type": "update",
+         "move_path": "/p/b"
+        },
+        "diff": "@@ -1 +1 @@\n-1\n+2\n\n\nMoved to: /p/b"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "m",
+    "status": "in_progress",
+    "title": "Move /p/a to /p/b",
+    "kind": "edit",
+    "content": [
+     {
+      "type": "diff",
+      "path": "/p/b",
+      "oldText": "1\n",
+      "newText": "2\n"
+     }
+    ],
+    "locations": [
+     {
+      "path": "/p/b",
+      "line": 1
+     }
+    ],
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "apply_patch"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "a move without changes keeps what codex said",
+  "codex": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "fileChange",
+      "id": "m",
+      "status": "declined",
+      "changes": [
+       {
+        "path": "/p/a",
+        "kind": {
+         "type": "update",
+         "move_path": "/p/b"
+        },
+        "diff": ""
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "m",
+    "status": "failed",
+    "rawOutput": [
+     {
+      "path": "/p/a",
+      "kind": {
+       "type": "update",
+       "move_path": "/p/b"
+      },
+      "diff": ""
+     }
+    ],
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "apply_patch"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "an MCP tool with its text, or why it failed",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "mcpToolCall",
+      "id": "w",
+      "server": "weather",
+      "tool": "get_tide",
+      "arguments": {
+       "day": 1
+      },
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "mcpToolCall",
+      "id": "w",
+      "server": "weather",
+      "tool": "get_tide",
+      "arguments": {
+       "day": 1
+      },
+      "status": "completed",
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "high"
+        },
+        {
+         "type": "image",
+         "data": "",
+         "mimeType": "image/png"
+        }
+       ]
+      },
+      "error": null,
+      "durationMs": 7
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "mcpToolCall",
+      "id": "e",
+      "server": "remote",
+      "tool": "exec_command",
+      "arguments": {
+       "day": 1
+      },
+      "status": "failed",
+      "result": null,
+      "error": {
+       "message": "refused"
+      }
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w",
+    "status": "in_progress",
+    "title": "weather/get_tide",
+    "kind": "other",
+    "rawInput": {
+     "day": 1
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "mcp__weather__get_tide"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "w",
+    "status": "completed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "high"
+      }
+     }
+    ],
+    "rawOutput": {
+     "content": [
+      {
+       "type": "text",
+       "text": "high"
+      },
+      {
+       "type": "image",
+       "data": "",
+       "mimeType": "image/png"
+      }
+     ]
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "mcp__weather__get_tide",
+      "durationMs": 7
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "e",
+    "status": "failed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "refused"
+      }
+     }
+    ],
+    "rawOutput": {
+     "message": "refused"
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "mcp__remote__exec_command"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "a web search is known in the end",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "webSearch",
+      "id": "s",
+      "query": ""
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "webSearch",
+      "id": "s",
+      "query": "tides",
+      "action": {
+       "type": "search",
+       "query": "tides"
+      }
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "webSearch",
+      "id": "o",
+      "query": "",
+      "action": {
+       "type": "openPage",
+       "url": "https://example.com/"
+      }
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "s",
+    "status": "in_progress",
+    "title": "Web search: ",
+    "kind": "fetch",
+    "rawInput": {
+     "query": ""
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "s",
+    "status": "completed",
+    "title": "Web search: tides",
+    "kind": "fetch",
+    "rawInput": {
+     "query": "tides"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "o",
+    "status": "completed",
+    "title": "Fetch https://example.com/",
+    "kind": "fetch",
+    "rawInput": {
+     "url": "https://example.com/"
+    }
+   }
+  ]
+ },
+ {
+  "name": "an agent of codex works inside the call that started it",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "a",
+      "tool": "spawnAgent",
+      "prompt": "Count the crabs\nin the pool",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [],
+      "agentsStates": {},
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "a",
+      "tool": "spawnAgent",
+      "prompt": "Count the crabs\nin the pool",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {
+       "kid": {
+        "status": "pendingInit",
+        "message": null
+       }
+      },
+      "status": "completed"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "w",
+      "tool": "wait",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {},
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/reasoning/textDelta",
+    "params": {
+     "threadId": "kid",
+     "delta": "hm"
+    }
+   },
+   {
+    "method": "item/agentMessage/delta",
+    "params": {
+     "threadId": "kid",
+     "turnId": "k",
+     "itemId": "m1",
+     "delta": "I lo"
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "agentMessage",
+      "id": "m1",
+      "text": "I look."
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "k1",
+      "command": "ls",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "npm test"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "k1",
+      "command": "ls",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "npm test"
+       }
+      ],
+      "cwd": "/p",
+      "status": "completed",
+      "exitCode": 0
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "b",
+      "tool": "spawnAgent",
+      "prompt": "Help",
+      "senderThreadId": "kid",
+      "receiverThreadIds": [
+       "grandkid"
+      ],
+      "agentsStates": {},
+      "status": "completed"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "grandkid",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "g1",
+      "command": "pwd",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "npm test"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "grandkid",
+     "turn": {
+      "id": "x",
+      "status": "failed",
+      "error": {
+       "message": "no tokens"
+      }
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "agentMessage",
+      "id": "m2",
+      "text": "Seven crabs."
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "kid",
+     "turn": {
+      "id": "x",
+      "status": "completed",
+      "error": null
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "w",
+      "tool": "wait",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {
+       "kid": {
+        "status": "completed",
+        "message": "Seven crabs."
+       }
+      },
+      "status": "completed"
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "a",
+    "status": "in_progress",
+    "title": "Count the crabs",
+    "kind": "other",
+    "rawInput": {
+     "prompt": "Count the crabs\nin the pool"
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "spawnAgent",
+      "subagent": true
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "in_progress",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "spawnAgent",
+      "subagent": true
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w",
+    "status": "in_progress",
+    "title": "Wait for agents",
+    "kind": "other",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "wait"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "agent_message_chunk",
+    "messageId": "m1",
+    "content": {
+     "type": "text",
+     "text": "I look."
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "parent": "a"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "k1",
+    "status": "in_progress",
+    "title": "ls",
+    "kind": "execute",
+    "rawInput": {
+     "command": "ls"
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "parent": "a"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "k1",
+    "status": "completed",
+    "_meta": {
+     "com.subagent/tool": {
+      "parent": "a",
+      "exitCode": 0
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "b",
+    "status": "in_progress",
+    "_meta": {
+     "com.subagent/tool": {
+      "parent": "a",
+      "name": "spawnAgent",
+      "subagent": true
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "g1",
+    "status": "in_progress",
+    "title": "pwd",
+    "kind": "execute",
+    "rawInput": {
+     "command": "pwd"
+    },
+    "_meta": {
+     "com.subagent/tool": {
+      "parent": "a"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "b",
+    "status": "failed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "no tokens"
+      }
+     }
+    ]
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "completed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "Seven crabs."
+      }
+     }
+    ]
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "w",
+    "status": "completed",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "wait"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "an agent that codex waited for is over with its answer",
+  "codex": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "a",
+      "tool": "spawnAgent",
+      "prompt": "Count the crabs\nin the pool",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {},
+      "status": "completed"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "w",
+      "tool": "wait",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {
+       "kid": {
+        "status": "errored",
+        "message": "It broke."
+       },
+       "other": {
+        "status": "completed",
+        "message": "?"
+       }
+      },
+      "status": "completed"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "kid",
+     "turn": {
+      "id": "x",
+      "status": "failed",
+      "error": null
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "in_progress",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "spawnAgent",
+      "subagent": true
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "w",
+    "status": "completed",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "wait"
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "failed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "It broke."
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "an agent that did not start is no agent",
+  "codex": [
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "collabAgentToolCall",
+      "id": "a",
+      "tool": "spawnAgent",
+      "prompt": "Count the crabs\nin the pool",
+      "senderThreadId": "th1",
+      "receiverThreadIds": [
+       "kid"
+      ],
+      "agentsStates": {},
+      "status": "failed"
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "failed",
+    "_meta": {
+     "com.subagent/tool": {
+      "name": "spawnAgent",
+      "subagent": true
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "newer codex tells of its agents as activity",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "subAgentActivity",
+      "id": "a",
+      "agentPath": "/root/counter",
+      "agentThreadId": "kid",
+      "kind": "started"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "subAgentActivity",
+      "id": "a",
+      "agentPath": "/root/counter",
+      "agentThreadId": "kid",
+      "kind": "started"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "subAgentActivity",
+      "id": "i",
+      "agentPath": "/root/counter",
+      "agentThreadId": "kid",
+      "kind": "interacted"
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "kid",
+     "turnId": "t",
+     "item": {
+      "type": "agentMessage",
+      "id": "m",
+      "text": "Seven."
+     }
+    }
+   },
+   {
+    "method": "item/completed",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "subAgentActivity",
+      "id": "z",
+      "agentPath": "/root/counter",
+      "agentThreadId": "kid",
+      "kind": "completed"
+     }
+    }
+   },
+   {
+    "method": "turn/completed",
+    "params": {
+     "threadId": "kid",
+     "turn": {
+      "id": "x",
+      "status": "completed",
+      "error": null
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "a",
+    "status": "in_progress",
+    "title": "/root/counter",
+    "kind": "other",
+    "_meta": {
+     "com.subagent/tool": {
+      "subagent": true
+     }
+    }
+   },
+   {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "a",
+    "status": "completed",
+    "content": [
+     {
+      "type": "content",
+      "content": {
+       "type": "text",
+       "text": "Seven."
+      }
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a command is shown without the shell that Codex runs it in",
+  "codex": [
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w1",
+      "command": "/bin/bash -lc false",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "false"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w2",
+      "command": "/bin/bash -lc 'wc -l pool.txt'",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "wc -l pool.txt"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w3",
+      "command": "/usr/bin/zsh -lc 'echo '\"'\"'it is'\"'\"' | cat'",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "echo 'it is' | cat"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w4",
+      "command": "bash -c \"echo \\\"\\$HOME\\\" it's\"",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "echo \"$HOME\" it's"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w5",
+      "command": "bash -c \"echo $HOME\"",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "bash -c \"echo $HOME\""
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w6",
+      "command": "bash -c 'a' b",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "bash -c 'a' b"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   },
+   {
+    "method": "item/started",
+    "params": {
+     "threadId": "th1",
+     "turnId": "t",
+     "item": {
+      "type": "commandExecution",
+      "id": "w7",
+      "command": "bash -c 'open",
+      "commandActions": [
+       {
+        "type": "unknown",
+        "command": "bash -c 'open"
+       }
+      ],
+      "cwd": "/p",
+      "status": "inProgress"
+     }
+    }
+   }
+  ],
+  "acp": [
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w1",
+    "status": "in_progress",
+    "title": "false",
+    "kind": "execute",
+    "rawInput": {
+     "command": "false"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w2",
+    "status": "in_progress",
+    "title": "wc -l pool.txt",
+    "kind": "execute",
+    "rawInput": {
+     "command": "wc -l pool.txt"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w3",
+    "status": "in_progress",
+    "title": "echo 'it is' | cat",
+    "kind": "execute",
+    "rawInput": {
+     "command": "echo 'it is' | cat"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w4",
+    "status": "in_progress",
+    "title": "echo \"$HOME\" it's",
+    "kind": "execute",
+    "rawInput": {
+     "command": "echo \"$HOME\" it's"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w5",
+    "status": "in_progress",
+    "title": "bash -c \"echo $HOME\"",
+    "kind": "execute",
+    "rawInput": {
+     "command": "bash -c \"echo $HOME\""
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w6",
+    "status": "in_progress",
+    "title": "bash -c 'a' b",
+    "kind": "execute",
+    "rawInput": {
+     "command": "bash -c 'a' b"
+    }
+   },
+   {
+    "sessionUpdate": "tool_call",
+    "toolCallId": "w7",
+    "status": "in_progress",
+    "title": "bash -c 'open",
+    "kind": "execute",
+    "rawInput": {
+     "command": "bash -c 'open"
+    }
+   }
+  ]
+ }
+]

@@ -99,7 +99,7 @@ func (p *SQLiteProvider) QuotaHistory(ctx context.Context, accountID string, sin
 
 // VisibleQuotas is what a user may see of all: the accounts of the agents
 // they may run (allowed empty: any). Anyone but an admin sees "#1", "#2"
-// (the account's rank in its agent's pool) for a name, no id, and only
+// (the account's place in AccountQuotas' order) for a name, no id, and only
 // that a read failed: names, and the CLI's own words, can carry the vendor
 // sign-in's email.
 func VisibleQuotas(all []AccountQuota, allowed []string, admin bool, readable func(agent string) bool) []AccountQuota {
@@ -125,7 +125,9 @@ func VisibleQuotas(all []AccountQuota, allowed []string, admin bool, readable fu
 }
 
 // AccountQuotas lists every active account with its last reading, each
-// agent's accounts in the order leases pick them.
+// agent's accounts by priority and then id. Leases also weigh the quota
+// left and the load (rankLocked); this order does not, so that an
+// account's "#n" stays the same as its quota runs down.
 func (p *SQLiteProvider) AccountQuotas(ctx context.Context) ([]AccountQuota, error) {
 	rows, err := p.db.QueryContext(ctx, `
 		SELECT a.id, a.name, a.agent, COALESCE(q.windows, '[]'), COALESCE(q.read_at, 0), COALESCE(q.tried_at, 0), COALESCE(q.error, '')

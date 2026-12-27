@@ -108,7 +108,6 @@ word_enum! {
 pub struct ToolsConfig {
     /// "auto", "claude", "codex", "gemini", "pi" or "generic".
     pub profile: String,
-    pub bridge_local_mcp: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +115,6 @@ pub struct ProjectConfig {
     pub sync_instructions: bool,
     pub sync_skills: bool,
     pub sync_safe_settings: bool,
-    pub run_local_hooks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +139,8 @@ pub struct TuiConfig {
     pub theme: Option<TuiTheme>,
     /// Terminal notifications. When unset, notify only when unfocused.
     pub notify: Option<bool>,
+    /// How tool calls are laid out; cards when unset.
+    pub layout: Option<TuiLayout>,
 }
 
 word_enum! {
@@ -148,6 +148,17 @@ word_enum! {
         Dark = "dark",
         Light = "light",
         Plain = "none",
+    }
+}
+
+word_enum! {
+    #[derive(Default)]
+    TuiLayout, "tui.layout", {
+        /// A frame around each call with something to show.
+        #[default]
+        Cards = "cards",
+        /// Rows without frames.
+        Compact = "compact",
     }
 }
 
@@ -190,13 +201,11 @@ impl Default for ClientConfig {
             },
             tools: ToolsConfig {
                 profile: "auto".into(),
-                bridge_local_mcp: true,
             },
             project: ProjectConfig {
                 sync_instructions: true,
                 sync_skills: true,
                 sync_safe_settings: true,
-                run_local_hooks: true,
             },
             transcript: TranscriptConfig {
                 mirror_local: true,

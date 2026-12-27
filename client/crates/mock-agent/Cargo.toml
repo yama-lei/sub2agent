@@ -5,6 +5,10 @@ edition.workspace = true
 license = "MIT"
 publish = false
 
+[lib]
+name = "sub_mock_agent"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sub-mock-agent"
 path = "src/main.rs"

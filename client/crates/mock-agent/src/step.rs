@@ -21,16 +21,17 @@ use serde_json::Map;
 use serde_json::Value;
 
 /// Placeholder values available to templated step payloads: `prompt`,
-/// `session_id`, `cwd`, and after an accepted elicitation `elicitation` (the
+/// `session_id`, `cwd`, `turn` (unique to the turn, for tool call ids), and after an accepted elicitation `elicitation` (the
 /// whole content as JSON) plus `elicitation.<field>`.
 pub type Vars = BTreeMap<String, String>;
 
 /// The keys that identify a step, in the order they are checked.
-pub const STEP_KINDS: [&str; 10] = [
+pub const STEP_KINDS: [&str; 11] = [
     "update",
     "sleep_ms",
     "text",
     "thought",
+    "output",
     "permission",
     "elicitation",
     "wait_for_cancel",
@@ -51,6 +52,10 @@ pub enum Step {
     Text(Payload<String>),
     /// Stream `agent_thought_chunk`s.
     Thought(Payload<String>),
+    /// Stream message or thought chunks over a given time.
+    Paced(PacedText),
+    /// Stream the growing output of a tool call that was already announced.
+    Output(OutputStep),
     /// Ask `session/request_permission` and branch on the outcome.
     Permission(Box<PermissionStep>),
     /// Send `elicitation/create` and branch on the action.
@@ -63,6 +68,24 @@ pub enum Step {
     Notice(Notice),
     /// Answer `session/prompt` with a JSON-RPC error.
     Fail(FailStep),
+}
+
+/// `{"text": {"text": "...", "ms": 800}}`, and the same for `thought`.
+#[derive(Debug, Clone)]
+pub struct PacedText {
+    pub thought: bool,
+    pub text: Payload<String>,
+    /// From the first chunk to the last.
+    pub time: Duration,
+}
+
+/// `{"output": {"id": "call-1", "text": "...", "ms": 1200}}`: `in_progress`
+/// updates of the call, each with all the whole lines so far as its content.
+#[derive(Debug, Clone)]
+pub struct OutputStep {
+    pub id: Payload<String>,
+    pub text: Payload<String>,
+    pub time: Duration,
 }
 
 /// `{"permission": {...}}`.
@@ -111,6 +134,26 @@ fn default_fail_message() -> String {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawPaced {
+    text: Value,
+    ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOutput {
+    id: Value,
+    text: Value,
+    #[serde(default = "default_output_ms")]
+    ms: u64,
+}
+
+fn default_output_ms() -> u64 {
+    500
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPermission {
     tool_call: Value,
     #[serde(default)]
@@ -149,8 +192,24 @@ fn parse_step(kind: &str, value: Value, on: Option<Value>) -> Result<Step, Strin
     let step = match kind {
         "update" => Step::Update(Box::new(Payload::from_json(value)?)),
         "sleep_ms" => Step::Sleep(Duration::from_millis(from_json(value)?)),
+        "text" | "thought" if value.is_object() => {
+            let raw: RawPaced = from_json(value)?;
+            Step::Paced(PacedText {
+                thought: kind == "thought",
+                text: Payload::from_json(raw.text)?,
+                time: Duration::from_millis(raw.ms),
+            })
+        }
         "text" => Step::Text(Payload::from_json(value)?),
         "thought" => Step::Thought(Payload::from_json(value)?),
+        "output" => {
+            let raw: RawOutput = from_json(value)?;
+            Step::Output(OutputStep {
+                id: Payload::from_json(raw.id)?,
+                text: Payload::from_json(raw.text)?,
+                time: Duration::from_millis(raw.ms),
+            })
+        }
         "permission" => {
             let raw: RawPermission = from_json(value)?;
             Step::Permission(Box::new(PermissionStep {
@@ -341,6 +400,23 @@ mod tests {
             step(json!({"notice": {"severity": "warning", "title": "careful"}})),
             Ok(Step::Notice(notice)) if notice.title == "careful"
         ));
+    }
+
+    #[test]
+    fn parses_paced_text_and_output() {
+        assert!(matches!(
+            step(json!({"thought": {"text": "hm", "ms": 80}})),
+            Ok(Step::Paced(paced)) if paced.thought && paced.time.as_millis() == 80
+        ));
+        assert!(matches!(
+            step(json!({"output": {"id": "c1", "text": "{{cwd}}\n"}})),
+            Ok(Step::Output(output)) if matches!(&output.id, Payload::Ready(id) if id == "c1")
+                && output.time.as_millis() == 500
+        ));
+        let err = step(json!({"text": {"text": "a"}})).expect_err("no time");
+        assert!(err.contains("missing field `ms`"), "{err}");
+        let err = step(json!({"output": {"id": "c1", "txt": "a"}})).expect_err("typo");
+        assert!(err.contains("invalid `output` step"), "{err}");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 
-use super::{ClientConfig, LocalAgent};
+use super::{ClientConfig, LocalAgent, TuiConfig};
 
 pub(super) fn client(config: &ClientConfig) -> String {
     let mut out = Output::default();
@@ -24,14 +24,12 @@ pub(super) fn client(config: &ClientConfig) -> String {
 
     out.section("tools");
     out.string("profile", &config.tools.profile);
-    out.boolean("bridge_local_mcp", config.tools.bridge_local_mcp);
 
     out.section("project");
     let project = &config.project;
     out.boolean("sync_instructions", project.sync_instructions);
     out.boolean("sync_skills", project.sync_skills);
     out.boolean("sync_safe_settings", project.sync_safe_settings);
-    out.boolean("run_local_hooks", project.run_local_hooks);
 
     out.section("transcript");
     out.boolean("mirror_local", config.transcript.mirror_local);
@@ -49,13 +47,16 @@ pub(super) fn client(config: &ClientConfig) -> String {
             local_agent(&mut out, agent);
         }
     }
-    if config.tui.notify.is_some() || config.tui.theme.is_some() {
+    if config.tui != TuiConfig::default() {
         out.section("tui");
         if let Some(notify) = config.tui.notify {
             out.boolean("notify", notify);
         }
         if let Some(theme) = config.tui.theme {
             out.string("theme", theme.as_str());
+        }
+        if let Some(layout) = config.tui.layout {
+            out.string("layout", layout.as_str());
         }
     }
     out.text

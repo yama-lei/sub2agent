@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +26,9 @@ type TapEvent struct {
 	CacheRead   int64
 	CacheCreate int64
 	RateLimited bool
+	// ResetsAt is when the vendor said the limit behind a 429 ends; zero
+	// when it did not say, or when the limit is one model's only.
+	ResetsAt time.Time
 }
 
 // Tap manages the per-session tap.js preload file and passive JSONL log.
@@ -105,6 +109,34 @@ func (t *Tap) Watch(ctx context.Context, onEvent func(TapEvent)) {
 	}
 }
 
+// maxCooldown bounds ResetsAt: the tap's log is written inside the sandbox,
+// so a session must not take an account away from everyone for days. After a
+// longer limit the next 429 cools the account down again.
+const maxCooldown = 6 * time.Hour
+
+// limitReset reads when the limit behind a 429 ends from Anthropic's
+// response headers: the subscription allowance's reset when that is what
+// refused the request, else retry-after.
+func limitReset(h map[string]string, now time.Time) time.Time {
+	const unified = "anthropic-ratelimit-unified-"
+	// Compared as seconds: a Duration or Time could overflow.
+	in := func(secs int64) time.Time {
+		return now.Add(time.Duration(min(secs, int64(maxCooldown/time.Second))) * time.Second)
+	}
+	if status := h[unified+"status"]; status == "rejected" || status == "" {
+		if strings.HasPrefix(h[unified+"representative-claim"], "seven_day_") {
+			return time.Time{} // one model's weekly limit; the others still answer
+		}
+		if at, err := strconv.ParseInt(h[unified+"reset"], 10, 64); err == nil && at > now.Unix() {
+			return in(at - now.Unix())
+		}
+	}
+	if secs, err := strconv.ParseInt(h["retry-after"], 10, 64); err == nil && secs > 0 {
+		return in(secs)
+	}
+	return time.Time{}
+}
+
 func parseTapLine(line string) (TapEvent, bool) {
 	var raw struct {
 		Kind   string            `json:"kind"`
@@ -123,11 +155,11 @@ func parseTapLine(line string) (TapEvent, bool) {
 	}
 	switch raw.Kind {
 	case "headers":
-		return TapEvent{
-			Kind:        "headers",
-			Status:      raw.Status,
-			RateLimited: raw.Status == 429,
-		}, true
+		ev := TapEvent{Kind: "headers", Status: raw.Status, RateLimited: raw.Status == 429}
+		if ev.RateLimited {
+			ev.ResetsAt = limitReset(raw.Limits, time.Now())
+		}
+		return ev, true
 	case "usage":
 		return TapEvent{
 			Kind:        "usage",

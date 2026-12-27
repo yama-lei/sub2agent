@@ -57,14 +57,12 @@ func DefaultClient() ClientConfig {
 			},
 		},
 		Tools: ToolsConfig{
-			Profile:        "auto",
-			BridgeLocalMCP: true,
+			Profile: "auto",
 		},
 		Project: ProjectConfig{
 			SyncInstructions: true,
 			SyncSkills:       true,
 			SyncSafeSettings: true,
-			RunLocalHooks:    true,
 		},
 		Transcript: TranscriptConfig{
 			MirrorLocal:      true,
@@ -255,6 +253,7 @@ func decodeClient(path string, cfg *ClientConfig) error {
 		}
 	}
 	cfg.Policy.Mode, cfg.Policy.AcceptEditsInCwd, cfg.Policy.AllowPrefixes = "", false, nil
+	cfg.Tools.BridgeLocalMCP, cfg.Project.RunLocalHooks = false, false
 	return nil
 }
 

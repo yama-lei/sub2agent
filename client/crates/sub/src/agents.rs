@@ -26,18 +26,19 @@ pub fn choices(config: &Path) -> Agents {
         ..AgentCommand::default()
     };
     let look: Look = Arc::new(sub_host::look::look_path);
-    let local = local_agents(&cfg.local, &look)
+    let (local, missing) = local_agents(&cfg.local, &look)
         .into_iter()
-        .filter(|agent| agent.available)
         .map(|agent| AgentChoice {
             command: command(&agent.id),
             id: agent.id,
             name: agent.name,
             cloud: false,
-            unavailable: None,
+            unavailable: (!agent.available).then_some(agent.reason),
         })
-        .collect();
+        .partition(|choice: &AgentChoice| choice.unavailable.is_none());
     let cloud: CloudCommand = Arc::new(move |id| command(&format!("cloud:{id}")));
     let server = !cfg.server.trim().is_empty() && !cfg.token.is_empty();
     Agents::new(local, Some(cloud), server, cfg.default_agent)
+        .with_missing(missing)
+        .with_demo(crate::demo::agent().ok())
 }

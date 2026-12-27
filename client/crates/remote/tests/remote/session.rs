@@ -372,3 +372,29 @@ for size in ['big', 'small']:
         watch.output
     );
 }
+
+/// With every account in use, the server refused a session at once. The
+/// queue outlasts the client's ordinary wait for an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_waits_in_the_queue_for_a_free_account() {
+    let script = "import time\nprint('UP', flush=True)\ntime.sleep(60)\n";
+    let Some(server) = Server::start(&[pty("fakeagent", script)]) else {
+        return;
+    };
+    let mut open = Vec::new();
+    // As many as the account takes.
+    for _ in 0..4 {
+        let opened = connect(&server.config(), server.options("fakeagent")).await;
+        let (session, events) = opened.unwrap();
+        open.push((session, Watch::new(events)));
+    }
+    let (config, options) = (server.config(), server.options("fakeagent"));
+    let waiting = tokio::spawn(async move { connect(&config, options).await });
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!waiting.is_finished(), "the account takes only four");
+
+    let (first, _events) = open.remove(0);
+    first.close("bye").await;
+    let (_session, events) = waiting.await.unwrap().unwrap();
+    Watch::new(events).until_output("UP").await;
+}

@@ -5,6 +5,7 @@ mod app;
 mod attach;
 mod blocks;
 mod browser;
+mod cards;
 mod changes;
 mod choices;
 mod clipboard;
@@ -25,6 +26,7 @@ mod outside;
 mod page;
 mod picker;
 
+mod questions;
 mod reader;
 mod search;
 mod select;

@@ -52,6 +52,8 @@ pub enum Action {
     /// The agent at this place in the list; whether the conversation goes
     /// along, once asked.
     Agent(usize, Option<bool>),
+    /// Set the server and key, then come back to the list of agents.
+    Connect,
     /// Frozen preview, only produced by an explicit confirmation.
     Handoff(usize, String),
     /// What the exit dialog chose.

@@ -35,6 +35,10 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(10 * 60);
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// Starting an agent may take the server this long, beyond the keepalive.
 const WELCOME_WAIT: Duration = Duration::from_secs(30);
+/// Tells the server that we wait in its queue for a free account: it pings
+/// us meanwhile, for up to 4 minutes.
+const QUEUE: &str = "queue";
+const QUEUE_WAIT: Duration = Duration::from_secs(4 * 60);
 const STAGE_WAIT: Duration = Duration::from_secs(15);
 /// The largest file or clipboard content sent: the server closes a
 /// connection that sends a frame over 32 MiB, and base64 adds a third.
@@ -336,10 +340,12 @@ pub async fn connect(config: &ClientConfig, options: Options) -> Result<(Session
                 None => Mode::Acp,
             },
             tool_profile: tools.profile().into(),
-            env_meta: if options.size.is_none() {
-                [(mcp::LANE.into(), mcp::REVISION.into())].into()
-            } else {
-                Default::default()
+            env_meta: {
+                let mut meta = std::collections::BTreeMap::from([(QUEUE.into(), "1".into())]);
+                if options.size.is_none() {
+                    meta.insert(mcp::LANE.into(), mcp::REVISION.into());
+                }
+                meta
             },
             cols,
             rows,
@@ -463,7 +469,7 @@ impl Dialer {
             .map_err(|Dead| broken("the connection broke".into()))?;
         // The agent may take longer to start than a quiet connection lives.
         let bytes = timeout(
-            WELCOME_WAIT + limit,
+            QUEUE_WAIT + WELCOME_WAIT + limit,
             reader.next_within(WELCOME_WAIT + limit),
         )
         .await
