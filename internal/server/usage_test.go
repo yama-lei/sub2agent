@@ -13,8 +13,16 @@ import (
 	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
-// usageOf waits for the user's usage today to reach turns rows.
+// usageOf waits for the user's usage today to reach turns turns.
 func usageOf(t *testing.T, srv *testServer, turns int64) []proto.UsageModel {
+	t.Helper()
+	return usageWhen(t, srv, func(turnsNow, _ int64) bool { return turnsNow >= turns })
+}
+
+// usageWhen waits until done accepts the turns and output tokens of the
+// user's usage today. A turn is stored as several rows, one for each time the
+// CLI wrote it, so a turn that is there may still lack its last tokens.
+func usageWhen(t *testing.T, srv *testServer, done func(turns, output int64) bool) []proto.UsageModel {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -22,11 +30,12 @@ func usageOf(t *testing.T, srv *testServer, turns int64) []proto.UsageModel {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var n int64
+		var turns, output int64
 		for _, m := range models {
-			n += m.Turns
+			turns += m.Turns
+			output += m.OutputTokens
 		}
-		if n >= turns || time.Now().After(deadline) {
+		if done(turns, output) || time.Now().After(deadline) {
 			return models
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -56,7 +65,7 @@ echo '`+sprintf(line, 10)+`' >> "$f"
 echo '`+sprintf(line, 500)+`' >> "$f"`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
 	runToExit(t, srv, "claude", tmp)
-	models := usageOf(t, srv, 1)
+	models := usageWhen(t, srv, func(_, output int64) bool { return output >= 500 })
 	if len(models) != 1 {
 		t.Fatalf("usage rows: %+v", models)
 	}
