@@ -138,7 +138,7 @@ fn normal<'a>(old: &'a str, new: &'a str) -> (Cow<'a, str>, Cow<'a, str>) {
 
 /// The raw lines are compared, so a change that only touches line ends or
 /// invisible characters still shows up.
-fn compare<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> TextDiff<'a, 'a, 'a, str> {
+fn compare<'a>(old: &'a [&'a str], new: &'a [&'a str]) -> TextDiff<'a, 'a, str> {
     TextDiff::configure()
         .algorithm(Algorithm::Myers)
         .timeout(TIME_LIMIT)
