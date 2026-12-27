@@ -16,6 +16,7 @@ clap = { workspace = true }
 crossterm = { workspace = true }
 serde_json = { workspace = true }
 sub-host = { workspace = true }
+sub-mock-agent = { workspace = true }
 sub-pty = { workspace = true }
 sub-remote = { workspace = true }
 sub-render = { workspace = true }

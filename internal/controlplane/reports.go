@@ -42,6 +42,7 @@ const (
 	EndClosed     = "closed"     // the client left and did not come back
 	EndTerminated = "terminated" // an admin stopped it
 	EndStopped    = "stopped"    // its user stopped it from the portal
+	EndBudget     = "budget"     // its user's daily budget was reached
 	EndError      = "error"      // the server gave up on it
 	EndRestart    = "restart"    // the server stopped while it ran
 )

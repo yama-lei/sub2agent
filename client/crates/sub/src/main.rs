@@ -2,10 +2,13 @@
 
 mod agents;
 mod cloud;
+mod demo;
+mod doctor;
 mod local;
 mod managed;
 mod print;
 mod prompt;
+mod update;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -76,6 +79,19 @@ enum Command {
     Login(cloud::LoginArgs),
     /// Upload this project's local sessions
     Sync(cloud::SyncArgs),
+    /// Check the setup and say how to fix what is missing
+    Doctor {
+        /// Path to config.toml
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+    /// Try the interface with a scripted agent: no login, no model, no files touched
+    Demo,
+    /// The agent of `demo`, on stdio
+    #[command(hide = true)]
+    DemoAgent,
+    /// Install the newest version, or say how
+    Update,
     /// Run the Local Host here, or `status` / `stop` it
     Host {
         op: Option<String>,
@@ -187,6 +203,12 @@ async fn main() -> anyhow::Result<()> {
         Command::Init(args) => cloud::init(args).await,
         Command::Login(args) => cloud::login(args).await,
         Command::Sync(args) => cloud::sync(args).await,
+        Command::Doctor { config } => std::process::exit(doctor::run(config).await?),
+        Command::Demo => {
+            return open(demo::agent()?, Start::New, std::env::current_dir()?, None).await;
+        }
+        Command::DemoAgent => return demo::serve().await,
+        Command::Update => std::process::exit(update::run()?),
         Command::Host {
             op, config, auto, ..
         } => return run_host(config, op.unwrap_or_default(), auto).await,
@@ -245,6 +267,14 @@ Exit codes with -p:
 
 /// Says how to come back, on the normal screen.
 fn farewell(ended: &Ended, cwd: &std::path::Path, profile: Option<&std::path::Path>) {
+    if demo::agent().is_ok_and(|demo| demo == ended.agent) {
+        let _ = writeln!(
+            std::io::stdout(),
+            "That was the demo. For a real agent, see: {} doctor",
+            quoted(&cloud::prog())
+        );
+        return;
+    }
     let prog = quoted(&cloud::prog());
     let resume = quoted(&format!("--resume={}", ended.session_id));
     // A raw command can include credentials, scripts and private arguments.

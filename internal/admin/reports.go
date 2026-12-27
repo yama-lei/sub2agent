@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/pricing"
 	"github.com/yama-lei/sub2agent/internal/proto"
 )
 
@@ -179,6 +180,13 @@ func (s *Server) usage(admin bool) authedHandler {
 		out := map[string]any{"since": f.Since.Unix(), "totals": sum.Totals, "days": zeroFilled(f.Since, sum.ByDay), "models": sum.Models}
 		if admin {
 			out["users"], out["accounts"] = sum.Users, sum.Accounts
+			unpriced := []string{}
+			for _, m := range sum.Models {
+				if m.Model != "" && !pricing.Known(m.Model) && !slices.Contains(unpriced, m.Model) {
+					unpriced = append(unpriced, m.Model)
+				}
+			}
+			out["unpriced_models"] = unpriced
 		}
 		writeJSON(w, out)
 	}

@@ -55,7 +55,8 @@ fn read_root(
     }
     if let Some(mut s) = top.section("tools")? {
         s.string("profile", &mut config.tools.profile)?;
-        s.boolean("bridge_local_mcp", &mut config.tools.bridge_local_mcp)?;
+        // Never did anything; accepted so older files load. Not written back.
+        s.boolean("bridge_local_mcp", &mut false)?;
         unknown.add(s);
     }
     if let Some(mut s) = top.section("project")? {
@@ -63,7 +64,8 @@ fn read_root(
         s.boolean("sync_instructions", &mut project.sync_instructions)?;
         s.boolean("sync_skills", &mut project.sync_skills)?;
         s.boolean("sync_safe_settings", &mut project.sync_safe_settings)?;
-        s.boolean("run_local_hooks", &mut project.run_local_hooks)?;
+        // As bridge_local_mcp.
+        s.boolean("run_local_hooks", &mut false)?;
         unknown.add(s);
     }
     if let Some(mut s) = top.section("transcript")? {

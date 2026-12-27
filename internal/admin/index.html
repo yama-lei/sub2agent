@@ -616,6 +616,7 @@ function sessionPill(s) {
   if (r === "exited") return h("span", {class: "pill " + (s.exit_code ? "warn" : "mute")}, "Exited" + (s.exit_code != null ? " " + s.exit_code : ""));
   if (r === "terminated") return h("span", {class: "pill bad"}, "Terminated");
   if (r === "stopped") return h("span", {class: "pill mute", title: "Its user stopped it from the portal"}, "Stopped");
+  if (r === "budget") return h("span", {class: "pill warn", title: "Its user's daily budget was used up"}, "Budget reached");
   if (r === "error") return h("span", {class: "pill bad"}, "Error");
   if (r === "restart") return h("span", {class: "pill warn", title: "The server restarted while it ran"}, "Server restart");
   return h("span", {class: "pill mute"}, "Closed");
@@ -695,7 +696,10 @@ async function usagePage(admin) {
   if (admin) by.push(h("div", {class: "grid2"},
     h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "By user")), bd(barList((sum.users || []).slice(0, 10), (u) => h("a", {href: "#", onclick: (e) => { e.preventDefault(); set("user_id")(u.user_id); }}, u.name || u.user_id), tokensOf, totalsFmt))),
     h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "By account")), bd(barList((sum.accounts || []).slice(0, 10), (a) => h("a", {href: "#", onclick: (e) => { e.preventDefault(); set("account_id")(a.account_id); }}, (a.name || "(removed)") + " · " + a.agent), tokensOf, totalsFmt)))));
-  $("#" + id + "Page").fill(filters, usageStats(sum.totals || {}, days),
+  const unpriced = sum.unpriced_models || [];
+  $("#" + id + "Page").fill(filters,
+    unpriced.length ? h("div", {class: "note warn"}, "No list price is known for " + unpriced.join(", ") + ". Their usage counts as $0 and is not held against daily budgets.") : null,
+    usageStats(sum.totals || {}, days),
     dayCard("Per day (UTC)", sum.days || []), ...by,
     card("By model", bd(barList(sum.models || [], modelLabel, tokensOf, (m) => totalsFmt(m) + " · " + fmtUSD(m.cost_usd)))),
     h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Turns"), h("span", {class: "sub"}, "one row per agent turn, newest first")),
@@ -1029,7 +1033,7 @@ async function renderGuide() {
     ]),
     h("p", {style: "margin-top:12px"}, "Rather download it yourself? Each file is checked against ", h("a", {href: "/download/SHA256SUMS", target: "_blank", rel: "noopener"}, "SHA256SUMS"), "."),
     dl,
-  ] : [h("div", {class: "note warn"}, "This server doesn't host client downloads. Ask your admin for the sub2agent client for your system.")];
+  ] : [h("div", {class: "note warn"}, "This server doesn't host client downloads. With Node.js installed, get the client from npm:"), cmdBox("npm install -g sub2agent")];
   $("#guidePage").fill(
     h("div", {class: "card hero"}, h("h2", {}, "Welcome, " + me.name), h("p", {}, "Run real Claude Code, Codex and Antigravity sessions from your own terminal. The agent runs here; it reads, edits and runs commands in your project, on your machine, after you approve.")),
     h("div", {class: "card"}, h("div", {class: "bd"},

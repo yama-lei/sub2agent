@@ -10,10 +10,16 @@
 </p>
 
 <p align="center">
-  <a href="https://yama-lei.github.io/sub2agent/">Documentation</a> ·
+  <a href="https://yama-lei.github.io/sub2agent/en/">Documentation</a> ·
+  <a href="https://yama-lei.github.io/sub2agent/">中文文档</a> ·
   <a href="https://github.com/yama-lei/sub2agent/releases">Releases</a> ·
-  <a href="docs/integrations/herdr-app.md">Herdr App integration</a>
+  <a href="docs/en/integrations/herdr-app.md">Herdr App integration</a>
 </p>
+
+<p align="center">
+  <img src="docs/public/demo.gif" width="760" alt="sub demo: the agent shows its plan, asks before an edit and runs the tests">
+</p>
+<p align="center"><sub>The scripted session of <code>sub demo</code>. Try it yourself: no login, no model, no files touched.</sub></p>
 
 ---
 
@@ -34,7 +40,9 @@ The full-screen client needs version 0.2.0 or newer (`sub --version`). [Install 
 
 ```sh
 cd path/to/project
+sub demo                    # look around with a scripted agent
 sub                         # choose an agent
+sub doctor                  # what works here, and how to get the rest
 sub --agent local:codex     # use the locally installed Codex
 sub --agent local:pi        # requires pi and pi-acp on PATH
 sub --agent local:omp       # requires omp acp
@@ -43,11 +51,11 @@ sub pty claude              # open Claude Code's own terminal UI
 ```
 
 - **Local agents** use their own login and tools. Local Codex needs `codex app-server`. Local Claude Code uses `claude-agent-acp`. You can also connect a trusted stdio ACP program directly with `sub run -- <command>`.
-- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. Claude Code and Codex support ACP. Administrators can enable pi and omp in the [server configuration](docs/guide/self-host.md).
+- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. Claude Code and Codex support ACP. Administrators can enable pi and omp in the [server configuration](docs/en/guide/self-host.md).
 - **Background work** starts with `/bg` while a turn is running. To close the UI, use `/exit` and select **Continue in background**. Keep your machine and Local Host running, and stay connected for cloud work. A pending approval waits for your answer. Use **Alt+S** or `sub -r` in the same directory to return.
 - **Handoff** is available after a turn ends. Run `/handoff`, pick the next agent and review the excerpts. **Ctrl+Y** confirms and **Esc** cancels. The approved text goes with your next message in a separate conversation.
 
-See [快速开始](docs/guide/quickstart.md) for a walkthrough and [CLI 命令](docs/reference/cli.md) for scripting, editor integration and session management.
+See the [quick start](docs/en/guide/quickstart.md) for a walkthrough and the [CLI reference](docs/en/reference/cli.md) for scripting, editor integration and session management.
 
 [Herdr App integration](integrations/herdr-app/README.md) adds sub2agent to the launch menu with the Shades pixel mascot and live agent status.
 
@@ -57,7 +65,7 @@ See [快速开始](docs/guide/quickstart.md) for a walkthrough and [CLI 命令](
 npm i -g sub2agent
 ```
 
-The npm package installs `sub` and `sub2agent` and uses a small Node launcher to start the native x64 or arm64 binary. If your server offers downloads, use the installer from its portal to get a matching binary without Node.
+The npm package installs `sub` and `sub2agent` and uses a small Node launcher to start the native x64 or arm64 binary. Update it later with `sub update`. If your server offers downloads, use the installer from its portal to get a matching binary without Node.
 
 ```sh
 curl -fsSL https://agent.example.com/install.sh | sh
@@ -75,7 +83,7 @@ docker compose up -d
 docker compose logs sub2agentd | grep -i password   # the admin's one-time password
 ```
 
-Caddy finds the host's public IP and requests a Let's Encrypt certificate. When no release image is available, Compose builds one from the checkout. Open `https://<public IP>/`, sign in as `admin` and add an agent account under **Accounts**. Grant users access to the agent under **Users**. For a domain, a proxy, or a custom admin login, copy `.env.example` to `.env` and follow [自建服务](docs/guide/self-host.md).
+Caddy finds the host's public IP and requests a Let's Encrypt certificate. When no release image is available, Compose builds one from the checkout. Open `https://<public IP>/`, sign in as `admin` and add an agent account under **Accounts**. Grant users access to the agent under **Users**. For a domain, a proxy, or a custom admin login, copy `.env.example` to `.env` and follow [Self-hosting](docs/en/guide/self-host.md).
 
 ## Releasing
 
@@ -85,28 +93,30 @@ npm accepts the workflow through trusted publishing, so no npm token is stored. 
 
 If only the npm job fails, fix the settings and re-run the failed jobs. Packages that are already published are skipped. To publish by hand instead, run `npm login`, download `dist.tar` from the workflow run's `dist` artifact so the binaries stay identical, unpack it and run `scripts/npm-publish.sh dist/npm`.
 
-## 文档
+## Documentation
 
-[在线文档](https://yama-lei.github.io/sub2agent/)
+Read it online in [English](https://yama-lei.github.io/sub2agent/en/) or [中文](https://yama-lei.github.io/sub2agent/).
 
-- [快速开始](docs/guide/quickstart.md)
-- [自建服务](docs/guide/self-host.md)
-- [云端工作区](docs/guide/cloud-workspaces.md)（浏览器里在 GitHub 仓库上跑 Agent）
-- [CLI 命令](docs/reference/cli.md)
-- [配置文件](docs/reference/configuration.md)
+| English | 中文 |
+| --- | --- |
+| [Quick start](docs/en/guide/quickstart.md) | [快速开始](docs/guide/quickstart.md) |
+| [Self-hosting](docs/en/guide/self-host.md) | [自建服务](docs/guide/self-host.md) |
+| [Cloud workspaces](docs/en/guide/cloud-workspaces.md) (agents on a GitHub repository, in the browser) | [云端工作区](docs/guide/cloud-workspaces.md) |
+| [CLI commands](docs/en/reference/cli.md) | [CLI 命令](docs/reference/cli.md) |
+| [Configuration](docs/en/reference/configuration.md) | [配置文件](docs/reference/configuration.md) |
 
-使用 Node.js 24 在本地预览文档站。
+Preview the site locally with Node.js 24. Change a page in both languages: English pages are in `docs/en`.
 
 ```sh
 npm --prefix docs ci
 npm --prefix docs run dev
 ```
 
-GitHub Actions 的 **Docs** 工作流会构建文档 PR。首次启用时，在 GitHub 仓库的 **Settings → Pages → Build and deployment** 中把 **Source** 设为 **GitHub Actions**。此后，`main` 上的文档变更会触发部署，也可以从 **Actions → Docs** 手动发布 `main`。
+The **Docs** workflow builds documentation pull requests. To enable it for the first time, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** in the GitHub repository. After that, documentation changes on `main` are deployed, and **Actions → Docs** publishes `main` by hand.
 
 ## Quick Start (Dev)
 
-Install Go 1.24.2 or newer for the server and comparison tests, and Rust via `rustup` for the client. The Rust workspace pins its toolchain in `client/rust-toolchain.toml`. Run `make` to list the targets.
+Install Go 1.26 or newer for the server and comparison tests, and Rust via `rustup` for the client. The Rust workspace pins its toolchain in `client/rust-toolchain.toml`. Run `make` to list the targets.
 
 ```sh
 make build           # Rust bin/sub2agent and bin/sub, Go bin/sub2agentd

@@ -114,6 +114,23 @@ func TestRetiredPolicyKeysStillLoad(t *testing.T) {
 	}
 }
 
+// The settings offered two switches, on by default, for things no client
+// did.
+func TestSwitchesWithoutEffectAreNotWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.toml")
+	raw := "[tools]\nbridge_local_mcp = true\n[project]\nrun_local_hooks = true\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateClient(path, func(c *ClientConfig) { c.Server = "wss://example.test" }); err != nil {
+		t.Fatalf("UpdateClient: %v", err)
+	}
+	out, _ := os.ReadFile(path)
+	if regexp.MustCompile("bridge_local_mcp|run_local_hooks").Match(out) {
+		t.Fatalf("a switch without effect was written:\n%s", out)
+	}
+}
+
 func TestUnknownShellPolicyIsRejected(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client.toml")
 	if err := os.WriteFile(path, []byte("[policy]\nshell = \"ask\"\n"), 0o600); err != nil {

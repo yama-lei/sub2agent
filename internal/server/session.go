@@ -52,6 +52,7 @@ type Gateway struct {
 	// quotaEvery is how often an account's quota is read after use
 	// (cfg.QuotaAfterUse); 0 never.
 	quotaEvery time.Duration
+	accounts   accountQueue
 	quota      quotaState
 
 	mu       sync.Mutex
@@ -307,7 +308,10 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 	_ = os.MkdirAll(shadowDir, 0o700)
 	_ = os.MkdirAll(stageDir, 0o700)
 
-	lease, err := g.acquire(r.Context(), controlplane.LeaseRequest{
+	// A cloud workspace does not queue: it learns at once that no account is
+	// free, and stops an idle agent of its own to get one.
+	waits := hello.EnvMeta[queueOffer] == "1" && historyFrom(r.Context()) == ""
+	lease, err := g.acquireInTurn(r.Context(), conn, waits, controlplane.LeaseRequest{
 		Principal:     principal,
 		Agent:         hello.Agent,
 		Model:         hello.Model,
@@ -319,7 +323,11 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 		if errors.Is(err, controlplane.ErrAgentDenied) {
 			code = "auth"
 		}
-		writeErrAndClose(conn, code, err.Error())
+		msg := err.Error()
+		if errors.Is(err, controlplane.ErrNoAccount) {
+			msg = NoFreeAccount(hello.Agent)
+		}
+		writeErrAndClose(conn, code, msg)
 		return
 	}
 

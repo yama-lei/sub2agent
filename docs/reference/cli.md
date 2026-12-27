@@ -11,6 +11,9 @@
 | `sub --agent local:claude` | 在全屏界面使用本机的 Claude Code 适配器。 |
 | `sub run -- <程序> [参数...]` | 直接连接通过标准输入输出提供 ACP v1 的程序。该程序自己管理会话，通常没有 Local Host 的后台功能。 |
 | `sub codex`、`sub pty codex` | 打开服务端 Codex 的原生终端界面，沿用 PTY 参数和原生会话 ID。 |
+| `sub doctor` | 检查配置、服务器和密钥、本机 Agent 与 Local Host，并给出缺少的安装或连接命令。有可用 Agent 且没有故障时退出码为 0，否则为 1。 |
+| `sub demo` | 用脚本化的演示 Agent 体验界面，不需要登录，不读写文件。 |
+| `sub update` | 升级用 npm 全局安装的客户端。其他安装方式或 Windows 上只显示更新方法，退出码为 1。 |
 | `sub --help`、`sub --version` | 查看帮助和版本。 |
 
 全屏入口可以用 `-C` 或 `--cwd` 指定工作目录，用 `--config` 指定客户端配置。以下示例从当前目录的子目录启动本地 Codex。
@@ -96,7 +99,7 @@ git diff | sub --agent claude -p "检查这份改动" --output-format json
 | `0` | 正常完成。 |
 | `1` | 执行失败、提前结束或连接中断。 |
 | `2` | 命令行或输入错误。 |
-| `3` | Agent 要求登录。 |
+| `3` | Agent 要求登录，或还没有配置云端 Agent 所需的服务器和密钥。 |
 | `4` | 拒绝了权限请求，随后该轮正常结束。 |
 | `130` | 任务被中断。 |
 

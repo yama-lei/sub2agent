@@ -109,21 +109,30 @@ func (t *Tap) Watch(ctx context.Context, onEvent func(TapEvent)) {
 	}
 }
 
+// maxCooldown bounds ResetsAt: the tap's log is written inside the sandbox,
+// so a session must not take an account away from everyone for days. After a
+// longer limit the next 429 cools the account down again.
+const maxCooldown = 6 * time.Hour
+
 // limitReset reads when the limit behind a 429 ends from Anthropic's
 // response headers: the subscription allowance's reset when that is what
 // refused the request, else retry-after.
 func limitReset(h map[string]string, now time.Time) time.Time {
 	const unified = "anthropic-ratelimit-unified-"
-	if h[unified+"status"] == "rejected" {
+	// Compared as seconds: a Duration or Time could overflow.
+	in := func(secs int64) time.Time {
+		return now.Add(time.Duration(min(secs, int64(maxCooldown/time.Second))) * time.Second)
+	}
+	if status := h[unified+"status"]; status == "rejected" || status == "" {
 		if strings.HasPrefix(h[unified+"representative-claim"], "seven_day_") {
 			return time.Time{} // one model's weekly limit; the others still answer
 		}
-		if at, err := strconv.ParseInt(h[unified+"reset"], 10, 64); err == nil && at > 0 {
-			return time.Unix(at, 0)
+		if at, err := strconv.ParseInt(h[unified+"reset"], 10, 64); err == nil && at > now.Unix() {
+			return in(at - now.Unix())
 		}
 	}
-	if secs, err := strconv.ParseInt(h["retry-after"], 10, 32); err == nil && secs > 0 {
-		return now.Add(time.Duration(secs) * time.Second)
+	if secs, err := strconv.ParseInt(h["retry-after"], 10, 64); err == nil && secs > 0 {
+		return in(secs)
 	}
 	return time.Time{}
 }

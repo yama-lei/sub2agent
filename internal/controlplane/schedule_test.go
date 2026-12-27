@@ -229,3 +229,41 @@ func TestQuotaDoesNotOutrankPriorityStickinessOrExclusion(t *testing.T) {
 		t.Fatalf("account order: %+v %v", qs, err)
 	}
 }
+
+// New sessions kept going to an account whose allowance was known to be
+// spent while another one of the pool had plenty, even one of less priority.
+func TestSpentAccountIsLeasedLastUntilItsReset(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		reset  time.Duration
+		wantID int
+	}{
+		{"spent", time.Hour, 0},
+		{"past its reset", -time.Minute, 1},
+	} {
+		p := openTestStore(t)
+		ids := []string{addTestAccount(t, p, "low", 1, 100), addTestAccount(t, p, "high", 1, 200)}
+		saveTestQuota(t, p, ids[1], time.Now(), proto.QuotaWindow{Name: "5h", UsedPercent: 100, ResetsAt: time.Now().Add(c.reset).Unix()})
+		if l := leaseOne(t, p, LeaseRequest{}); l.AccountID != ids[c.wantID] {
+			t.Errorf("%s: leased the wrong account first", c.name)
+		}
+		// The reading may be out of date: with nothing else free it still serves.
+		if l := leaseOne(t, p, LeaseRequest{}); l.AccountID != ids[1-c.wantID] {
+			t.Errorf("%s: the other account did not serve", c.name)
+		}
+	}
+}
+
+// Load is the share of an account's slots in use, not their number.
+func TestLoadIsWeighedByTheAccountsSlots(t *testing.T) {
+	p := openTestStore(t)
+	small, big := addTestAccount(t, p, "small", 2, 100), addTestAccount(t, p, "big", 8, 100)
+	for _, id := range []string{small, big, big} {
+		if _, err := p.LeaseAccount(context.Background(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l := leaseOne(t, p, LeaseRequest{}); l.AccountID != big {
+		t.Fatal("leased the half full account while the other was a quarter full")
+	}
+}

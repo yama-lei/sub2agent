@@ -1,0 +1,299 @@
+{
+  "agent_info": {
+    "name": "demo",
+    "title": "Demo",
+    "version": "1"
+  },
+  "capabilities": {
+    "load_session": false,
+    "list": false,
+    "resume": false,
+    "close": false,
+    "delete": false,
+    "logout": false,
+    "additional_directories": false,
+    "image": false,
+    "embedded_context": false
+  },
+  "config_options": [],
+  "modes": null,
+  "commands": [],
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {
+          "text": "This is a scripted demo. Let me show you how a session looks: I'll fix a failing login test.\n\n"
+        },
+        {
+          "update": {
+            "sessionUpdate": "plan",
+            "entries": [
+              {
+                "content": "Find out why the login test fails",
+                "priority": "medium",
+                "status": "in_progress"
+              },
+              {
+                "content": "Fix the token expiry check",
+                "priority": "medium",
+                "status": "pending"
+              },
+              {
+                "content": "Run the tests",
+                "priority": "medium",
+                "status": "pending"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-read",
+            "title": "Read src/session.ts",
+            "kind": "read",
+            "status": "in_progress",
+            "locations": [
+              {
+                "path": "{{cwd}}/src/session.ts"
+              }
+            ]
+          }
+        },
+        {
+          "sleep_ms": 500
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "{{turn}}-read",
+            "status": "completed",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "export function isExpired(token: Token): boolean {\n  return token.expiresAt < Date.now();\n}\n"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "text": "The expiry check compares seconds with milliseconds. I'd like to change it:"
+        },
+        {
+          "sleep_ms": 300
+        },
+        {
+          "update": {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "{{turn}}-edit",
+            "title": "Edit src/session.ts",
+            "kind": "edit",
+            "status": "pending",
+            "locations": [
+              {
+                "path": "{{cwd}}/src/session.ts"
+              }
+            ],
+            "content": [
+              {
+                "type": "diff",
+                "path": "{{cwd}}/src/session.ts",
+                "oldText": "export function isExpired(token: Token): boolean {\n  return token.expiresAt < Date.now();\n}\n",
+                "newText": "export function isExpired(token: Token): boolean {\n  // expiresAt is in seconds, Date.now() in milliseconds.\n  return token.expiresAt * 1000 <= Date.now();\n}\n"
+              }
+            ]
+          }
+        },
+        {
+          "permission": {
+            "tool_call": {
+              "toolCallId": "{{turn}}-edit",
+              "title": "Edit src/session.ts",
+              "kind": "edit",
+              "status": "pending"
+            },
+            "options": [
+              {
+                "optionId": "allow_once",
+                "name": "Allow once",
+                "kind": "allow_once"
+              },
+              {
+                "optionId": "reject_once",
+                "name": "Reject",
+                "kind": "reject_once"
+              }
+            ],
+            "on": {
+              "allow_once": [
+                {
+                  "update": {
+                    "sessionUpdate": "plan",
+                    "entries": [
+                      {
+                        "content": "Find out why the login test fails",
+                        "priority": "medium",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "Fix the token expiry check",
+                        "priority": "medium",
+                        "status": "in_progress"
+                      },
+                      {
+                        "content": "Run the tests",
+                        "priority": "medium",
+                        "status": "pending"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-edit",
+                    "status": "in_progress"
+                  }
+                },
+                {
+                  "sleep_ms": 300
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-edit",
+                    "status": "completed"
+                  }
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "plan",
+                    "entries": [
+                      {
+                        "content": "Find out why the login test fails",
+                        "priority": "medium",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "Fix the token expiry check",
+                        "priority": "medium",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "Run the tests",
+                        "priority": "medium",
+                        "status": "in_progress"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "{{turn}}-test",
+                    "title": "npm test -- login",
+                    "kind": "execute",
+                    "status": "in_progress",
+                    "rawInput": {
+                      "command": "npm test -- login"
+                    }
+                  }
+                },
+                {
+                  "sleep_ms": 500
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-test",
+                    "content": [
+                      {
+                        "type": "content",
+                        "content": {
+                          "type": "text",
+                          "text": " PASS  test/login.test.ts\n   ok  signs in with a password\n"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "sleep_ms": 600
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-test",
+                    "status": "completed",
+                    "content": [
+                      {
+                        "type": "content",
+                        "content": {
+                          "type": "text",
+                          "text": " PASS  test/login.test.ts\n   ok  signs in with a password\n   ok  keeps the session after a reload\n\n Tests: 2 passed, 2 total\n"
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "update": {
+                    "sessionUpdate": "plan",
+                    "entries": [
+                      {
+                        "content": "Find out why the login test fails",
+                        "priority": "medium",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "Fix the token expiry check",
+                        "priority": "medium",
+                        "status": "completed"
+                      },
+                      {
+                        "content": "Run the tests",
+                        "priority": "medium",
+                        "status": "completed"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "text": "\n\nFixed. `expiresAt` holds seconds, but it was compared with milliseconds, so every token looked expired. Both login tests pass now.\n\nThat was the demo: a script, not a model. No file was read or changed and no command ran.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub acp --login`"
+                }
+              ],
+              "reject_once": [
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-edit",
+                    "status": "failed"
+                  }
+                },
+                {
+                  "text": "\n\nOK, the file stays as it is. An agent only gets what you allow.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub acp --login`"
+                }
+              ],
+              "cancelled": [
+                {
+                  "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "{{turn}}-edit",
+                    "status": "failed"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

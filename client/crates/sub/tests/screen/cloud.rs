@@ -157,6 +157,45 @@ fn bare_sub_next_says_what_to_do_when_nothing_can_start() {
     assert!(app.ended(), "sub-next failed");
 }
 
+/// A new user could not see the product before setting an agent up.
+#[test]
+fn first_run_plays_a_demo_that_touches_nothing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![("HOME".into(), dir.path().display().to_string())];
+    setup.rows = 40;
+    let mut app = setup.start_bare(dir);
+    app.see("Try the demo");
+    app.keys("demo\r");
+    app.send("hello");
+    app.see("Allow once");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    app.keys("1");
+    app.see("No file was read or changed");
+    assert!(!app.dir.path().join("src").exists());
+    app.send("/exit");
+    assert!(app.ended(), "sub-next failed");
+}
+
+/// The first screen of a new user offered nothing but Esc.
+#[test]
+fn first_run_offers_to_connect_and_says_how_to_install_an_agent() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![("HOME".into(), dir.path().display().to_string())];
+    let mut app = setup.start_bare(dir);
+    app.see("Connect to a server");
+    app.see("codex is not installed");
+    app.keys("\r");
+    app.see("default_agent");
+    // Leaving the settings goes on where the user was.
+    app.keys(crate::ESC);
+    app.see("Connect to a server");
+    app.keys("codex\r");
+    app.see("Codex cannot start");
+    app.see("npm install -g @openai/codex");
+}
+
 #[test]
 fn status_shows_the_server_and_the_key() {
     let Some(server) = server() else { return };

@@ -95,6 +95,7 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
             ("session_id", request.session_id.to_string()),
             ("turn", turn_id.clone()),
             ("cwd", session.record.cwd.display().to_string()),
+            ("turn", turn_id.clone()),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_string(), value))

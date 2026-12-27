@@ -1242,6 +1242,9 @@ impl App {
         }
         if edited {
             self.agents.refresh();
+            if std::mem::take(&mut self.agents.connecting) && self.stage == Stage::Picking {
+                return self.choose_agent();
+            }
         }
         if self.leaving.take().is_some() {
             self.sync_dialog(now);
@@ -1291,6 +1294,10 @@ impl App {
             Action::Diff(root, path) => self.show_change(root, path),
             Action::Theme(choice) => self.set_theme(choice, now),
             Action::Agent(at, handover) => self.agent_chosen(at, handover, now),
+            Action::Connect => {
+                self.open_page(Page::settings, now);
+                self.agents.connecting = self.page.as_ref().is_some_and(Page::is_settings);
+            }
             Action::Handoff(at, text) => self.confirm_handoff(at, text, now),
             Action::Leave(leave) => self.left(leave, now),
         }

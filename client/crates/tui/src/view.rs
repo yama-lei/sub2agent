@@ -355,6 +355,13 @@ fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant) 
     } else {
         format!("{}m {}s", seconds / 60, seconds % 60)
     };
+    // The server holds a session back until one of its accounts is free.
+    let opening = matches!(app.stage, Stage::Connecting | Stage::Opening);
+    let time = if opening && seconds >= 8 && app.opens_cloud() {
+        format!("{time} · may be waiting for a free account")
+    } else {
+        time
+    };
     let (text, note) = match (app.stage, app.phase()) {
         _ if app.shell_running() => (
             "Running command…".to_string(),

@@ -172,12 +172,6 @@ const FIELDS: &[Field] = &[
         ),
     ),
     field(
-        "Tools",
-        "bridge_local_mcp",
-        "run project MCP servers locally and bridge them",
-        Kind::Switch(|c| &mut c.tools.bridge_local_mcp),
-    ),
-    field(
         "Project",
         "sync_instructions",
         "send CLAUDE.md / AGENTS.md and the like",
@@ -194,12 +188,6 @@ const FIELDS: &[Field] = &[
         "sync_safe_settings",
         "send the safe part of project settings",
         Kind::Switch(|c| &mut c.project.sync_safe_settings),
-    ),
-    field(
-        "Project",
-        "run_local_hooks",
-        "run project hooks on this machine",
-        Kind::Switch(|c| &mut c.project.run_local_hooks),
     ),
     field(
         "Transcript",

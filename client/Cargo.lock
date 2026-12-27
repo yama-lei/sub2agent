@@ -3184,6 +3184,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sub-host",
+ "sub-mock-agent",
  "sub-pty",
  "sub-remote",
  "sub-render",

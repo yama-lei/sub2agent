@@ -24,14 +24,12 @@ pub(super) fn client(config: &ClientConfig) -> String {
 
     out.section("tools");
     out.string("profile", &config.tools.profile);
-    out.boolean("bridge_local_mcp", config.tools.bridge_local_mcp);
 
     out.section("project");
     let project = &config.project;
     out.boolean("sync_instructions", project.sync_instructions);
     out.boolean("sync_skills", project.sync_skills);
     out.boolean("sync_safe_settings", project.sync_safe_settings);
-    out.boolean("run_local_hooks", project.run_local_hooks);
 
     out.section("transcript");
     out.boolean("mirror_local", config.transcript.mirror_local);

@@ -18,6 +18,8 @@ use crate::{server, theme};
 
 /// How long the list waits for the server.
 const SERVER_WAIT: Duration = Duration::from_secs(5);
+/// No configured agent has such an id: those have a `local:`.
+const DEMO: &str = "demo:";
 const LOOKING: &str = "Asking the server for its agents…";
 
 /// An agent `/agent` can switch to.
@@ -41,6 +43,13 @@ pub type CloudCommand = Arc<dyn Fn(&str) -> AgentCommand + Send + Sync>;
 #[derive(Default)]
 pub struct Agents {
     local: Vec<AgentChoice>,
+    /// Local agents whose program was not found, with how to get it. They
+    /// are listed only when nothing can start.
+    missing: Vec<AgentChoice>,
+    /// The scripted agent, listed with them.
+    demo: Option<AgentCommand>,
+    /// The settings were opened from the first list, which comes back.
+    pub(super) connecting: bool,
     cloud: Option<CloudCommand>,
     pub(super) relay: Option<AgentCommand>,
     /// config.toml names a server and an API key.
@@ -76,6 +85,16 @@ impl Agents {
             default,
             ..Self::default()
         }
+    }
+
+    pub fn with_missing(mut self, missing: Vec<AgentChoice>) -> Self {
+        self.missing = missing;
+        self
+    }
+
+    pub fn with_demo(mut self, demo: Option<AgentCommand>) -> Self {
+        self.demo = demo;
+        self
     }
 
     pub fn with_relay(mut self, relay: AgentCommand) -> Self {
@@ -195,6 +214,12 @@ impl App {
         self.command_label(command).map(|(name, _)| name)
     }
 
+    /// Whether the agent being opened runs on the server.
+    pub(crate) fn opens_cloud(&self) -> bool {
+        let command = self.preparing.as_deref().unwrap_or(&self.command);
+        self.command_label(command).is_some_and(|(_, cloud)| cloud)
+    }
+
     pub(crate) fn agent_label(&self) -> Option<(&str, bool)> {
         self.command_label(&self.command)
     }
@@ -275,7 +300,24 @@ impl App {
                 note = Some("No other agent available in this folder".into());
             }
         }
-        let items: Vec<_> = shown
+        let waiting = note.as_deref() == Some(LOOKING);
+        let first_run = !waiting
+            && self.stage == Stage::Picking
+            && !self.agents.server
+            && shown.iter().all(|choice| choice.unavailable.is_some());
+        if first_run {
+            if let Some(command) = self.agents.demo.clone() {
+                shown.push(AgentChoice {
+                    id: DEMO.to_string(),
+                    name: "Try the demo".to_string(),
+                    command,
+                    cloud: false,
+                    unavailable: None,
+                });
+            }
+            shown.extend(self.agents.missing.iter().cloned());
+        }
+        let mut items: Vec<_> = shown
             .iter()
             .enumerate()
             .map(|(at, choice)| {
@@ -283,6 +325,7 @@ impl App {
                 Item {
                     label: choice.name.clone(),
                     detail: match &choice.unavailable {
+                        _ if choice.id == DEMO => "scripted · no login, no model".to_string(),
                         Some(why) => format!("{place} · {why}"),
                         None => place.to_string(),
                     },
@@ -294,11 +337,23 @@ impl App {
             .collect();
         let startable = shown.iter().any(|choice| choice.unavailable.is_none());
         self.agents.shown = shown;
-        let waiting = note.as_deref() == Some(LOOKING);
+        if first_run {
+            items.insert(
+                0,
+                Item {
+                    label: "Connect to a server".to_string(),
+                    detail: "address and API key".to_string(),
+                    hidden: "connect".to_string(),
+                    current: false,
+                    action: Action::Connect,
+                },
+            );
+        }
         let note = match note {
-            _ if !startable && !waiting && self.stage == Stage::Picking && !self.agents.server => {
-                Some(nothing_starts())
-            }
+            _ if first_run => Some(
+                "No agent can start here. Connect to a server, or install a local agent and open sub again."
+                    .to_string(),
+            ),
             Some(why) if self.stage == Stage::Picking => Some(format!("Alt+S sessions · {why}")),
             None if self.stage == Stage::Picking => {
                 Some("Alt+S sessions · Esc for commands".to_string())

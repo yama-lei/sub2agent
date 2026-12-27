@@ -44,7 +44,11 @@ type AccountLease struct {
 
 // UsageReport carries exact per-turn token usage captured passively on the server.
 type UsageReport struct {
-	SessionID    string
+	SessionID string
+	// UserID and AccountID are who the usage belongs to. Empty: the
+	// lease's, which is unknown once the lease ended.
+	UserID       string
+	AccountID    string
 	Agent        string
 	Model        string
 	InputTokens  int64
@@ -84,4 +88,7 @@ type Provider interface {
 	// believable. Leases already out stay as they are: their sessions go on
 	// using the account, hold their slots and are still billed.
 	CoolDown(ctx context.Context, accountID string, resetsAt time.Time) error
+	// BudgetReached reports whether the user spent their daily budget, as
+	// it is set now.
+	BudgetReached(ctx context.Context, userID string) (bool, error)
 }

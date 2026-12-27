@@ -21,7 +21,7 @@ func TestTapReportsWhenARateLimitResets(t *testing.T) {
 		{"one model's allowance", fmt.Sprintf(`{"anthropic-ratelimit-unified-status":"rejected","anthropic-ratelimit-unified-representative-claim":"seven_day_opus","anthropic-ratelimit-unified-reset":"%d","retry-after":"30"}`, reset), time.Time{}},
 		{"nothing said", `{}`, time.Time{}},
 		{"nonsense", `{"anthropic-ratelimit-unified-status":"rejected","anthropic-ratelimit-unified-reset":"soon","retry-after":"-5"}`, time.Time{}},
-		{"a number no duration holds", `{"retry-after":"9223372036854775807"}`, time.Time{}},
+		{"a number no duration holds", `{"retry-after":"9223372036854775807"}`, now.Add(maxCooldown)},
 	} {
 		ev, ok := parseTapLine(`{"kind":"headers","status":429,"limits":` + c.limits + `}`)
 		if !ok || !ev.RateLimited {

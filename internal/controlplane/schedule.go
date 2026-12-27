@@ -104,14 +104,22 @@ func quotaLeft(windows []proto.QuotaWindow, readAt int64, now time.Time) float64
 	return left
 }
 
-// rankLocked orders lease candidates: priority first, then the most quota
-// left, then the fewest leases out, then id. p.mu is held.
+// rankLocked orders lease candidates: accounts known to be used up come last,
+// as their reading may be out of date. Then priority, the most quota left,
+// the smallest share of slots in use, and id. p.mu is held.
 func (p *SQLiteProvider) rankLocked(candidates []accountRow) {
 	slices.SortFunc(candidates, func(a, b accountRow) int {
+		if a.spent != b.spent {
+			if a.spent {
+				return 1
+			}
+			return -1
+		}
 		return cmp.Or(
 			cmp.Compare(b.priority, a.priority),
 			cmp.Compare(b.quotaLeft, a.quotaLeft),
-			cmp.Compare(p.activeCount[a.id], p.activeCount[b.id]),
+			// used/max of one against the other, without dividing.
+			cmp.Compare(p.activeCount[a.id]*b.maxConcurrency, p.activeCount[b.id]*a.maxConcurrency),
 			cmp.Compare(a.id, b.id),
 		)
 	})

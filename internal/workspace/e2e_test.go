@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -394,7 +395,7 @@ webhook_secret = "hook-secret"
 		Agents  []string `json:"agents"`
 	}
 	p.must("GET", "/api/workspaces/config", nil, &conf)
-	if !conf.Enabled || len(conf.Agents) != 1 || conf.Agents[0] != "claude" {
+	if !conf.Enabled || !slices.Contains(conf.Agents, "claude") {
 		t.Fatalf("config %+v\n%s", conf, logs.String())
 	}
 	p.must("PUT", "/api/github/token", map[string]string{"token": "gh-test-token"}, nil)

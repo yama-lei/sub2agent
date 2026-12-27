@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -386,14 +387,29 @@ func (p *SQLiteProvider) checkBudget(ctx context.Context, principal *Principal) 
 	if principal == nil || principal.DailyBudget <= 0 {
 		return nil
 	}
-	spent, err := p.SpentSince(ctx, principal.UserID, DayStart(time.Now()))
-	if err != nil {
-		return err
+	reached, err := p.spent(ctx, principal.UserID, principal.DailyBudget)
+	if err == nil && reached {
+		err = ErrBudgetReached
 	}
-	if spent >= principal.DailyBudget {
-		return ErrBudgetReached
+	return err
+}
+
+func (p *SQLiteProvider) spent(ctx context.Context, userID string, budget float64) (bool, error) {
+	if budget <= 0 {
+		return false, nil
 	}
-	return nil
+	spent, err := p.SpentSince(ctx, userID, DayStart(time.Now()))
+	return spent >= budget, err
+}
+
+// BudgetReached reads the budget afresh, so an admin's change counts for
+// sessions that already run.
+func (p *SQLiteProvider) BudgetReached(ctx context.Context, userID string) (bool, error) {
+	var budget float64
+	if err := p.db.QueryRowContext(ctx, `SELECT daily_budget_usd FROM users WHERE id = ?`, userID).Scan(&budget); err != nil {
+		return false, err
+	}
+	return p.spent(ctx, userID, budget)
 }
 
 type accountRow struct {
@@ -406,7 +422,9 @@ type accountRow struct {
 	proxyEnc       []byte
 	maxConcurrency int
 	priority       int
-	quotaLeft      float64 // percent, see quotaLeft; only AcquireLease fills it
+	// Only AcquireLease fills these.
+	quotaLeft float64 // percent, see quotaLeft
+	spent     bool    // the last reading shows an account-wide window used up
 }
 
 // AcquireLease selects a healthy, non-cooled-down account with free concurrency
@@ -452,6 +470,7 @@ func (p *SQLiteProvider) AcquireLease(ctx context.Context, req LeaseRequest) (*A
 			windows = nil
 		}
 		r.quotaLeft = quotaLeft(windows, readAt, now)
+		r.spent = !exhaustedUntil(windows, now).IsZero()
 		candidates = append(candidates, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -634,9 +653,9 @@ func (p *SQLiteProvider) ReportUsage(ctx context.Context, leaseID string, report
 	p.mu.Lock()
 	l := p.activeByLease[leaseID]
 	p.mu.Unlock()
-	uid, aid := "", ""
+	uid, aid := report.UserID, report.AccountID
 	if l != nil {
-		uid, aid = l.userID, l.accountID
+		uid, aid = cmp.Or(uid, l.userID), cmp.Or(aid, l.accountID)
 	}
 	id, err := crypto.RandomHex(8)
 	if err != nil {

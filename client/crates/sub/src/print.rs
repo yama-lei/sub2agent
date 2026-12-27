@@ -57,6 +57,11 @@ impl Outcome {
     }
 }
 
+/// Says why no turn can run, in the format asked for.
+pub fn not_ready(format: Format, error: &str) -> i32 {
+    finish(format, &Run::default(), Outcome::failed(LOGIN, error))
+}
+
 /// Runs one turn and returns the exit code.
 pub async fn run(print: Print) -> i32 {
     let mut text = print.prompt.clone().unwrap_or_default();

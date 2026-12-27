@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/yama-lei/sub2agent/internal/acp"
-	"github.com/yama-lei/sub2agent/internal/controlplane"
+	"github.com/yama-lei/sub2agent/internal/server"
 )
 
 type image struct {
@@ -228,10 +228,11 @@ func (l *live) ensureAgent(ctx context.Context) (*agentProc, error) {
 	a, err := l.startAgent(ctx)
 	// Idle agents keep their account slot. When none is free, give up the
 	// longest idle one (its conversation is kept) and try once more.
-	if err != nil && strings.Contains(err.Error(), controlplane.ErrNoAccount.Error()) && l.m.reclaim(l) {
+	noAccount := server.NoFreeAccount(l.snapshot().Agent)
+	if err != nil && strings.Contains(err.Error(), noAccount) && l.m.reclaim(l) {
 		// The slot frees once the other agent's session has wound down.
 		for tries := 0; tries < 20; tries++ {
-			if a, err = l.startAgent(ctx); err == nil || !strings.Contains(err.Error(), controlplane.ErrNoAccount.Error()) {
+			if a, err = l.startAgent(ctx); err == nil || !strings.Contains(err.Error(), noAccount) {
 				break
 			}
 			select {

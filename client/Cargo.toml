@@ -28,6 +28,7 @@ sub-gate = { path = "crates/gate" }
 sub-pty = { path = "crates/pty" }
 sub-remote = { path = "crates/remote" }
 sub-host = { path = "crates/host" }
+sub-mock-agent = { path = "crates/mock-agent" }
 sub-wire = { path = "crates/wire" }
 
 # The ACP SDK is used by acp-client and mock-agent only.

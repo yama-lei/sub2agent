@@ -52,15 +52,20 @@ const (
 )
 
 type ToolsConfig struct {
-	Profile        string `toml:"profile"` // "auto"|"claude"|"codex"|"gemini"|"pi"|"generic"
-	BridgeLocalMCP bool   `toml:"bridge_local_mcp"`
+	Profile string `toml:"profile"` // "auto"|"claude"|"codex"|"gemini"|"pi"|"generic"
+
+	// Deprecated: ignored, no client ever ran project MCP servers. Accepted
+	// so older config files still load; never written back.
+	BridgeLocalMCP bool `toml:"bridge_local_mcp,omitempty"`
 }
 
 type ProjectConfig struct {
 	SyncInstructions bool `toml:"sync_instructions"`
 	SyncSkills       bool `toml:"sync_skills"`
 	SyncSafeSettings bool `toml:"sync_safe_settings"`
-	RunLocalHooks    bool `toml:"run_local_hooks"`
+
+	// Deprecated: ignored, no client ever ran project hooks. As above.
+	RunLocalHooks bool `toml:"run_local_hooks,omitempty"`
 }
 
 type TranscriptConfig struct {
