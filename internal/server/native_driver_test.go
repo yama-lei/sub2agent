@@ -17,7 +17,7 @@ func TestNativeAdaptersReceiveOnlySandboxMCP(t *testing.T) {
 	if err := sandbox.ProbeBwrap(""); err != nil {
 		t.Skip(err)
 	}
-	for _, agent := range []string{"pi", "omp"} {
+	for _, agent := range []string{"pi", "omp", "opencode"} {
 		t.Run(agent, func(t *testing.T) {
 			exe := filepath.Join(t.TempDir(), "adapter")
 			const script = `#!/usr/bin/python3
@@ -25,6 +25,10 @@ import sys,os,json
 if "PI_ACP_PI_COMMAND" in os.environ:
     assert os.access(os.environ["PI_ACP_PI_COMMAND"],os.X_OK)
     assert list(json.load(open(".pi/mcp.json"))["mcpServers"])==["remote"]
+elif "OPENCODE_CONFIG_CONTENT" in os.environ:
+    assert sys.argv[1]=="acp" and "--pure" in sys.argv and os.environ["OPENCODE_SERVER_PASSWORD"]
+    c=json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+    assert c["permission"]["*"]=="deny" and os.path.exists(c["instructions"][0])
 else:
     assert sys.argv[1]=="acp" and "--no-tools" in sys.argv and "--no-extensions" in sys.argv
 for line in sys.stdin:
@@ -58,5 +62,16 @@ for line in sys.stdin:
 				}
 			}
 		})
+	}
+}
+
+// Its terminal UI would have its own tools, which work on the server.
+func TestOpencodeIsNotOfferedInATerminal(t *testing.T) {
+	srv := startTestServer(t, map[string]string{"opencode": "/bin/sh"}, nil)
+	rc := srv.dialRaw(t)
+	rc.send(proto.FrameHello, validHello("opencode", "/work/project"))
+	got := string(rc.waitFor(proto.FrameError, 5*time.Second).Payload)
+	if !strings.Contains(got, "requires ACP") {
+		t.Fatal(got)
 	}
 }

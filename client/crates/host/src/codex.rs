@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::bridge::{Out, chunk, params, text};
 use crate::jsonrpc::{
     INTERNAL, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Msg, Raw, RpcError, decode,
     id_key, raw,
@@ -14,13 +15,6 @@ use crate::jsonrpc::{
 
 mod items;
 use items::{Agents, Update};
-
-/// What one message led to.
-#[derive(Default)]
-pub struct Out {
-    pub agent: Vec<Msg>,
-    pub client: Vec<Msg>,
-}
 
 /// An app-server request that waits for its response. The `Raw` is the id of
 /// the ACP request behind it.
@@ -102,33 +96,7 @@ pub struct CodexBridge {
     always: HashSet<(String, String)>,
 }
 
-/// The string at a JSON pointer, or an empty one.
-fn text<'a>(value: &'a Value, pointer: &str) -> &'a str {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-fn params(msg: &Msg) -> Value {
-    decode(msg.params.as_deref()).unwrap_or_default()
-}
-
 impl Out {
-    fn reply(&mut self, id: Raw, result: Value) {
-        self.client.push(Msg::answer(id, Ok(raw(&result))));
-    }
-
-    fn fail(&mut self, id: Raw, error: RpcError) {
-        self.client.push(Msg::answer(id, Err(error)));
-    }
-
-    fn update(&mut self, thread: &str, update: Value) {
-        let params = json!({ "sessionId": thread, "update": update });
-        self.client
-            .push(Msg::notification("session/update", raw(&params)));
-    }
-
     fn updates(&mut self, updates: impl IntoIterator<Item = Update>) {
         for (session, update) in updates {
             self.update(&session, update);
@@ -953,9 +921,6 @@ fn tool_kind(name: &str) -> &'static str {
 #[path = "codex_tests.rs"]
 mod tests;
 
-fn chunk(kind: &str, body: &str) -> Value {
-    json!({"sessionUpdate":kind,"content":{"type":"text","text":body}})
-}
 const INIT: &str = concat!(
     "Inspect this project and create AGENTS.md with development, build and test instructions. ",
     "If it exists, propose changes and wait for confirmation before editing."

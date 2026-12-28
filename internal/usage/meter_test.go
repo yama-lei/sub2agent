@@ -1,9 +1,11 @@
 package usage
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -180,4 +182,53 @@ func TestNativeAssistantUsageExcludesMountedHistory(t *testing.T) {
 			t.Fatalf("%s: %+v", agent, records)
 		}
 	}
+}
+
+// A real opencode database is in WAL mode, still open for writing.
+func TestOpencodeUsageIsCountedOnceWhileItsDatabaseIsOpen(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "a b?#%41") // must not end the path
+	dir := filepath.Join(home, ".local", "share", "opencode")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	meter := New("opencode", home)
+	if recs, _ := meter.Pass(); recs != nil {
+		t.Fatalf("no database: %+v", recs)
+	}
+	t.Chdir(dir)
+	db, err := sql.Open("sqlite", "opencode.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`PRAGMA journal_mode=WAL`)
+	exec(`CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)`)
+	message := func(in, out, reasoning int) string {
+		return fmt.Sprintf(`{"role":"assistant","modelID":"gpt-x","tokens":{"input":%d,"output":%d,"reasoning":%d,"cache":{"read":7,"write":1}}}`, in, out, reasoning)
+	}
+	exec(`INSERT INTO message VALUES ('m1','s',1,10,?),('u','s',1,10,'{"role":"user"}')`, message(100, 20, 5))
+	want := func(records ...Record) {
+		t.Helper()
+		got, _ := meter.Pass()
+		if !slices.Equal(got, records) {
+			t.Fatalf("got %+v, want %+v", got, records)
+		}
+	}
+	want(Record{Model: "gpt-x", Input: 100, Output: 25, CacheRead: 7, CacheWrite: 1})
+	want()
+	exec(`INSERT INTO message VALUES ('m2','s',10,10,?)`, message(1, 1, 0))
+	exec(`UPDATE message SET time_updated=11, data=? WHERE id='m1'`, message(150, 20, 5))
+	want(Record{Model: "gpt-x", Input: 1, Output: 1, CacheRead: 7, CacheWrite: 1}, Record{Continued: true, Model: "gpt-x", Input: 50})
+	// The last pass comes after the process has ended.
+	exec(`INSERT INTO message VALUES ('m3','s',12,12,?)`, message(2, 0, 0))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want(Record{Model: "gpt-x", Input: 2, CacheRead: 7, CacheWrite: 1})
 }

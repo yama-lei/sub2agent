@@ -126,20 +126,24 @@ client_dir = "./bin/clients"
 PTY 模式需要频繁传输按键和终端画面。延迟较高时，可优先使用 `sub --agent codex` 等全屏 ACP 入口。通过代理部署时，请同时检查 `/v1/me` 的认证请求和 `/v1/session` 的 WebSocket 连接。
 
 
-## 云端 pi 和 omp
+## 云端 pi、omp 和 opencode
 
-容器内置 pi 1.8.0、pi-acp 0.0.36 和 omp 19.4.11。要启用 ACP，在现有 `config.toml` 对应表里加入以下条目并重启服务。两者都需要通过 bwrap 检查。
+容器内置 pi 1.8.0、pi-acp 0.0.36、omp 19.4.11 和 opencode 1.19.6。要启用 ACP，在现有 `config.toml` 对应表里加入以下条目并重启服务。它们都需要通过 bwrap 检查。
 
 ```toml
 [binaries]
 pi = "pi"
 omp = "omp"
+opencode = "opencode"
 
 [acp_binaries]
 pi = "pi-acp"
 omp = "omp"
+opencode = "opencode"
 ```
 
 开发验证时，使用独立的受限目录，里面的 `auth.json` 只含一个 pi 格式的 OpenAI 或 Anthropic API key，文件权限设为 0600。使用 `sub2agentd account add --agent pi --name pi-test --config-dir <目录>` 注册。omp 使用独立账号和目录，将命令中的 pi 换成 omp。目录须在服务器进程可见的文件系统内。该模式不读取个人配置、插件或 omp 的账号数据库，不支持 OAuth 续期。只给测试用户授权。
 
-客户端使用 `sub --agent cloud:pi` 或 `sub --agent cloud:omp`。云端 ACP 只公布经过筛选的命令，写入和执行命令需逐次批准。本地安装的 Agent 仍使用自己的登录和权限。
+opencode 也接受它自己为 API key 写出的 `auth.json`。opencode 只通过 ACP 运行：它的终端模式不再提供，因为自带工具会在服务器上操作。所有 Agent 和子代理的本地文件与 Shell 工具都已关闭，不读取项目里的 opencode 配置、命令或插件，也不能分享对话。
+
+客户端使用 `sub --agent cloud:pi`、`sub --agent cloud:omp` 或 `sub --agent cloud:opencode`。云端 ACP 只公布经过筛选的命令，写入和执行命令需逐次批准。本地安装的 Agent 仍使用自己的登录和权限。

@@ -25,8 +25,8 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 	if _, ok := g.cfg.Binaries[h.Agent]; !ok {
 		return fmt.Errorf("agent %q is not offered by this server", h.Agent)
 	}
-	if h.Agent == "omp" && h.Mode != proto.ModeACP {
-		return fmt.Errorf("omp requires ACP")
+	if (h.Agent == "omp" || h.Agent == "opencode") && h.Mode != proto.ModeACP {
+		return fmt.Errorf("%s requires ACP", h.Agent)
 	}
 	switch h.Mode {
 	case "":
@@ -132,7 +132,7 @@ func isUUID(s string) bool {
 }
 
 func (g *Gateway) acpDriver(agent string) drivers.Driver {
-	if agent == "pi" || agent == "omp" {
+	if drivers.IsNativeACP(agent) {
 		adapter := g.cfg.ACPBinaries[agent]
 		_, agentErr := exec.LookPath(g.cfg.Binaries[agent])
 		_, adapterErr := exec.LookPath(adapter)

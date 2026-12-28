@@ -91,13 +91,15 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 ARG CODEX_VERSION=0.179.0
 ARG PI_VERSION=1.8.0
 ARG PI_ACP_VERSION=0.0.36
+ARG OPENCODE_VERSION=1.19.6
 # claude-agent-acp serves `sub acp claude` (pinned: the server injects
 # options it reads from _meta.claudeCode.options).
 ARG CLAUDE_AGENT_ACP_VERSION=0.99.1
 RUN npm install -g --no-fund --no-audit \
       "@openai/codex@${CODEX_VERSION}" "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-      "pi-acp@${PI_ACP_VERSION}" "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
-    && npm cache clean --force
+      "pi-acp@${PI_ACP_VERSION}" "opencode-ai@${OPENCODE_VERSION}" \
+      "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+    && npm cache clean --force && opencode --version
 # Standalone OMP includes its Bun runtime. Pin both release assets.
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \

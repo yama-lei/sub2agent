@@ -174,7 +174,8 @@ pub struct LocalAgent {
     pub id: String,
     pub name: String,
     /// The program and its arguments. It speaks ACP on stdio, or codex's
-    /// app-server protocol when `translate` is "codex".
+    /// app-server protocol when `translate` is "codex". With "opencode" it
+    /// is `opencode acp`, whose gaps Local Host fills in.
     pub command: Vec<String>,
     /// Secret because API keys are passed this way.
     pub env: BTreeMap<String, Secret>,
@@ -242,9 +243,9 @@ impl ClientConfig {
             if !agent.disabled && agent.command.is_empty() {
                 return bad(format!("{id}: command is empty"));
             }
-            if !matches!(agent.translate.as_str(), "" | "codex") {
+            if !matches!(agent.translate.as_str(), "" | "codex" | "opencode") {
                 return bad(format!(
-                    "{id}: translate = {:?}: want \"\" or \"codex\"",
+                    "{id}: translate = {:?}: want \"\", \"codex\" or \"opencode\"",
                     agent.translate
                 ));
             }

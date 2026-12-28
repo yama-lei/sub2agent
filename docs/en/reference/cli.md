@@ -22,7 +22,26 @@ The full-screen commands accept `-C` or `--cwd` for the working folder and `--co
 sub --agent local:codex -C ./project
 ```
 
-The interface shows options such as `/model`, `/effort` and `/mode` according to what the agent offers. For a native terminal, use `sub pty codex --model <model> --cwd ./project`. Cloud agents in full screen need a driver that supports ACP. Claude and Codex do, and admins can enable ACP drivers for pi and omp. pi keeps its PTY mode, while omp only offers ACP. What is available also depends on the CLIs, accounts and access your admin has set up.
+The interface shows options such as `/model`, `/effort` and `/mode` according to what the agent offers. For a native terminal, use `sub pty codex --model <model> --cwd ./project`. Cloud agents in full screen need a driver that supports ACP. Claude and Codex do, and admins can enable ACP drivers for pi, omp and opencode. pi keeps its PTY mode, while omp and opencode only offer ACP. What is available also depends on the CLIs, accounts and access your admin has set up.
+
+### opencode commands {#opencode}
+
+`sub --agent local:opencode` runs your own opencode with its sign-in, `opencode.json`, custom commands, skills and MCP servers. Everything opencode lists over ACP appears after `/`: `/init`, `/review`, your commands from `opencode.json` or `.opencode/command/`, MCP prompts and skills. The Host adds commands of opencode's own terminal UI:
+
+| Command | Purpose |
+| --- | --- |
+| `/undo` | Take back your last message and its file changes. The message returns to the input. Repeat it to go further back. Files are only restored in a git repository. |
+| `/redo` | Bring back what `/undo` took back. |
+| `/compact`, `/summarize` | Summarize the conversation to free context. |
+| `/share`, `/unshare` | Publish the conversation on opencode's website and show the link, or take it down. Anyone with the link can read it. |
+| `/mcps` | List MCP servers. `/mcps connect NAME` and `/mcps disconnect NAME` switch one. |
+| `/skills` | List skills. |
+
+`/models`, `/variants` and `/agents` open the model, effort and mode settings. `/new`, `/sessions`, `/export`, `/copy`, `/themes` and `/help` are those of `sub`. Commands that only fit opencode's own UI, such as `/fork`, `/timeline` and `/editor`, say what to use instead. A command of your own with the same name goes first.
+
+A message that starts with a slash but is no command, such as a path, is sent to the model. Todo lists appear as the plan, and questions and approvals of subagents appear as dialogs.
+
+In the cloud, opencode offers `/init`, `/review` and `/compact` only. Conversations cannot be resumed after the cloud session has ended.
 
 ## Manage sessions {#sessions}
 
