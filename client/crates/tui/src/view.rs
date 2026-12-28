@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Places, Stage};
 use crate::choices::one_line;
 use crate::modes::{Modes, option_name};
-use crate::{editor, menu, shades, theme};
+use crate::{editor, logos, menu, theme};
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠴", "⠦", "⠧", "⠇"];
 const QUEUE_ROWS: usize = 3;
@@ -225,20 +225,21 @@ fn titled_rule(app: &App, width: u16) -> Line<'static> {
 }
 
 fn header(app: &App, width: u16) -> Vec<Line<'static>> {
-    // Shades is made of colour alone, and yields to the path on narrow screens.
-    if width >= 48 && app.look != crate::look::Look::Plain {
-        let text = header_text(app, width - shades::WIDTH - 2, "", "");
-        return shades::lines()
-            .into_iter()
-            .zip(text)
-            .map(|(mut line, text)| {
+    // The logo yields to the path on narrow screens.
+    let Some(logo) = app.logo().filter(|_| width >= 48) else {
+        return header_text(app, width, "◈ ", "  ");
+    };
+    let room = width - logos::width(logo) - 2;
+    let mut text = header_text(app, room, "", "").into_iter();
+    logos::lines(logo)
+        .map(|mut line| {
+            if let Some(text) = text.next() {
                 line.push_span(Span::raw("  "));
                 line.spans.extend(text.spans);
-                line
-            })
-            .collect();
-    }
-    header_text(app, width, "◈ ", "  ")
+            }
+            line
+        })
+        .collect()
 }
 
 fn header_text(app: &App, width: u16, mark: &str, indent: &str) -> Vec<Line<'static>> {

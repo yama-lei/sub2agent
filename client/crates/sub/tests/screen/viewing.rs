@@ -438,7 +438,7 @@ fn launcher_shows_local_workspace_and_ignores_clicks_beside_the_list() {
         ),
     ];
     let mut app = setup.start_bare(dir);
-    app.see("▀  ▀   sub");
+    app.see("◈ sub");
     app.see("Local workspace");
     app.see("代码助手");
     let (x, y) = place(&app, "代码助手");

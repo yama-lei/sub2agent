@@ -223,30 +223,58 @@ fn malformed_launch_credentials_do_not_appear_in_execution_errors() {
     assert!(!app.text().contains(private), "{}", app.text());
 }
 
-#[test]
-fn shades_sits_in_the_header_and_never_covers_the_launcher() {
+/// Opens the launcher with the mock agent under `id` and starts it.
+fn open_as(id: &str, env: &[(&str, &str)]) -> App {
     let dir = tempfile::tempdir().expect("dir");
-    let mut setup = Setup::new(serde_json::Value::Null);
-    setup.env = vec![("HOME".into(), dir.path().display().to_string())];
-    let app = setup.start_bare(dir);
-    app.see("No agent can start here");
-    let text = app.text();
-    let rows: Vec<_> = text.lines().filter(|row| row.contains('▀')).collect();
-    assert_eq!(rows.len(), 2, "{text}");
-    assert!(rows[0].contains(" ▀  ▀   sub"), "{text}");
-    assert!(rows[1].contains("▀▀▀▀▀▀  Local workspace"), "{text}");
-}
-
-#[test]
-fn shades_gives_way_to_a_plain_mark_without_colour() {
-    let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&config).expect("config dir");
+    let command = serde_json::to_string(&[crate::harness::mock_agent().display().to_string()])
+        .expect("command");
+    let text =
+        format!("[[local.agents]]\nid = {id:?}\nname = \"Mock agent\"\ncommand = {command}\n");
+    std::fs::write(config.join("config.toml"), text).expect("config");
     let mut setup = Setup::new(serde_json::Value::Null);
     setup.env = vec![
         ("HOME".into(), dir.path().display().to_string()),
-        ("NO_COLOR".into(), "1".into()),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            dir.path().join("run").display().to_string(),
+        ),
     ];
-    let app = setup.start_bare(dir);
-    app.see("No agent can start here");
+    let more = env
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()));
+    setup.env.extend(more);
+    let mut app = setup.start_bare(dir);
+    // Nothing plays or covers the launcher, and no agent has a logo yet.
     app.see("◈ sub");
-    assert!(!app.text().contains('▀'), "{}", app.text());
+    app.see("Mock agent");
+    app.keys("Mock agent");
+    app.see("search: Mock agent");
+    app.keys("\r");
+    app.see("Mock agent · local");
+    app
+}
+
+#[test]
+fn the_header_shows_the_logo_of_the_agent_in_use() {
+    for (id, logo) in [
+        ("claude", [" ▐▛███▜▌   sub", "▝▜█████▛▘  Local", "  ▘▘ ▝▝"]),
+        ("codex", [" ▗▄██▄▖   sub", "▐█ >_ █▌  Local", " ▝▀██▀▘"]),
+        ("agy", ["   ▟█▙     sub", "  ▟█▀█▙    Local", "▗▟▛   ▜▙▖"]),
+        ("omp", ["████████  sub", " ██  ██   Local", " ▀▀  ██"]),
+    ] {
+        let app = open_as(id, &[]);
+        for row in logo {
+            app.see(row);
+        }
+    }
+}
+
+#[test]
+fn a_logo_keeps_its_shape_without_colour_and_an_unknown_agent_has_none() {
+    let app = open_as("claude", &[("NO_COLOR", "1")]);
+    app.see("▝▜█████▛▘  Local");
+    let app = open_as("demo", &[]);
+    app.see("◈ sub");
 }

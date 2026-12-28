@@ -43,6 +43,10 @@ from the following open-source projects:
    claudecode-color, codex-color, antigravity-color, gemini-color, opencode,
    pi), with only their <title> and size attributes removed. The logos are
    trademarks of their owners and identify each vendor's CLI.
+   The terminal logos in client/crates/tui/src/logos.rs for Codex,
+   Antigravity, Gemini, OpenCode and pi are redrawn from the same icons;
+   those for Claude Code and OMP follow the art of the CLIs' own welcome
+   screens. The same trademark note applies to them.
 
 6. acpc (https://github.com/AkaraChen/acpc, via our fork yama-lei/acpc, commit 88f0ce0)
    License: MIT License

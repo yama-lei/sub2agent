@@ -199,6 +199,22 @@ impl App {
         self.command_label(&self.command)
     }
 
+    /// The logo of the agent in use, by its id in our configuration or on
+    /// the server, else by the program that runs it.
+    pub(crate) fn logo(&self) -> Option<crate::logos::Logo> {
+        let id = self
+            .agents
+            .local
+            .iter()
+            .find(|choice| choice.command == self.command)
+            .map(|choice| choice.id.strip_prefix("local:").unwrap_or(&choice.id))
+            .or_else(|| self.agent_label().map(|(name, _)| name));
+        id.and_then(crate::logos::of).or_else(|| {
+            let program = std::path::Path::new(&self.command.command);
+            crate::logos::of(program.file_stem()?.to_str()?)
+        })
+    }
+
     fn command_label<'a>(&'a self, command: &'a AgentCommand) -> Option<(&'a str, bool)> {
         if let Some(agent) = self
             .agents
