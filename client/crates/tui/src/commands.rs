@@ -200,6 +200,7 @@ pub const OWN: &[Own] = &[
     },
     Own {
         name: "theme",
+        aliases: &["themes"],
         about: "Dark, light or no colour",
         run: Run::Theme,
         ..PLAIN

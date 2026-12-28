@@ -26,6 +26,7 @@ use ratatui::style::Style;
 use sub_core::{
     Block, BlockKind, Effect, Interaction, NoticeLevel, Phase, Queued, Session, ToolCall,
 };
+use sub_wire::acp::META_DRAFT;
 use sub_wire::config::ConfigError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::AbortHandle;
@@ -630,6 +631,14 @@ impl App {
         };
         if let AgentEvent::PendingRequestResolved { id } = event {
             let _ = self.lobby.apply(AgentEvent::PendingRequestResolved { id });
+        }
+        if let AgentEvent::PromptFinished {
+            result: Ok(response),
+            ..
+        } = &event
+            && let Some(draft) = response.meta.as_ref().and_then(|m| m.get(META_DRAFT))
+        {
+            self.composer.suggest(draft.as_str().unwrap_or_default());
         }
         let loaded = self.load_ended(&event);
         if let Some(Err(error)) = loaded {

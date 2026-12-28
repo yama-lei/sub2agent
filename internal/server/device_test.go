@@ -13,6 +13,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/sandbox"
+	"github.com/yama-lei/sub2agent/internal/shim"
 )
 
 // TestMain lets the test binary stand in for sub2agentd inside the
@@ -22,6 +23,14 @@ func TestMain(m *testing.M) {
 		if err := sandbox.RunNetFwd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(125)
+		}
+		os.Exit(0)
+	}
+	// Agents start the MCP server by this binary, too.
+	if len(os.Args) > 1 && os.Args[1] == shim.CommandMCP {
+		if err := shim.RunMCP(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 		os.Exit(0)
 	}

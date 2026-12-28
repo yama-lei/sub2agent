@@ -1,7 +1,7 @@
 // Package usage meters what a session's CLI spent from the files the CLI
 // writes itself: claude's transcripts (message.usage), codex's rollouts
-// (token_count events, which also carry the account's rate limits) and
-// agy's transcript_full.jsonl (per-step tokens). Nothing sits in the CLI's
+// (token_count events, which also carry the account's rate limits),
+// agy's transcript_full.jsonl (per-step tokens) and opencode's database. Nothing sits in the CLI's
 // network path, so a new CLI version cannot silently turn metering off the
 // way an injected hook can.
 package usage
@@ -59,8 +59,9 @@ type Meter struct {
 
 	mu    sync.Mutex
 	files map[string]*file
-	seen  map[string]Record // claude: message key -> tokens counted so far
+	seen  map[string]Record // claude, opencode: message key -> tokens counted so far
 	order []string
+	since int64 // opencode: when the newest message read was changed
 }
 
 // New meters agent's files under home.
@@ -106,6 +107,9 @@ func (m *Meter) Exclude(path string, write func() ([]byte, error)) bool {
 func (m *Meter) Pass() (recs []Record, quota []proto.QuotaWindow) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.agent == "opencode" {
+		return m.opencodePass(), nil
+	}
 	paths := m.paths()
 	sort.Strings(paths)
 	for _, p := range paths {
@@ -212,6 +216,11 @@ func (m *Meter) claudeLine(line []byte) (Record, bool) {
 	if e.Message.ID == "" && e.RequestID == "" {
 		return cur, true
 	}
+	return m.grown(key, cur), true
+}
+
+// grown is what cur adds to what was counted of the message key.
+func (m *Meter) grown(key string, cur Record) Record {
 	prev, had := m.seen[key]
 	d := Record{
 		Continued:  had,
@@ -235,7 +244,7 @@ func (m *Meter) claudeLine(line []byte) (Record, bool) {
 			m.order = m.order[1:]
 		}
 	}
-	return d, true
+	return d
 }
 
 type codexTokens struct {

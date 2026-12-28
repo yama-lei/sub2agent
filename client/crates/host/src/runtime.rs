@@ -8,8 +8,10 @@ use std::thread;
 use std::time::Duration;
 
 use crate::agents::Agent;
+use crate::bridge::{Bridge, Out};
 use crate::codex::CodexBridge;
 use crate::jsonrpc::{MAX_MESSAGE_BYTES, Msg, read_line};
+use crate::opencode::{OpencodeBridge, Server};
 use crate::outbox::Outbox;
 
 /// What a runtime reports to the Host.
@@ -63,9 +65,14 @@ impl Runtime {
         log: Log,
         sink: Sink,
     ) -> Result<Self, String> {
+        let mut server = None;
         let bridge = match agent.translate.as_str() {
             "" => None,
-            "codex" => Some(Arc::new(Mutex::new(CodexBridge::new(version)))),
+            "codex" => Some(Bridge::Codex(CodexBridge::new(version))),
+            "opencode" => {
+                server = Some(Server::new()?);
+                Some(Bridge::Opencode(OpencodeBridge::default()))
+            }
             other => return Err(format!("{}: unknown translation {other:?}", agent.id)),
         };
         let (program, args) = agent
@@ -79,12 +86,19 @@ impl Runtime {
             cmd.env_remove("SUB2AGENT_TOKEN")
                 .env_remove("SUB2AGENT_HOST_CLOUD_SCOPE");
         }
-        cmd.args(args)
-            .current_dir(dir)
+        cmd.args(args);
+        if server.is_some() {
+            // Off for ACP clients, which seldom have a way to ask.
+            cmd.env("OPENCODE_ENABLE_QUESTION_TOOL", "1");
+        }
+        cmd.current_dir(dir)
             .envs(agent.env.iter().map(|(k, v)| (k, v.expose())))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(server) = &server {
+            server.configure(&mut cmd);
+        }
         own_group(&mut cmd);
         let mut child = cmd
             .spawn()
@@ -109,25 +123,22 @@ impl Runtime {
         spawn(move || log_lines(stderr, &prefix, &log));
         let out = rt.stdin.clone();
         spawn(move || write_lines(&out, stdin));
+        let bridge = bridge.map(|bridge| {
+            Arc::new(Bridged {
+                bridge: Mutex::new(bridge),
+                stdin: rt.stdin.clone(),
+                sink: sink.clone(),
+                server,
+                exited: rt.exited.clone(),
+            })
+        });
         if let Some(bridge) = &bridge {
-            let (input, stdin, bridge, sink) = (
-                rt.input.clone(),
-                rt.stdin.clone(),
-                bridge.clone(),
-                sink.clone(),
-            );
+            let (input, bridge) = (rt.input.clone(), bridge.clone());
             spawn(move || {
                 input.run(|line| {
-                    let Ok(msg) = Msg::parse(line) else {
-                        return Ok(());
-                    };
-                    let out = {
-                        let mut bridge = lock(&bridge);
-                        let out = bridge.from_client(msg);
-                        out.agent.iter().for_each(|m| stdin.push(m.encode()));
-                        out.client
-                    };
-                    out.into_iter().for_each(|m| sink(Event::Message(m)));
+                    if let Ok(msg) = Msg::parse(line) {
+                        bridge.drive(|b| b.from_client(msg));
+                    }
                     Ok(())
                 });
             });
@@ -139,7 +150,7 @@ impl Runtime {
             rt.stdin.clone(),
         );
         spawn(move || {
-            let failed = read_agent(stdout, bridge.as_deref(), &stdin, &sink);
+            let failed = read_agent(stdout, bridge.as_ref(), &sink);
             if failed.is_some() {
                 kill(&proc);
             }
@@ -189,6 +200,67 @@ impl Link for Runtime {
     }
 }
 
+/// A bridge and all that its output goes to.
+struct Bridged {
+    bridge: Mutex<Bridge>,
+    stdin: Arc<Outbox>,
+    sink: Sink,
+    /// The HTTP server of opencode.
+    server: Option<Server>,
+    exited: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Bridged {
+    /// Takes one step and delivers what it led to.
+    fn drive(self: &Arc<Self>, step: impl FnOnce(&mut Bridge) -> Out) {
+        let out = {
+            let mut bridge = lock(&self.bridge);
+            let out = step(&mut bridge);
+            out.agent.iter().for_each(|m| self.stdin.push(m.encode()));
+            out
+        };
+        self.deliver(out);
+    }
+
+    fn deliver(self: &Arc<Self>, out: Out) {
+        out.client
+            .into_iter()
+            .for_each(|m| (self.sink)(Event::Message(m)));
+        for request in out.http {
+            let this = self.clone();
+            spawn(move || {
+                let outcome = match &this.server {
+                    Some(server) => server.request(&request),
+                    None => Err("it has no server".into()),
+                };
+                this.drive(|b| b.answered(request.token, outcome));
+            });
+        }
+        if out.follow {
+            let this = self.clone();
+            spawn(move || this.follow());
+        }
+    }
+
+    /// Follows the server's events for as long as the agent runs.
+    fn follow(self: &Arc<Self>) {
+        let Some(server) = &self.server else {
+            return;
+        };
+        loop {
+            // It ends with the process; anything else is worth a new try.
+            let _ = server.follow(|event| self.drive(|b| b.event(&event)));
+            let (done, changed) = &*self.exited;
+            let ended = changed
+                .wait_timeout_while(lock(done), Duration::from_secs(1), |done| !*done)
+                .map_or(true, |(done, _)| *done);
+            if ended {
+                return;
+            }
+        }
+    }
+}
+
 fn spawn(f: impl FnOnce() + Send + 'static) {
     // Without a thread the runtime cannot work; the spawn fails only when
     // the system is out of resources, and the Host then sees the agent exit.
@@ -197,12 +269,7 @@ fn spawn(f: impl FnOnce() + Send + 'static) {
 
 /// Reads the agent's messages until its stdout ends. Returns why reading
 /// failed, if it did.
-fn read_agent(
-    stdout: impl Read,
-    bridge: Option<&Mutex<CodexBridge>>,
-    stdin: &Outbox,
-    sink: &Sink,
-) -> Option<String> {
+fn read_agent(stdout: impl Read, bridge: Option<&Arc<Bridged>>, sink: &Sink) -> Option<String> {
     let mut reader = BufReader::with_capacity(64 << 10, stdout);
     loop {
         let line = match read_line(&mut reader, MAX_MESSAGE_BYTES) {
@@ -220,20 +287,16 @@ fn read_agent(
             });
             continue;
         };
-        let out = {
-            let mut bridge = lock(bridge);
-            match bridge.from_agent(&line) {
-                Ok(out) => {
-                    out.agent.iter().for_each(|m| stdin.push(m.encode()));
-                    out.client
-                }
-                Err(why) => {
-                    sink(Event::Bad(why));
-                    continue;
-                }
-            }
-        };
-        out.into_iter().for_each(|m| sink(Event::Message(m)));
+        let mut bad = None;
+        bridge.drive(|b| {
+            b.from_agent(&line).unwrap_or_else(|why| {
+                bad = Some(why);
+                Out::default()
+            })
+        });
+        if let Some(why) = bad {
+            sink(Event::Bad(why));
+        }
     }
 }
 

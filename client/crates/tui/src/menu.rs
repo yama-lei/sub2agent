@@ -172,7 +172,7 @@ pub fn typed(known: Known<'_>, text: &str) -> Typed {
         return Typed::Text;
     };
     let settings = settings(session);
-    let Some(setting) = settings.iter().find(|s| s.command == name) else {
+    let Some(setting) = named(known, &settings, name) else {
         return Typed::Text;
     };
     let value = value.unwrap_or("").trim();
@@ -200,12 +200,8 @@ pub fn typed(known: Known<'_>, text: &str) -> Typed {
 pub fn highlight(known: Known<'_>, text: &str) -> Option<(usize, Option<String>)> {
     let (name, rest) = command(text)?;
     let own = known.find(name);
-    let setting = known
-        .session
-        .map(settings)
-        .unwrap_or_default()
-        .iter()
-        .any(|setting| setting.command == name);
+    let settings = known.session.map(settings).unwrap_or_default();
+    let setting = named(known, &settings, name).is_some();
     let offered = known
         .session
         .and_then(|s| s.commands().iter().find(|c| c.name == name));
@@ -218,6 +214,26 @@ pub fn highlight(known: Known<'_>, text: &str) -> Option<(usize, Option<String>)
         _ => setting.then(|| format!("[{name}]")),
     };
     Some((name.len() + 1, hint.filter(|_| rest == Some(""))))
+}
+
+/// What opencode calls the settings, found when typed in full.
+fn aliases(command: &str) -> &'static [&'static str] {
+    match command {
+        "model" => &["models"],
+        "effort" => &["variants"],
+        "mode" => &["agents"],
+        _ => &[],
+    }
+}
+
+/// The setting behind a typed name, also by an alias that the agent does not
+/// use itself.
+fn named<'a>(known: Known<'_>, settings: &'a [Setting], name: &str) -> Option<&'a Setting> {
+    settings.iter().find(|s| s.command == name).or_else(|| {
+        settings
+            .iter()
+            .find(|s| aliases(&s.command).contains(&name) && !known.offers(name))
+    })
 }
 
 /// Splits `/name rest`; there is no rest before the space.
@@ -253,13 +269,13 @@ fn entries(known: Known<'_>, text: &str) -> Vec<Entry> {
                 let aliases = OWN
                     .iter()
                     .find(|o| o.name == own)
-                    .map_or(&[][..], |o| o.aliases);
+                    .map_or_else(|| aliases(own), |o| o.aliases);
                 let ranks = std::iter::once(&own).chain(aliases).map(|n| rank(n, name));
                 Some((ranks.flatten().min()?, entry))
             })
             .collect(),
         Some(filter) => {
-            let Some(setting) = settings.iter().find(|s| s.command == name) else {
+            let Some(setting) = named(known, &settings, name) else {
                 return Vec::new();
             };
             let filter = filter.trim();
@@ -607,6 +623,20 @@ mod tests {
             typed(known(&without), "/model opusplan"),
             Typed::Unknown { .. }
         ));
+    }
+
+    #[test]
+    fn settings_are_found_by_the_names_opencode_gives_them() {
+        let s = session(&[], vec![model()]);
+        assert_eq!(labels(&s, "/models")[0], "/model");
+        assert_eq!(labels(&s, "/models "), ["default", "opus", "haiku"]);
+        assert_eq!(typed(known(&s), "/models"), Typed::Incomplete);
+        assert!(matches!(
+            typed(known(&s), "/models haiku"),
+            Typed::Change(change) if change.value == "haiku"
+        ));
+        let own = session(&["models"], vec![model()]);
+        assert_eq!(typed(known(&own), "/models haiku"), Typed::Text);
     }
 
     #[test]

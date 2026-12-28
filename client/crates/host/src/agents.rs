@@ -68,6 +68,7 @@ pub fn local_agents(cfg: &LocalConfig, look: &Look) -> Vec<Agent> {
     let mut by_id = BTreeMap::new();
     by_id.insert("claude".to_string(), claude(look));
     by_id.insert("codex".to_string(), codex(look));
+    by_id.insert("opencode".to_string(), opencode(look));
     for (id, name, program) in [("pi", "pi", "pi-acp"), ("omp", "oh-my-pi", "omp")] {
         let mut a = Agent::new(id, name, id);
         a.prompt = PromptCaps {
@@ -175,6 +176,24 @@ fn codex(look: &Look) -> Agent {
     a
 }
 
+/// `opencode acp`, with what its ACP leaves out filled in.
+fn opencode(look: &Look) -> Agent {
+    let mut a = Agent::new("opencode", "opencode", "opencode");
+    a.translate = "opencode".into();
+    a.prompt = PromptCaps {
+        image: true,
+        audio: false,
+        embedded_context: true,
+    };
+    let Some(opencode) = look("opencode") else {
+        a.reason = "opencode is not installed: npm install -g opencode-ai".into();
+        return a;
+    };
+    a.command = vec![path_text(opencode), "acp".into()];
+    a.available = true;
+    a
+}
+
 /// The agent with a public id or a bare name.
 pub fn find_agent<'a>(agents: &'a [Agent], id: &str) -> Option<&'a Agent> {
     agents
@@ -216,6 +235,7 @@ mod tests {
                 "local:none",
                 "local:off",
                 "local:omp",
+                "local:opencode",
                 "local:pi"
             ]
         );
@@ -245,5 +265,12 @@ mod tests {
                 .contains("npm install -g @agentclientprotocol/claude-agent-acp")
         );
         assert!(agents[1].reason.contains("npm install -g @openai/codex"));
+        assert!(agents[3].reason.contains("npm install -g opencode-ai"));
+        let some: Look = Arc::new(|name| (name == "opencode").then(|| name.into()));
+        let agents = local_agents(&LocalConfig::default(), &some);
+        let opencode = find_agent(&agents, "opencode").unwrap();
+        assert!(opencode.available);
+        assert_eq!(opencode.command, ["opencode", "acp"]);
+        assert_eq!(opencode.translate, "opencode");
     }
 }

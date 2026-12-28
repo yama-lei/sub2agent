@@ -228,3 +228,18 @@ fn explicit_theme_in_config_can_be_changed_with_the_picker() {
     assert_eq!(after.tui.theme, Some(sub_wire::config::TuiTheme::Light));
     assert_eq!(after.tui.notify, Some(false));
 }
+
+#[test]
+fn a_message_taken_back_returns_to_the_input() {
+    let scenario = json!({"turns": [{
+        "match": "/undo",
+        "steps": [{"text": "Took it back."}],
+        "meta": {"com.subagent/draft": "fix the pasrer"},
+    }]});
+    let mut app = App::mock(scenario);
+    app.send("/undo");
+    app.see("Took it back.");
+    app.see("fix the pasrer");
+    app.keys("!");
+    app.see("fix the pasrer!");
+}

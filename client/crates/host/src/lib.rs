@@ -7,6 +7,7 @@
 //! users such as the TUI.
 
 pub mod agents;
+pub mod bridge;
 pub mod client;
 pub mod cloud;
 pub mod codex;
@@ -16,6 +17,7 @@ pub mod index;
 pub mod ipc;
 pub mod jsonrpc;
 pub mod look;
+pub mod opencode;
 pub mod outbox;
 pub mod paths;
 mod private;

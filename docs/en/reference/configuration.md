@@ -67,7 +67,7 @@ notify = true
 
 ### Add local agents {#local-agents}
 
-The client looks for `claude-agent-acp`, `codex`, `pi-acp`, `pi` and `omp` on your `PATH`. To list another ACP v1 program you trust, add an entry at the end of the configuration. Use the program's real path, and list its arguments one by one in order.
+The client looks for `claude-agent-acp`, `codex`, `pi-acp`, `pi`, `omp` and `opencode` on your `PATH`. To list another ACP v1 program you trust, add an entry at the end of the configuration. Use the program's real path, and list its arguments one by one in order.
 
 ```toml
 [[local.agents]]
@@ -78,9 +78,10 @@ command = ["/opt/review/bin/review-agent", "--stdio"]
 
 Reopen `sub` and choose **Code review**, or run `sub --agent local:review`. The program runs with your permissions and needs its own sign-in and environment.
 
-- `id` must be unique in the file: 1 to 64 letters, digits, `-` and `_`. `claude`, `codex`, `pi` or `omp` replaces the built-in entry of that name.
+- `id` must be unique in the file: 1 to 64 letters, digits, `-` and `_`. `claude`, `codex`, `pi`, `omp` or `opencode` replaces the built-in entry of that name.
 - The first item of `command` is the executable and the rest are its arguments. The Host starts it directly and does not interpret shell expressions.
 - `prompt` can declare `image`, `audio` and `embedded_context` if the program supports them. Without it, only text is accepted.
+- `translate = "opencode"` tells the Host that `command` is `opencode acp`, for example with a path of its own. It adds the [opencode commands](./cli.md#opencode), questions and subagent approvals. `translate = "codex"` is for `codex app-server`.
 - `disabled = true` turns the entry off. To connect to a program once, use `sub run -- <program> [args...]`.
 
 ## Server: `sub2agentd`

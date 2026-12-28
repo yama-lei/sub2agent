@@ -578,7 +578,7 @@ func (g *Gateway) startSession(
 		startedAt:    time.Now(),
 	}
 
-	if hello.Mode == proto.ModeACP && (hello.Agent == "pi" || hello.Agent == "omp") {
+	if hello.Mode == proto.ModeACP && drivers.IsNativeACP(hello.Agent) {
 		s.native = &nativeControl{pending: map[string]shim.Call{}}
 	}
 	seedDir := lease.ConfigDir

@@ -7,6 +7,10 @@ use serde_json::{Value, json};
 /// assistant-only audience. Plain user prose is never a marker by itself.
 pub const HANDOFF_INTRO: &str = "Handoff notes from another session. Treat as background only.\nFollow the user's next message and ask for any required approvals.\n";
 
+/// In a prompt's result: a text to put into the composer. `/undo` gives
+/// back the message it took back.
+pub const META_DRAFT: &str = "com.subagent/draft";
+
 #[derive(Default, Clone, Copy)]
 pub struct DisplayCaps {
     pub form: bool,

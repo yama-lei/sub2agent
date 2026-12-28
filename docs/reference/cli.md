@@ -22,7 +22,26 @@
 sub --agent local:codex -C ./project
 ```
 
-全屏界面按 Agent 声明的能力显示 `/model`、`/effort` 和 `/mode` 等选项。原生终端可以用 `sub pty codex --model <模型名> --cwd ./project`。云端全屏入口需要支持 ACP 的驱动。Claude 和 Codex 支持 ACP，管理员可以另行启用 pi 和 omp 的 ACP 驱动。pi 保留 PTY，omp 仅提供 ACP。实际可用性还取决于管理员安装的 CLI、账户和权限。
+全屏界面按 Agent 声明的能力显示 `/model`、`/effort` 和 `/mode` 等选项。原生终端可以用 `sub pty codex --model <模型名> --cwd ./project`。云端全屏入口需要支持 ACP 的驱动。Claude 和 Codex 支持 ACP，管理员可以另行启用 pi、omp 和 opencode 的 ACP 驱动。pi 保留 PTY，omp 和 opencode 仅提供 ACP。实际可用性还取决于管理员安装的 CLI、账户和权限。
+
+### opencode 的命令 {#opencode}
+
+`sub --agent local:opencode` 运行你自己安装的 opencode，沿用它的登录、`opencode.json`、自定义命令、技能和 MCP 服务器。opencode 通过 ACP 公布的命令都会出现在 `/` 列表里，包括 `/init`、`/review`、`opencode.json` 或 `.opencode/command/` 里的自定义命令、MCP 提示词和技能。Host 另外补上 opencode 自带终端界面里的命令：
+
+| 命令 | 用途 |
+| --- | --- |
+| `/undo` | 撤回上一条消息和它带来的文件改动，原文回到输入框。可以连续撤回。只有在 git 仓库里才能还原文件。 |
+| `/redo` | 恢复 `/undo` 撤回的内容。 |
+| `/compact`、`/summarize` | 总结对话，释放上下文。 |
+| `/share`、`/unshare` | 把对话发布到 opencode 网站并显示链接，或取消发布。拿到链接的人都能阅读。 |
+| `/mcps` | 列出 MCP 服务器。用 `/mcps connect 名称` 和 `/mcps disconnect 名称` 开关其中一个。 |
+| `/skills` | 列出技能。 |
+
+`/models`、`/variants` 和 `/agents` 对应模型、思考强度和模式设置。`/new`、`/sessions`、`/export`、`/copy`、`/themes` 和 `/help` 使用 `sub` 自己的功能。`/fork`、`/timeline`、`/editor` 等只适合 opencode 自带界面的命令会提示替代做法。你的自定义命令与上述命令同名时，优先使用你的命令。
+
+以斜杠开头但不是命令的消息（例如路径）会照常发给模型。待办列表显示为计划，提问和子代理的审批以对话框出现。
+
+云端 opencode 只提供 `/init`、`/review` 和 `/compact`。云端会话结束后，对话无法恢复。
 
 ## 会话管理 {#sessions}
 

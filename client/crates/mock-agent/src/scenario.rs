@@ -123,6 +123,8 @@ pub struct Turn {
     pub pattern: String,
     pub steps: Vec<Step>,
     pub stop_reason: StopReason,
+    /// `_meta` of the prompt's result.
+    pub meta: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Default for Turn {
@@ -131,6 +133,7 @@ impl Default for Turn {
             pattern: String::new(),
             steps: Vec::new(),
             stop_reason: StopReason::EndTurn,
+            meta: None,
         }
     }
 }

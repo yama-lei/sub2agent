@@ -137,9 +137,9 @@ func ValidateClient(cfg ClientConfig) error {
 			return fmt.Errorf("[[local.agents]] %s: command is empty", a.ID)
 		}
 		switch a.Translate {
-		case "", "codex":
+		case "", "codex", "opencode":
 		default:
-			return fmt.Errorf("[[local.agents]] %s: translate = %q: want \"\" or \"codex\"", a.ID, a.Translate)
+			return fmt.Errorf("[[local.agents]] %s: translate = %q: want \"\", \"codex\" or \"opencode\"", a.ID, a.Translate)
 		}
 		for _, p := range a.Prompt {
 			switch p {

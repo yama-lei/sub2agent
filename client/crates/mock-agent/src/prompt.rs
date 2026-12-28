@@ -26,6 +26,7 @@ pub struct TurnPlan {
     pub steps: Vec<Step>,
     /// Used when the steps run to completion.
     pub stop_reason: acp::StopReason,
+    pub meta: Option<acp::Meta>,
     pub turn: TurnHandle,
     pub client: acp::ClientCapabilities,
     pub vars: Vars,
@@ -100,7 +101,9 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
         .into_iter()
         .map(|(key, value)| (key.to_string(), value))
         .collect();
-        let (steps, stop_reason) = match agent.scenario.turn_for(&text, session.prompts) {
+        let scripted = agent.scenario.turn_for(&text, session.prompts);
+        let meta = scripted.and_then(|turn| turn.meta.clone());
+        let (steps, stop_reason) = match scripted {
             Some(turn) => (turn.steps.clone(), turn.stop_reason),
             None => demo::plan(&demo::DemoInput {
                 prompt: &input,
@@ -124,6 +127,7 @@ fn start(agent: &MockAgent, request: &acp::PromptRequest) -> Result<TurnPlan, Er
             session_id: request.session_id.clone(),
             steps,
             stop_reason,
+            meta,
             turn,
             client: client.clone(),
             vars,

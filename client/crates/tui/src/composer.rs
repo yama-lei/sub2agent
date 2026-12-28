@@ -196,6 +196,16 @@ impl Composer {
         self.show(&joined);
     }
 
+    /// Shows a message to edit and send again, unless something else is
+    /// being typed. The text comes from the agent, so it is never a shell
+    /// command.
+    pub fn suggest(&mut self, text: &str) {
+        if self.full().is_empty() {
+            self.browsing = None;
+            self.editor.set_text(text);
+        }
+    }
+
     /// Shows an old entry with its pastes.
     pub fn recall(&mut self, index: usize) {
         let Some(entry) = self.history.get(index) else {
@@ -464,5 +474,17 @@ mod tests {
         assert_eq!(c.editor.text(), "git log");
         c.show("!nothing");
         assert!(!c.complete_command());
+    }
+
+    #[test]
+    fn a_suggestion_is_never_a_shell_command_and_replaces_nothing() {
+        let mut c = composer();
+        c.suggest("!rm -rf x");
+        assert_eq!((c.editor.text(), c.shell), ("!rm -rf x", false));
+        let (queued, _) = c.submit();
+        assert!(matches!(queued, Queued::Message(_)));
+        c.editor.insert("typing");
+        c.suggest("old");
+        assert_eq!(c.full(), "typing");
     }
 }
