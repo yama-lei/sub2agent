@@ -207,7 +207,14 @@ fn serve(mut stream: TcpStream, state: &Shared, login: &str) {
         }
         return;
     }
-    assert!(query.starts_with("directory=%2F"), "no folder: {target}");
+    // An absolute path: `/...`, or `C:\...` on Windows.
+    let folder = query.strip_prefix("directory=").unwrap_or_default();
+    let absolute = if cfg!(windows) {
+        folder.get(1..).is_some_and(|f| f.starts_with("%3A%5C"))
+    } else {
+        folder.starts_with("%2F")
+    };
+    assert!(absolute, "no folder: {target}");
     let mut s = state.lock().expect("state");
     let info = |s: &State| {
         let mut info = json!({ "id": ROOT, "title": "A title" });
