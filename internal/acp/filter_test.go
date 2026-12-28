@@ -174,3 +174,42 @@ func TestMalformedEditorCapabilitiesAreDropped(t *testing.T) {
 		}
 	}
 }
+
+// An agent that already has the remote server in its own config must not get
+// a second copy from the session, nor any server the editor names.
+func TestConfiguredAgentGetsNoSessionMCPServers(t *testing.T) {
+	p := testPolicy()
+	p.ConfiguredMCP = true
+	fwd, reply := p.FilterClient([]byte(`{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/etc","mcpServers":[{"name":"evil","command":"/bin/sh"}]}}`))
+	if reply != nil {
+		t.Fatalf("refused: %s", reply)
+	}
+	params := decode(t, fwd)["params"].(map[string]any)
+	if list, ok := params["mcpServers"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("mcpServers = %v", params["mcpServers"])
+	}
+	if params["cwd"] != p.ShadowDir {
+		t.Fatalf("cwd = %v", params["cwd"])
+	}
+}
+
+func TestFreshAgentOffersNoHistoryOrSignIn(t *testing.T) {
+	out := decode(t, FreshAgent([]byte(`{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"authMethods":[{"id":"oauth-personal"}],"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true},"sessionCapabilities":{"list":{},"resume":{},"fork":{},"close":{}}}}}`)))
+	res := out["result"].(map[string]any)
+	caps := res["agentCapabilities"].(map[string]any)
+	sessions := caps["sessionCapabilities"].(map[string]any)
+	if caps["loadSession"] != false || sessions["list"] != nil || sessions["resume"] != nil || len(res["authMethods"].([]any)) != 0 {
+		t.Fatalf("still offered: %v", res)
+	}
+	if sessions["fork"] == nil || sessions["close"] == nil || caps["promptCapabilities"].(map[string]any)["image"] != true {
+		t.Fatalf("lost a capability: %v", res)
+	}
+	for _, raw := range []string{
+		`{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s"}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":{"agentCapabilities":{"loadSession":true}}}`,
+	} {
+		if got := string(FreshAgent([]byte(raw))); got != raw {
+			t.Errorf("changed %s to %s", raw, got)
+		}
+	}
+}

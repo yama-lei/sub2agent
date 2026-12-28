@@ -71,8 +71,8 @@ impl Source for Cloud {
         valid_agent_name(name).ok()?;
         let source = scope(cfg)?;
         let prompt = PromptCaps {
-            image: matches!(name, "claude" | "codex" | "pi" | "omp"),
-            embedded_context: matches!(name, "codex" | "claude"),
+            image: matches!(name, "claude" | "codex" | "agy" | "pi" | "omp"),
+            embedded_context: matches!(name, "codex" | "claude" | "agy"),
             audio: false,
         };
         Some(Agent {

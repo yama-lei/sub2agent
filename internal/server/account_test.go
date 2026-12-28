@@ -124,7 +124,7 @@ func TestAccountReadsRefuseBadKeysAndRanges(t *testing.T) {
 }
 
 func TestMeSeparatesPTYReadinessFromACPAvailability(t *testing.T) {
-	srv := startTestServer(t, map[string]string{"claude": "/bin/true", "codex": "/bin/true", "pi": "/bin/true"}, nil)
+	srv := startTestServer(t, map[string]string{"claude": "/bin/true", "codex": "/bin/true", "agy": "/bin/true", "pi": "/bin/true"}, nil)
 	var me struct {
 		Agents []struct {
 			Name string
@@ -132,7 +132,7 @@ func TestMeSeparatesPTYReadinessFromACPAvailability(t *testing.T) {
 		}
 	}
 	accountGet(t, srv, proto.MePath, srv.Key, http.StatusOK, &me)
-	wanted := map[string]bool{"claude": true, "codex": true, "pi": false}
+	wanted := map[string]bool{"claude": true, "codex": true, "agy": true, "pi": false}
 	for _, a := range me.Agents {
 		if want, ok := wanted[a.Name]; ok {
 			if a.ACP == nil || *a.ACP != want {

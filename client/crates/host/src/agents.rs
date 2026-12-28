@@ -68,6 +68,7 @@ pub fn local_agents(cfg: &LocalConfig, look: &Look) -> Vec<Agent> {
     let mut by_id = BTreeMap::new();
     by_id.insert("claude".to_string(), claude(look));
     by_id.insert("codex".to_string(), codex(look));
+    by_id.insert("agy".to_string(), agy(look));
     for (id, name, program) in [("pi", "pi", "pi-acp"), ("omp", "oh-my-pi", "omp")] {
         let mut a = Agent::new(id, name, id);
         a.prompt = PromptCaps {
@@ -175,6 +176,23 @@ fn codex(look: &Look) -> Agent {
     a
 }
 
+/// Antigravity CLI is an ACP server itself: `agy acp`.
+fn agy(look: &Look) -> Agent {
+    let mut a = Agent::new("agy", "Antigravity", "agy");
+    a.prompt = PromptCaps {
+        image: true,
+        audio: true,
+        embedded_context: true,
+    };
+    let Some(agy) = look("agy") else {
+        a.reason = "agy is not installed: https://antigravity.google/docs/install?tab=cli".into();
+        return a;
+    };
+    a.command = vec![path_text(agy), "acp".into()];
+    a.available = true;
+    a
+}
+
 /// The agent with a public id or a bare name.
 pub fn find_agent<'a>(agents: &'a [Agent], id: &str) -> Option<&'a Agent> {
     agents
@@ -186,6 +204,25 @@ pub fn find_agent<'a>(agents: &'a [Agent], id: &str) -> Option<&'a Agent> {
 mod tests {
     use super::*;
     use sub_wire::config::LocalAgent;
+
+    #[test]
+    fn an_installed_agy_runs_as_its_own_acp_server() {
+        let look: Look = Arc::new(|name| (name == "agy").then(|| "/opt/agy".into()));
+        let agents = local_agents(&LocalConfig::default(), &look);
+        let agy = find_agent(&agents, "agy").unwrap();
+        assert!(agy.available, "{}", agy.reason);
+        assert_eq!(agy.command, ["/opt/agy", "acp"]);
+        assert_eq!(
+            (agy.id.as_str(), agy.harness.as_str()),
+            ("local:agy", "agy")
+        );
+        assert!(agy.translate.is_empty() && agy.env.is_empty());
+
+        let none: Look = Arc::new(|_| None);
+        let agents = local_agents(&LocalConfig::default(), &none);
+        let agy = find_agent(&agents, "agy").unwrap();
+        assert!(!agy.available && agy.reason.contains("agy is not installed"));
+    }
 
     #[test]
     fn config_entries_replace_built_ins_and_say_why_they_cannot_run() {
@@ -210,6 +247,7 @@ mod tests {
         assert_eq!(
             ids,
             [
+                "local:agy",
                 "local:claude",
                 "local:codex",
                 "local:gone",
@@ -228,7 +266,7 @@ mod tests {
         let codex = find_agent(&agents, "local:codex").unwrap();
         assert_eq!(codex.command, ["codex", "app-server"]);
         assert_eq!(codex.translate, "codex");
-        let reasons: Vec<_> = agents[2..5].iter().map(|a| a.reason.as_str()).collect();
+        let reasons: Vec<_> = agents[3..6].iter().map(|a| a.reason.as_str()).collect();
         assert_eq!(
             reasons,
             [
@@ -240,10 +278,10 @@ mod tests {
         let none: Look = Arc::new(|_| None);
         let agents = local_agents(&LocalConfig::default(), &none);
         assert!(
-            agents[0]
+            agents[1]
                 .reason
                 .contains("npm install -g @agentclientprotocol/claude-agent-acp")
         );
-        assert!(agents[1].reason.contains("npm install -g @openai/codex"));
+        assert!(agents[2].reason.contains("npm install -g @openai/codex"));
     }
 }

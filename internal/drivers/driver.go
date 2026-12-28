@@ -25,6 +25,13 @@ type ACPLaunch struct {
 	// Translate names the bridge between ACP and the process's own protocol
 	// ("codex": app-server JSON-RPC). Empty: the process speaks ACP.
 	Translate string
+	// ConfiguredMCP: the driver already wrote the Reverse-MCP server into the
+	// agent's own config, so sessions are opened with no MCP servers.
+	ConfiguredMCP bool
+	// Fresh: the sandbox starts without earlier sessions and with the leased
+	// account signed in, so the agent's offers to load, resume or list
+	// sessions and to sign in are withdrawn.
+	Fresh bool
 }
 
 // PrepareInput supplies everything a Driver needs to configure a shadow dir.

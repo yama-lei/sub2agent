@@ -466,7 +466,7 @@ fn settings(master: &dyn MasterPty) -> String {
 pub fn path_without_agents() -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let kept = std::env::split_paths(&path).filter(|dir| {
-        ["claude", "claude-agent-acp", "codex"]
+        ["claude", "claude-agent-acp", "codex", "agy"]
             .iter()
             .all(|agent| !dir.join(agent).exists())
     });
