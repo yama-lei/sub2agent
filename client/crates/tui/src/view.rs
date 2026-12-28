@@ -261,7 +261,11 @@ fn header_text(app: &App, width: u16, mark: &str, indent: &str) -> Vec<Line<'sta
     let mut brand = Line::from(vec![Span::styled(format!("{mark}sub"), theme::SELECTED)]);
     let launching = app.stage == Stage::Picking && app.page.is_some();
     if !launching {
-        let peer = cut(&one_line(&app.agent_name()), width.saturating_sub(10));
+        // Behind the Local Host the connection itself only names the Host.
+        let peer = app
+            .agent_label()
+            .map_or_else(|| app.agent_name(), |(name, _)| name.to_string());
+        let peer = cut(&one_line(&peer), width.saturating_sub(10));
         if !peer.is_empty() {
             brand.push_span(Span::styled(format!("  /  {peer}"), theme::BOLD));
         }

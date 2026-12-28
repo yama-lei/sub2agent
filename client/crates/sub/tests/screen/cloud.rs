@@ -268,6 +268,13 @@ fn the_header_shows_the_logo_of_the_agent_in_use() {
         for row in logo {
             app.see(row);
         }
+        // Its name stands there too, not that of the Host in between.
+        app.see("sub  /  Mock agent");
+        assert!(
+            !app.text().contains("sub2agent Local Host"),
+            "{}",
+            app.text()
+        );
     }
 }
 

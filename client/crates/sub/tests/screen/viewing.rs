@@ -449,7 +449,7 @@ fn launcher_shows_local_workspace_and_ignores_clicks_beside_the_list() {
     app.keys("\r");
     app.see("代码助手 · local");
     app.see("Mock Fast");
-    app.see("Local Host");
+    app.see("◈ sub  /  代码助手");
     app.send("/exit");
     assert!(app.ended());
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_sub-next"))
