@@ -84,8 +84,11 @@ func collectExtraWorkflowFiles(cwd string, denied func(string) bool) []proto.Syn
 	return out
 }
 
+// collectSkills follows a skill that is a link to a directory elsewhere in
+// the project. Links go last, so that at the limit they do not displace the
+// skills they point at.
 func collectSkills(cwd string, denied func(string) bool) []proto.SyncSkill {
-	var out []proto.SyncSkill
+	var dirs, links []string
 	for _, r := range syncpolicy.SkillRoots() {
 		absRoot := filepath.Join(cwd, filepath.FromSlash(r))
 		if !realDirInside(cwd, absRoot) {
@@ -96,45 +99,56 @@ func collectSkills(cwd string, denied func(string) bool) []proto.SyncSkill {
 			continue
 		}
 		for _, e := range ents {
-			if !e.IsDir() || len(out) >= syncpolicy.MaxSkills {
-				continue
+			if e.IsDir() {
+				dirs = append(dirs, r+"/"+e.Name())
+			} else if e.Type()&fs.ModeSymlink != 0 {
+				links = append(links, r+"/"+e.Name())
 			}
-			dir, ok := syncpolicy.SkillDirAllowed(r + "/" + e.Name())
-			if !ok {
-				continue
-			}
-			skillDir := filepath.Join(absRoot, e.Name())
-			md, err := readBounded(cwd, denied, filepath.Join(skillDir, "SKILL.md"))
+		}
+	}
+	var out []proto.SyncSkill
+	for _, rel := range append(dirs, links...) {
+		dir, ok := syncpolicy.SkillDirAllowed(rel)
+		if !ok || len(out) >= syncpolicy.MaxSkills {
+			continue
+		}
+		skillDir := filepath.Join(cwd, filepath.FromSlash(rel))
+		md, err := readBounded(cwd, denied, filepath.Join(skillDir, "SKILL.md"))
+		if err != nil {
+			continue
+		}
+		realDir, err := filepath.EvalSymlinks(skillDir)
+		if err != nil {
+			continue
+		}
+		var files []string
+		_ = filepath.WalkDir(realDir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
-				continue
+				return nil
 			}
-			var files []string
-			_ = filepath.WalkDir(skillDir, func(p string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return nil
-				}
-				if d.IsDir() && d.Name() == ".git" {
+			if d.IsDir() && d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			rel, err := filepath.Rel(realDir, p)
+			if err != nil {
+				return nil
+			}
+			if denied(p) || denied(filepath.Join(skillDir, rel)) {
+				if d.IsDir() {
 					return filepath.SkipDir
 				}
-				if denied(p) {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if !d.IsDir() {
-					if rel, err := filepath.Rel(skillDir, p); err == nil {
-						files = append(files, filepath.ToSlash(rel))
-					}
-				}
 				return nil
-			})
-			sort.Strings(files)
-			if len(files) > syncpolicy.MaxSkillFilesListed {
-				files = files[:syncpolicy.MaxSkillFilesListed]
 			}
-			out = append(out, proto.SyncSkill{Dir: dir, SkillMD: md, Files: files})
+			if !d.IsDir() {
+				files = append(files, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		sort.Strings(files)
+		if len(files) > syncpolicy.MaxSkillFilesListed {
+			files = files[:syncpolicy.MaxSkillFilesListed]
 		}
+		out = append(out, proto.SyncSkill{Dir: dir, SkillMD: md, Files: files})
 	}
 	return out
 }

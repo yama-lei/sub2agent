@@ -1,6 +1,6 @@
 //! The project files and settings sent to the server when a session starts.
 //! Nobody approves this, so only plain files that are really inside the
-//! project go out, and links are not followed.
+//! project go out. Links are not followed, except for a skill's directory.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -141,8 +141,11 @@ impl Project<'_> {
         out
     }
 
+    /// A skill may be a link to a directory elsewhere in the project, which
+    /// is how one is shared between agents. A link out of the project is not
+    /// followed.
     fn skills(&self) -> Vec<SyncSkill> {
-        let mut out = Vec::new();
+        let mut found = Vec::new();
         for top in SKILL_ROOTS {
             let Some((_, loc)) = self.gate.project(&self.denied, top, Last::Follow) else {
                 continue;
@@ -151,36 +154,42 @@ impl Project<'_> {
                 continue;
             };
             for e in entries {
-                let Some(name) = e.name.to_str().filter(|_| e.kind == Kind::Dir) else {
-                    continue;
-                };
-                let dir = format!("{top}/{name}");
-                if out.len() == MAX_SKILLS || !skill_dir_allowed(&dir) {
-                    continue;
+                if matches!(e.kind, Kind::Dir | Kind::Link)
+                    && let Some(name) = e.name.to_str()
+                {
+                    found.push((e.kind == Kind::Link, format!("{top}/{name}")));
                 }
-                let Some(skill_md) = self.read(&format!("{dir}/SKILL.md")) else {
-                    continue;
-                };
-                let files = self.skill_files(&dir);
-                out.push(SyncSkill {
-                    dir,
-                    skill_md,
-                    files,
-                });
             }
         }
-        out
+        // Links go last, so that at the limit they do not displace the
+        // skills they point at.
+        found.sort_by_key(|(link, _)| *link);
+        found
+            .into_iter()
+            .filter(|(_, dir)| skill_dir_allowed(dir))
+            .filter_map(|(_, dir)| {
+                Some(SyncSkill {
+                    skill_md: self.read(&format!("{dir}/SKILL.md"))?,
+                    files: self.skill_files(&dir),
+                    dir,
+                })
+            })
+            .take(MAX_SKILLS)
+            .collect()
     }
 
     fn skill_files(&self, rel: &str) -> Vec<String> {
         let mut files = Vec::new();
-        let Some((path, loc)) = self.gate.project(&self.denied, rel, Last::Keep) else {
+        let Some((path, loc)) = self.gate.project(&self.denied, rel, Last::Follow) else {
             return files;
         };
         let Ok(dir) = loc.dir() else { return files };
         walk(&dir, &mut |v| {
+            // Denied paths may name either end of a link.
             if (v.kind == Kind::Dir && v.name == ".git")
-                || self.denied.has_entry(&path.join(&v.rel), v.dir, v.name)
+                || [&path, &loc.real]
+                    .iter()
+                    .any(|p| self.denied.has_entry(&p.join(&v.rel), v.dir, v.name))
             {
                 return Flow::Skip;
             }

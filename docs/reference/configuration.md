@@ -31,7 +31,7 @@ predict = "adaptive"
 | `[policy].deny_paths` | 额外禁止文件工具访问的路径。 |
 | `[policy].add_dirs` | 工作目录之外允许文件工具写入的目录。 |
 | `[tools].profile` | 用 `auto` 自动选择适合云端 Agent 的工具名称和参数格式。 |
-| `[project]` | `sync_instructions`、`sync_skills` 和 `sync_safe_settings` 控制项目说明、技能和允许的设置是否同步到服务器。 |
+| `[project]` | `sync_instructions`、`sync_skills` 和 `sync_safe_settings` 控制项目说明、技能和允许的设置是否同步到服务器。技能目录可以是指向项目内其他位置的链接，指向项目外的链接会被跳过。 |
 | `[transcript].mirror_local` | 是否镜像支持的 Agent 的会话记录。 |
 | `[terminal].predict` | PTY 本地回显预测。可选 `adaptive`、`always`、`never`。 |
 | `[tui].theme` | 全屏界面的主题，可选 `dark`、`light` 或 `none`。未设置时沿用之前的主题。设置非空 `NO_COLOR` 会关闭颜色。 |
