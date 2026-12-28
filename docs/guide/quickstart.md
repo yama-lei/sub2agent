@@ -39,7 +39,7 @@ make build-client
 
 ### 本地
 
-安装 Agent 并用它自己的方式登录，确认终端能找到对应程序。内置的本地 Codex 通过 `codex app-server` 工作，本地 Claude Code 通过 `claude-agent-acp` 工作。本地 pi 需要同时安装 pi 和 svkozak 的 pi-acp，可运行 `npm install -g @earendil-works/pi-coding-agent@1.8.0 pi-acp@0.0.36`。本地 omp 使用 `omp acp`。其他支持标准输入输出的 ACP 程序也可以[加入本地列表](../reference/configuration.md#local-agents)。
+安装 Agent 并用它自己的方式登录，确认终端能找到对应程序。内置的本地 Codex 通过 `codex app-server` 工作，本地 Claude Code 通过 `claude-agent-acp` 工作。本地 pi 需要同时安装 pi 和 svkozak 的 pi-acp，可运行 `npm install -g @earendil-works/pi-coding-agent@1.8.0 pi-acp@0.0.36`。本地 omp 使用 `omp acp`。本地 opencode 使用 `opencode acp`，先运行 `npm install -g opencode-ai`，再用 `opencode auth login` 登录。其他支持标准输入输出的 ACP 程序也可以[加入本地列表](../reference/configuration.md#local-agents)。
 
 ### 云端
 
@@ -70,6 +70,7 @@ sub
 sub --agent local:codex  # 本地 Codex，全屏界面
 sub --agent local:pi     # 本地 pi
 sub --agent local:omp    # 本地 oh-my-pi
+sub --agent local:opencode  # 本地 opencode
 sub --agent claude       # 云端 Claude Code，全屏界面
 sub codex                # 云端 Codex 自己的终端界面
 ```

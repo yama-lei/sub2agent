@@ -124,20 +124,24 @@ For maintenance, back up the SQLite database, the master encryption key and the 
 
 PTY mode sends keys and screen updates constantly. On a slow connection, prefer a full-screen ACP entry such as `sub --agent codex`. Behind a proxy, test both the authenticated `/v1/me` request and the `/v1/session` WebSocket connection.
 
-## Cloud pi and omp
+## Cloud pi, omp and opencode
 
-The container includes pi 1.8.0, pi-acp 0.0.36 and omp 19.4.11. To enable ACP for them, add these entries to the matching tables of your `config.toml` and restart the service. Both must pass the bwrap check.
+The container includes pi 1.8.0, pi-acp 0.0.36, omp 19.4.11 and opencode 1.19.6. To enable ACP for them, add these entries to the matching tables of your `config.toml` and restart the service. All of them must pass the bwrap check.
 
 ```toml
 [binaries]
 pi = "pi"
 omp = "omp"
+opencode = "opencode"
 
 [acp_binaries]
 pi = "pi-acp"
 omp = "omp"
+opencode = "opencode"
 ```
 
 For development, use a separate restricted folder whose `auth.json` holds one OpenAI or Anthropic API key in pi's format, with file mode 0600. Register it with `sub2agentd account add --agent pi --name pi-test --config-dir <folder>`. For omp, use a separate account and folder and replace pi with omp in the command. The folder must be visible to the server process. This mode does not read personal configuration, plugins or omp's account database, and does not renew OAuth sign-ins. Only give test users access.
 
-Clients use `sub --agent cloud:pi` or `sub --agent cloud:omp`. Cloud ACP offers a filtered set of commands, including `/compact` and `/skill:<name>` for project skills, and every write or command needs its own approval. Locally installed agents keep their own sign-in and permissions.
+For opencode, the `auth.json` that opencode writes for an API key works too. opencode runs over ACP only: its terminal mode is no longer offered, because its own tools would work on the server. Its file and shell tools are switched off for every agent and subagent, it reads no opencode configuration, command or plugin of a project, and it does not share conversations.
+
+Clients use `sub --agent cloud:pi`, `sub --agent cloud:omp` or `sub --agent cloud:opencode`. Cloud ACP offers a filtered set of commands, including `/compact` and, in pi and omp, `/skill:<name>` for project skills, and every write or command needs its own approval. Locally installed agents keep their own sign-in and permissions.

@@ -337,6 +337,8 @@ func SeedAccountHome(accountHome, shadowDir, srcConfigDir, agent string, creds m
 		if err := os.MkdirAll(dst, 0700); err != nil {
 			return err
 		}
+	case "opencode":
+		// It is configured by its environment; the key is there too.
 	case "pi":
 		dst := filepath.Join(accountHome, ".pi", "agent")
 		_ = os.MkdirAll(dst, 0o700)

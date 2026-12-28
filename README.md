@@ -30,7 +30,7 @@ sub2agent has two parts. Use either one alone, or both together.
 | **What it is** | An ACP client with a full-screen terminal UI | A self-hosted agent proxy server |
 | **Runs on** | Your machine: Linux, macOS or Windows | Your Linux server |
 | **What it does** | Connects to local and cloud agents, manages sessions, background work and handoffs, and checks file and shell access on your machine | Manages agent accounts, users, API keys and usage, and runs each vendor CLI in its own sandbox |
-| **On its own** | Works with the Claude Code, Codex, pi, omp or other ACP agent you already have installed | Serves ACP editors such as Zed through `sub acp` |
+| **On its own** | Works with the Claude Code, Codex, opencode, pi, omp or other ACP agent you already have installed | Serves ACP editors such as Zed through `sub acp` |
 
 An API proxy shares model endpoints. `sub2agentd` shares the **whole agent**: the vendor's own CLI runs on the server with an account from the pool, while its file and shell tools run in the project on your machine. You need no vendor login and no copy of the repository on the server. What the agent reads, prompts and tool results included, still passes through the server to the model vendor.
 
@@ -46,12 +46,13 @@ sub doctor                  # what works here, and how to get the rest
 sub --agent local:codex     # use the locally installed Codex
 sub --agent local:pi        # requires pi and pi-acp on PATH
 sub --agent local:omp       # requires omp acp
+sub --agent local:opencode  # requires opencode
 sub --agent claude          # use the server's Claude Code
 sub pty claude              # open Claude Code's own terminal UI
 ```
 
 - **Local agents** use their own login and tools. Local Codex needs `codex app-server`. Local Claude Code uses `claude-agent-acp`. You can also connect a trusted stdio ACP program directly with `sub run -- <command>`.
-- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. Claude Code and Codex support ACP. Administrators can enable pi and omp in the [server configuration](docs/en/guide/self-host.md).
+- **Cloud agents** require a server and a key from **API keys** in the portal. Run `sub acp --login` to enter the server address and key interactively. For the full-screen client, the server needs an ACP-capable driver and an available account. Claude Code and Codex support ACP. Administrators can enable pi, omp and opencode in the [server configuration](docs/en/guide/self-host.md).
 - **Background work** starts with `/bg` while a turn is running. To close the UI, use `/exit` and select **Continue in background**. Keep your machine and Local Host running, and stay connected for cloud work. A pending approval waits for your answer. Use **Alt+S** or `sub -r` in the same directory to return.
 - **Handoff** is available after a turn ends. Run `/handoff`, pick the next agent and review the excerpts. **Ctrl+Y** confirms and **Esc** cancels. The approved text goes with your next message in a separate conversation.
 

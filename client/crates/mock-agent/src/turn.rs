@@ -46,6 +46,7 @@ pub async fn run(
         session_id,
         steps,
         stop_reason,
+        meta,
         turn,
         client,
         vars,
@@ -87,7 +88,9 @@ pub async fn run(
         Flow::Fail(err) => Err(err),
     };
     agent.finish_turn(&session_id);
-    if let Err(err) = responder.respond_with_result(result.map(acp::PromptResponse::new)) {
+    if let Err(err) = responder
+        .respond_with_result(result.map(|reason| acp::PromptResponse::new(reason).meta(meta)))
+    {
         log!("failed to answer session/prompt: {err}");
     }
     drop(done);

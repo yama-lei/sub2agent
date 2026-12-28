@@ -1,11 +1,13 @@
 package drivers
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/syncpolicy"
 )
@@ -16,10 +18,15 @@ type NativeACP struct {
 	Agent, Binary, Adapter string
 }
 
+// IsNativeACP tells whether agent runs through NativeACP.
+func IsNativeACP(agent string) bool {
+	return agent == "pi" || agent == "omp" || agent == "opencode"
+}
+
 func (d NativeACP) Name() string               { return d.Agent }
 func (d NativeACP) DefaultToolProfile() string { return "generic" }
 func (d NativeACP) SupportsMode(m proto.Mode) bool {
-	return m == proto.ModeACP && d.Adapter != "" && (d.Agent == "pi" || d.Agent == "omp")
+	return m == proto.ModeACP && d.Adapter != "" && IsNativeACP(d.Agent)
 }
 func (d NativeACP) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if !d.SupportsMode(in.Mode) || len(in.MCPCommand) == 0 || len(in.ExtraArgs) != 0 {
@@ -32,6 +39,17 @@ func (d NativeACP) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		if in.Model != "" {
 			spec.Args = append(spec.Args, "--model", in.Model)
 		}
+		return spec, nil
+	}
+	if d.Agent == "opencode" {
+		env, err := opencodeEnv(in)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range env {
+			spec.Env[k] = v
+		}
+		spec.Args = []string{"acp", "--pure", "--hostname", "127.0.0.1", "--mdns=false"}
 		return spec, nil
 	}
 	if d.Binary == "" {
@@ -72,4 +90,79 @@ func skillArgs(shadowDir string) []string {
 		}
 	}
 	return args
+}
+
+// opencodeFiles hold settings, commands and plugins of a project.
+var opencodeFiles = []string{".opencode", "opencode.json", "opencode.jsonc"}
+
+// opencodeEnv configures opencode without a file. No config, command or
+// plugin of the project is read: a command template may run a shell where
+// opencode runs, which is where the account's key is. Its own tools that
+// touch files or start programs are denied, to subagents as well.
+func opencodeEnv(in PrepareInput) (map[string]string, error) {
+	// Sync lets none of them through. opencode 1.19.6 runs plugins of the
+	// project even when told not to, so one that is here must stop it.
+	for _, name := range opencodeFiles {
+		if _, err := os.Lstat(filepath.Join(in.ShadowDir, name)); !os.IsNotExist(err) {
+			return nil, fmt.Errorf("the workspace on the server must not hold %s", name)
+		}
+	}
+	shown := in.ShadowView
+	if shown == "" {
+		shown = in.ShadowDir
+	}
+	cfg := map[string]any{
+		"share":             "disabled",
+		"autoupdate":        false,
+		"snapshot":          false,
+		"formatter":         false,
+		"lsp":               false,
+		"enabled_providers": []string{"openai", "anthropic"},
+		"instructions":      []string{filepath.Join(shown, "AGENTS.md")},
+		// The last rule that matches wins, and opencode keeps the order of
+		// the keys, which is sorted here: "*" comes first.
+		"permission": map[string]string{"*": "deny", "remote_*": "allow", "webfetch": "allow"},
+		"agent": map[string]any{
+			// What it spends is in no record that could be metered.
+			"title": map[string]any{"disable": true},
+			// Only these two start subagents, as in opencode itself.
+			"build": map[string]any{"permission": map[string]string{"task": "allow", "todowrite": "allow"}},
+			"plan": map[string]any{"permission": map[string]string{
+				"task": "allow", "todowrite": "allow", "remote_Edit": "deny", "remote_Write": "deny",
+			}},
+		},
+	}
+	if in.Model != "" {
+		cfg["model"] = opencodeModel(in.Model)
+	}
+	content, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	// Its HTTP server cannot be switched off.
+	password, err := crypto.RandomHex(24)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		"OPENCODE_CONFIG_CONTENT":          string(content),
+		"OPENCODE_SERVER_PASSWORD":         password,
+		"OPENCODE_DISABLE_PROJECT_CONFIG":  "1",
+		"OPENCODE_DISABLE_CLAUDE_CODE":     "1",
+		"OPENCODE_DISABLE_EXTERNAL_SKILLS": "1",
+		"OPENCODE_DISABLE_AUTOUPDATE":      "1",
+		"OPENCODE_DISABLE_MODELS_FETCH":    "1",
+		"OPENCODE_DISABLE_LSP_DOWNLOAD":    "1",
+	}, nil
+}
+
+// opencodeModel adds the provider that opencode wants before a model's name.
+func opencodeModel(model string) string {
+	switch {
+	case strings.Contains(model, "/"):
+		return model
+	case strings.HasPrefix(model, "claude"):
+		return "anthropic/" + model
+	}
+	return "openai/" + model
 }
