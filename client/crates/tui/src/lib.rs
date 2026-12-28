@@ -137,9 +137,6 @@ async fn event_loop(
     // switch would prepend another copy to the same composer.
     app.load_history();
     let picking = app.command.command.is_empty();
-    if picking {
-        app.welcome_until = Some(last + Duration::from_millis(960));
-    }
     screen.draw(|frame| view::draw(app, frame, last))?;
     if picking {
         app.pick_first_agent(last);
@@ -151,10 +148,6 @@ async fn event_loop(
     while !app.quit {
         if let Some(reporter) = &mut herdr {
             reporter.update(app)?;
-        }
-        if app.welcome_until.is_some_and(|at| Instant::now() >= at) {
-            app.welcome_until = None;
-            dirty = true;
         }
         if let Some(text) = app.copy.take() {
             clipboard::copy(&text);
@@ -172,9 +165,6 @@ async fn event_loop(
         let now = Instant::now();
         if dirty && now >= last + FRAME {
             app.expire(now);
-            if app.welcome_until.is_some_and(|at| now >= at) {
-                app.welcome_until = None;
-            }
             if app.quit {
                 break;
             }
@@ -194,8 +184,6 @@ async fn event_loop(
         }
         let wake = if dirty {
             Some(last + FRAME)
-        } else if app.welcome_until.is_some() {
-            Some(now + Duration::from_millis(90))
         } else {
             app.wake_at(now)
         };

@@ -121,6 +121,8 @@ pub fn paint(look: Look, buffer: &mut Buffer) {
             Color::Indexed(79) => Color::Indexed(23),
             Color::Indexed(111) => Color::Indexed(25),
             Color::Indexed(240) => Color::Indexed(250),
+            // The fur of Shades.
+            Color::Indexed(230) => Color::Indexed(180),
             // Too pale on white.
             Color::Cyan => Color::Blue,
             Color::Yellow => Color::Indexed(130),
@@ -129,6 +131,7 @@ pub fn paint(look: Look, buffer: &mut Buffer) {
         };
         cell.bg = match cell.bg {
             Color::Indexed(235) => Color::Indexed(254),
+            Color::Indexed(230) => Color::Indexed(180),
             // The backgrounds of added and removed lines.
             Color::Indexed(22) => Color::Indexed(194),
             Color::Indexed(52) => Color::Indexed(224),

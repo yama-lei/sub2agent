@@ -224,13 +224,29 @@ fn malformed_launch_credentials_do_not_appear_in_execution_errors() {
 }
 
 #[test]
-fn shades_plays_once_before_the_initial_agent_picker() {
+fn shades_sits_in_the_header_and_never_covers_the_launcher() {
     let dir = tempfile::tempdir().expect("dir");
     let mut setup = Setup::new(serde_json::Value::Null);
     setup.env = vec![("HOME".into(), dir.path().display().to_string())];
     let app = setup.start_bare(dir);
-    app.see("▀");
     app.see("No agent can start here");
-    app.gone("▀");
+    let text = app.text();
+    let rows: Vec<_> = text.lines().filter(|row| row.contains('▀')).collect();
+    assert_eq!(rows.len(), 2, "{text}");
+    assert!(rows[0].contains(" ▀  ▀   sub"), "{text}");
+    assert!(rows[1].contains("▀▀▀▀▀▀  Local workspace"), "{text}");
+}
+
+#[test]
+fn shades_gives_way_to_a_plain_mark_without_colour() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![
+        ("HOME".into(), dir.path().display().to_string()),
+        ("NO_COLOR".into(), "1".into()),
+    ];
+    let app = setup.start_bare(dir);
     app.see("No agent can start here");
+    app.see("◈ sub");
+    assert!(!app.text().contains('▀'), "{}", app.text());
 }
