@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/yama-lei/sub2agent/internal/acp"
 	"github.com/yama-lei/sub2agent/internal/controlplane"
@@ -20,6 +21,18 @@ type nativeControl struct {
 	session, opening, turn string
 	cancelling             bool
 	pending                map[string]shim.Call
+}
+
+// nativeCommand reports whether text, which starts with a slash, is a command
+// the tenant may run. A skill's name is not checked: the harness holds only
+// the ones synced from the tenant's project.
+func nativeCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "/compact" {
+		return true
+	}
+	skill, ok := strings.CutPrefix(text, "/skill:")
+	return ok && skill != "" && !unicode.IsSpace([]rune(skill)[0])
 }
 
 func (s *Session) hasHistory() bool { return s.keep != "" || (s.ts != nil && s.ts.box != nil) }
@@ -97,15 +110,14 @@ func (s *Session) nativeInput(raw []byte) bool {
 		for _, part := range p.Prompt {
 			if part.Type == "text" {
 				body.WriteString(part.Text)
-				if strings.HasPrefix(strings.TrimSpace(part.Text), "/") && strings.TrimSpace(part.Text) != "/compact" {
+				if strings.HasPrefix(strings.TrimSpace(part.Text), "/") && !nativeCommand(part.Text) {
 					ok = false
 				}
 			} else if part.Type != "image" {
 				ok = false
 			}
 		}
-		line := strings.TrimSpace(body.String())
-		if strings.HasPrefix(line, "/") && line != "/compact" {
+		if line := strings.TrimSpace(body.String()); strings.HasPrefix(line, "/") && !nativeCommand(line) {
 			ok = false
 		}
 		if ok {
@@ -171,17 +183,26 @@ func (s *Session) nativeOutput(raw []byte) []byte {
 			SessionID string
 			Update    struct {
 				SessionUpdate     string
-				AvailableCommands []struct{ Name string }
+				AvailableCommands []struct {
+					Name, Description string
+					Input             json.RawMessage
+				}
 			}
 		}
 		if json.Unmarshal(m.Params, &p) != nil {
 			return nil
 		}
 		if p.Update.SessionUpdate == "available_commands_update" {
-			var commands = []map[string]string{}
+			var commands = []map[string]any{}
 			for _, cmd := range p.Update.AvailableCommands {
 				if cmd.Name == "compact" {
-					commands = append(commands, map[string]string{"name": "compact", "description": "Compress context"})
+					commands = append(commands, map[string]any{"name": "compact", "description": "Compress context"})
+				} else if strings.HasPrefix(cmd.Name, "skill:") && nativeCommand("/"+cmd.Name) {
+					skill := map[string]any{"name": cmd.Name, "description": cmd.Description}
+					if len(cmd.Input) > 0 {
+						skill["input"] = cmd.Input
+					}
+					commands = append(commands, skill)
 				}
 			}
 			return acp.Encode(acp.Notification("session/update", map[string]any{"sessionId": p.SessionID, "update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands}}))

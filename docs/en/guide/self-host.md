@@ -140,4 +140,4 @@ omp = "omp"
 
 For development, use a separate restricted folder whose `auth.json` holds one OpenAI or Anthropic API key in pi's format, with file mode 0600. Register it with `sub2agentd account add --agent pi --name pi-test --config-dir <folder>`. For omp, use a separate account and folder and replace pi with omp in the command. The folder must be visible to the server process. This mode does not read personal configuration, plugins or omp's account database, and does not renew OAuth sign-ins. Only give test users access.
 
-Clients use `sub --agent cloud:pi` or `sub --agent cloud:omp`. Cloud ACP offers a filtered set of commands, and every write or command needs its own approval. Locally installed agents keep their own sign-in and permissions.
+Clients use `sub --agent cloud:pi` or `sub --agent cloud:omp`. Cloud ACP offers a filtered set of commands, including `/compact` and `/skill:<name>` for project skills, and every write or command needs its own approval. Locally installed agents keep their own sign-in and permissions.

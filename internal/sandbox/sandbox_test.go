@@ -353,3 +353,47 @@ func TestSeededCodexConfigCarriesTheAccountsEndpoint(t *testing.T) {
 		t.Error("a plain-http endpoint on another host was seeded")
 	}
 }
+
+// TestSkillsAreListedForPiAndOmp pins skills that pi and omp did not know of:
+// both tell the model about skills only when their own file tools are on, and
+// here those are off.
+func TestSkillsAreListedForPiAndOmp(t *testing.T) {
+	bundle := &proto.SyncBundlePayload{Skills: []proto.SyncSkill{
+		{Dir: ".agents/skills/review", SkillMD: "---\nname: review\ndescription: \"Reviews a diff\"\n---\nbody"},
+		{Dir: ".agents/skills/folded", SkillMD: "---\ndescription: >-\n  Runs @~/x\n  the deploy\nname: ship\n---\nbody"},
+		{Dir: ".agents/skills/manual", SkillMD: "---\nname: manual\ndescription: d\ndisable-model-invocation: true\n---\nbody"},
+		{Dir: ".agents/skills/plain", SkillMD: "description: not frontmatter"},
+		{Dir: ".claude/skills/review", SkillMD: "---\nname: review\ndescription: copy\n---\nbody"},
+	}}
+	for _, agent := range []string{"pi", "omp", "claude", "codex"} {
+		shadow := t.TempDir()
+		if _, err := PrepareShadow(shadow, shadow, "/work/p", agent, "", "", bundle); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(shadow, "AGENTS.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, list, found := strings.Cut(string(raw), "## Project Skills")
+		if native := agent == "pi" || agent == "omp"; found != native {
+			t.Errorf("%s: skills listed: %v", agent, found)
+		}
+		if !found {
+			continue
+		}
+		for _, want := range []string{
+			"- review: Reviews a diff (/work/p/.agents/skills/review/SKILL.md)",
+			"the deploy (/work/p/.agents/skills/folded/SKILL.md)",
+			"- plain (/work/p/.agents/skills/plain/SKILL.md)",
+		} {
+			if !strings.Contains(list, want) {
+				t.Errorf("%s: no %q in %s", agent, want, list)
+			}
+		}
+		for _, bad := range []string{"manual", "copy", " @~/x", "not frontmatter"} {
+			if strings.Contains(list, bad) {
+				t.Errorf("%s: %q in %s", agent, bad, list)
+			}
+		}
+	}
+}

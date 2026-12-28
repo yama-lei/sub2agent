@@ -43,6 +43,39 @@ func TestNativeToolRequiresOnePermissionPerWrite(t *testing.T) {
 	}
 }
 
+// TestNativeSkillCommandsReachPiAndOmp pins skills that pi and omp could not
+// run: their commands were neither shown nor accepted.
+func TestNativeSkillCommandsReachPiAndOmp(t *testing.T) {
+	prompt := func(parts ...string) bool {
+		s := Session{spool: NewSpool(0), native: &nativeControl{session: "s", pending: map[string]shim.Call{}}}
+		var content []map[string]string
+		for _, p := range parts {
+			content = append(content, map[string]string{"type": "text", "text": p})
+		}
+		return s.nativeInput(acp.Encode(acp.Request(json.RawMessage("2"), "session/prompt", map[string]any{"sessionId": "s", "prompt": content})))
+	}
+	for _, ok := range [][]string{{"/skill:review"}, {"/skill:review the diff\nin main"}, {"/skill:agents/review"}, {"/skill:review", " now"}, {"/compact"}} {
+		if !prompt(ok...) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range [][]string{{"/skill:"}, {"/skill: review"}, {"/skills"}, {"/skill review"}, {"/", "skill:x"}, {"/mcp"}, {"/skill:a", "/mcp"}, {"hi", "/login"}} {
+		if prompt(bad...) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+
+	s := Session{spool: NewSpool(0), native: &nativeControl{session: "s", pending: map[string]shim.Call{}}}
+	out := string(s.nativeOutput([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"available_commands_update","availableCommands":[
+		{"name":"compact","description":"x"},{"name":"login","description":"x"},{"name":"skill:","description":"x"},
+		{"name":"skill:review","description":"Reviews","input":{"hint":"optional arguments"}}]}}}`)))
+	for want, has := range map[string]bool{`"compact"`: true, `"skill:review"`: true, `"Reviews"`: true, `"login"`: false, `"skill:"`: false} {
+		if strings.Contains(out, want) != has {
+			t.Errorf("%s offered: %v, want %v in %s", want, !has, has, out)
+		}
+	}
+}
+
 func TestNativeHistoryMountUsesSessionIDAndDate(t *testing.T) {
 	const id = "deadbeef-cafe-4abc-8fff-123456789012"
 	for _, agent := range []string{"codex", "pi", "omp"} {
