@@ -10,6 +10,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/acp"
 	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/shim"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 func TestNativeToolRequiresOnePermissionPerWrite(t *testing.T) {
@@ -40,6 +41,18 @@ func TestNativeToolRequiresOnePermissionPerWrite(t *testing.T) {
 	frames, _ = s.spool.ReplaySince(4)
 	if len(frames) != 1 || !strings.Contains(string(frames[0]), "mcp_call") {
 		t.Fatal("expected one call")
+	}
+}
+
+func TestYOLOAsksNothingForNativeAgents(t *testing.T) {
+	for _, tool := range []string{"edit", "write", "bash", "Edit", "Write", "Bash"} {
+		s := Session{spool: NewSpool(0), user: &userhome.Profile{Mode: userhome.YOLO},
+			native: &nativeControl{session: "s", turn: "n:1", pending: map[string]shim.Call{}}}
+		s.onMCPCall(shim.Call{ID: "tool", Name: tool, Arguments: json.RawMessage("{}")})
+		frames, _ := s.spool.ReplaySince(0)
+		if len(frames) != 1 || !strings.Contains(string(frames[0]), "mcp_call") || len(s.native.pending) != 0 {
+			t.Errorf("%s was not run at once: %q", tool, frames)
+		}
 	}
 }
 

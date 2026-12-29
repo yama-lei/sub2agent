@@ -518,8 +518,8 @@ func TestStartingModeReachesTheHarness(t *testing.T) {
 		{&ClaudeDriver{Binary: "claude"}, "yolo", []string{locked, "--dangerously-skip-permissions", `"defaultMode":"bypassPermissions"`, `"skipDangerousModePermissionPrompt":true`}, []string{"--permission-mode"}},
 		{&CodexDriver{Binary: "codex"}, "", []string{`approval_mode="writes"`, "--sandbox read-only", codexApprovalPolicy}, []string{`"approve"`}},
 		{&CodexDriver{Binary: "codex"}, "yolo", []string{`approval_mode="approve"`, "--sandbox read-only", codexApprovalPolicy}, []string{`"writes"`, "--yolo"}},
-		{&AgyDriver{Binary: "agy"}, "", []string{"command(*)", "mcp(remote/read_file)"}, []string{"mcp(remote/*)"}},
-		{&AgyDriver{Binary: "agy"}, "yolo", []string{"command(*)", "mcp(remote/*)"}, nil},
+		{&AgyDriver{Binary: "agy"}, "", []string{"command(*)", "mcp(remote/read_file)"}, []string{"always-proceed"}},
+		{&AgyDriver{Binary: "agy"}, "yolo", []string{"command(*)", "read_file(*)", "write_file(*)", `"toolPermission": "always-proceed"`, `"artifactReviewPolicy": "always-proceed"`}, nil},
 	} {
 		root := t.TempDir()
 		shadow, home := filepath.Join(root, "shadow"), filepath.Join(root, "home")

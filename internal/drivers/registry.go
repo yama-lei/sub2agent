@@ -548,8 +548,14 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"statusLine":              map[string]any{"enabled": false},
 		"permissions": map[string]any{
 			"deny":  []string{"command(*)", "read_file(*)", "write_file(*)"},
-			"allow": agyAllowedTools(in.PermissionMode),
+			"allow": agyAllowedTools(),
 		},
+	}
+	if in.PermissionMode == yolo {
+		// Neither MCP and web requests nor a written plan wait for the user.
+		// The deny rules above and the guard hook still hold.
+		settingsCfg["toolPermission"] = "always-proceed"
+		settingsCfg["artifactReviewPolicy"] = "always-proceed"
 	}
 	bin := d.Binary
 	if bin == "" {
@@ -717,12 +723,8 @@ func inlineTOMLArray(list []string) string {
 // execute on the harness. Anchored, so mcp_remote_read_file is not matched.
 const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|edit_file)$"
 
-// agyAllowedTools lets agy run the read-only remote tools without asking, or
-// all of them.
-func agyAllowedTools(mode string) []string {
-	if mode == yolo {
-		return []string{"mcp(remote/*)"}
-	}
+// agyAllowedTools lets agy run the read-only remote tools without asking.
+func agyAllowedTools() []string {
 	var out []string
 	for _, n := range unasked {
 		out = append(out, "mcp(remote/"+n+")")
