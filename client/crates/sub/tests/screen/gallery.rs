@@ -178,3 +178,42 @@ fn questions() {
         look(&app, "9-done");
     }
 }
+
+#[test]
+fn agy_questions_and_checklist() {
+    for width in WIDTHS {
+        let mut setup = Setup::new(fixture("gallery-agy"));
+        (setup.columns, setup.rows) = (width, 36);
+        let mut app = setup.start();
+        let look = |app: &App, step: &str| save(app, &format!("agy-{width}-{step}"));
+        app.send("go");
+        app.question("1. Go (Recommended)");
+        assert!(!app.text().contains("Optional free-form"), "{}", app.text());
+        look(&app, "1-one");
+        app.keys("2");
+        app.question("1. ☐ Linux");
+        app.keys("1");
+        app.see("☒ Linux");
+        // Words go to the answer of one's own without choosing it first.
+        app.keys("手机");
+        app.see("☒ 手机");
+        look(&app, "2-own");
+        app.keys("\r\r");
+        app.see("Submit these answers");
+        look(&app, "3-review");
+        app.keys("1");
+        app.see("└ ● Look at");
+        app.see("> Linux, 手机");
+        look(&app, "4-working");
+        app.see("● 把潮池的深度");
+        app.see("1/4 steps");
+        look(&app, "5-next");
+        app.see("That was all of agy.");
+        app.gone("└ ");
+        app.see("2/4 done · 1 skipped");
+        look(&app, "6-done");
+        for hidden in ["update_steps", "ask_question", "in_progress", "(no answer)"] {
+            assert!(!app.text().contains(hidden), "{hidden}: {}", app.text());
+        }
+    }
+}

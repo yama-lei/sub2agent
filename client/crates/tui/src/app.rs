@@ -190,8 +190,9 @@ pub struct App {
     /// Text for the clipboard, sent before the next frame.
     pub copy: Option<String>,
     pub reading: Option<Reading>,
-    /// The checklist above the composer (Ctrl+T).
-    pub show_plan: bool,
+    /// The checklist by the composer, once Ctrl+T said otherwise than
+    /// [`App::auto_plan`].
+    show_plan: Option<bool>,
     /// What `/theme` chose, and what is drawn: `NO_COLOR` may differ.
     pub chosen_look: Look,
     pub look: Look,
@@ -290,7 +291,7 @@ impl App {
             screen: Buffer::empty(Rect::ZERO),
             copy: None,
             reading: None,
-            show_plan: false,
+            show_plan: None,
             chosen_look,
             look: look::current(chosen_look),
             dirs: Vec::new(),
@@ -413,6 +414,24 @@ impl App {
             now: self.clock(now),
             cwd: self.cwd.display().to_string(),
         }
+    }
+
+    pub fn shows_plan(&self) -> bool {
+        self.show_plan.unwrap_or_else(|| self.auto_plan())
+    }
+
+    /// While the agent works on its checklist, it shows by itself.
+    fn auto_plan(&self) -> bool {
+        self.phase() != Phase::Idle
+            && self
+                .live_steps()
+                .is_some_and(|steps| steps.iter().any(|step| !step.over()))
+    }
+
+    /// The checklist of the running turn.
+    pub fn live_steps(&self) -> Option<&[sub_core::Step]> {
+        let steps = self.session.as_ref()?.steps()?;
+        (self.phase() != Phase::Idle && !steps.is_empty()).then_some(steps)
     }
 
     pub fn spinner_frame(&self, now: Instant) -> usize {
@@ -1199,7 +1218,8 @@ impl App {
             KeyCode::BackTab => self.cycle_mode(now),
             KeyCode::Char('o') if key.modifiers == KeyModifiers::CONTROL => self.start_reading(),
             KeyCode::Char('t') if key.modifiers == KeyModifiers::CONTROL => {
-                self.show_plan = !self.show_plan;
+                let show = !self.shows_plan();
+                self.show_plan = (show != self.auto_plan()).then_some(show);
             }
             KeyCode::Char('?') if empty && !self.composer.shell => self.help = true,
             KeyCode::End if empty => self.transcript.follow(),

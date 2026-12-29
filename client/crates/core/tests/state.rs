@@ -181,7 +181,7 @@ fn line(block: &Block) -> String {
             "plan: {}",
             entries
                 .iter()
-                .map(|entry| entry.content.as_str())
+                .map(|entry| entry.text.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

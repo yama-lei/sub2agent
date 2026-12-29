@@ -16,6 +16,8 @@ use crate::choices::one_line;
 use crate::modes::{Modes, option_name};
 use crate::{editor, logos, menu, theme};
 
+/// The status of an agent that is at work.
+const WORKING: &str = "Working…";
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠴", "⠦", "⠧", "⠇"];
 const QUEUE_ROWS: usize = 3;
 const MENU_ROWS: u16 = 8;
@@ -50,8 +52,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>, now: Instant) {
             draw_menu(app, frame, &mut rest);
         }
         draw_queue(app, frame, &mut rest);
-        draw_plan(app, frame, &mut rest);
-        draw_status(app, frame, &mut rest, now);
+        let plan = draw_plan(app, frame, &mut rest);
+        draw_status(app, frame, &mut rest, now, plan);
     }
     let header = header(app, rest.width);
     app.transcript.scene = app.scene(now);
@@ -99,43 +101,40 @@ fn draw_reading(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) {
     put(frame, area, &[Line::styled(cut(&text, area.width), style)]);
 }
 
-/// The newest checklist of the agent, while Ctrl+T shows it.
-fn draw_plan(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) {
-    if rest.height < 8 {
-        return;
+/// The agent's checklist: under the status line while it works, or the last
+/// one if Ctrl+T asks for it. True if it hangs from the status line.
+fn draw_plan(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) -> bool {
+    if rest.height < 8 || !app.shows_plan() {
+        return false;
     }
-    let found = app
-        .blocks()
-        .iter()
-        .rev()
-        .find_map(|block| match &block.kind {
-            sub_core::BlockKind::Plan(entries) => Some((block.id, entries)),
+    let live = app.live_steps();
+    let last = || {
+        let mut blocks = app.blocks().iter().rev();
+        blocks.find_map(|block| match &block.kind {
+            sub_core::BlockKind::Plan(steps) => Some(steps.as_slice()),
             _ => None,
-        });
-    let plan = found.map(|(_, entries)| entries);
-    if !app.show_plan {
-        // While it works, the current step stays in sight.
-        if let Some((id, entries)) = found
-            && app.phase() == Phase::Running
-            && !app.transcript.shows(id)
-            && let Some(line) = crate::blocks::step(entries, rest.width)
-        {
-            let area = take(rest, 1);
-            put(frame, area, &[line]);
-        }
-        return;
-    }
-    let lines = match plan {
-        Some(entries) => {
-            crate::blocks::plan(entries, rest.width, Some(usize::from(rest.height / 3)))
+        })
+    };
+    let rows = usize::from(rest.height / 3);
+    let mut lines = match live.or_else(last) {
+        Some(steps) if live.is_some() => crate::blocks::live_steps(steps, rest.width, rows),
+        Some(steps) => {
+            let mut head = vec![Span::styled("◇ ", theme::ACCENT)];
+            head.extend(crate::cards::progress(steps, rest.width.saturating_sub(2)));
+            let mut lines = vec![Line::from(head)];
+            lines.extend(crate::blocks::live_steps(steps, rest.width, rows));
+            lines
         }
         None => vec![Line::styled(
             "  No checklist yet (ctrl+t hides this)",
             theme::DIM,
         )],
     };
+    // Apart from the composer, like the status line itself.
+    lines.push(Line::default());
     let area = take(rest, u16::try_from(lines.len()).unwrap_or(u16::MAX));
     put(frame, area, &lines);
+    live.is_some()
 }
 
 /// Cuts `rows` off the bottom of `rest`.
@@ -299,7 +298,7 @@ fn header_text(app: &App, width: u16, mark: &str, indent: &str) -> Vec<Line<'sta
     ]
 }
 
-fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant) {
+fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant, plan: bool) {
     let seconds = now.saturating_duration_since(app.since).as_secs();
     let time = if seconds < 60 {
         format!("{seconds}s")
@@ -367,21 +366,47 @@ fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant) 
             "Reconnecting to the server…".to_string(),
             format!("{time} · esc to interrupt"),
         ),
-        (_, Phase::Running) => ("Working…".to_string(), format!("{time} · esc to interrupt")),
+        (_, Phase::Running) => (WORKING.to_string(), format!("{time} · esc to interrupt")),
         (_, Phase::Cancelling) => ("Stopping…".to_string(), time),
         _ => return,
     };
-    let line = Line::from(vec![
-        Span::styled(
-            format!("{} {text}", SPINNER[app.spinner_frame(now) % SPINNER.len()]),
-            theme::ACCENT,
-        ),
-        Span::styled(format!(" ({note})"), theme::DIM),
-    ]);
+    let spinner = SPINNER[app.spinner_frame(now) % SPINNER.len()];
+    let mut line = status_line(spinner, app.live_steps(), &text, &note);
+    if line.width() > usize::from(rest.width) {
+        // The count says that it works; any other state must be said.
+        line = match app.live_steps() {
+            Some(steps) if text == WORKING => status_line(spinner, Some(steps), "", &note),
+            _ => status_line(spinner, None, &text, &note),
+        };
+    }
     // A blank row keeps it apart from the composer, if there is room.
-    let rows = if rest.height > 6 { 2 } else { 1 };
+    let rows = if rest.height > 6 && !plan { 2 } else { 1 };
     let area = take(rest, rows);
     put(frame, area, &[line]);
+}
+
+fn status_line(
+    spinner: &str,
+    steps: Option<&[sub_core::Step]>,
+    text: &str,
+    note: &str,
+) -> Line<'static> {
+    let mut spans = vec![Span::styled(format!("{spinner} "), theme::ACCENT)];
+    if let Some(steps) = steps {
+        let done = steps
+            .iter()
+            .filter(|step| step.state == sub_core::StepState::Done)
+            .count();
+        let count = format!("{done}/{} steps", steps.len());
+        spans.push(Span::styled(count, theme::SELECTED));
+        spans.extend(crate::cards::setbacks(steps));
+        if !text.is_empty() {
+            spans.push(Span::styled(" · ", theme::DIM));
+        }
+    }
+    spans.push(Span::styled(text.to_string(), theme::ACCENT));
+    spans.push(Span::styled(format!(" ({note})"), theme::DIM));
+    Line::from(spans)
 }
 
 fn draw_queue(app: &App, frame: &mut Frame<'_>, rest: &mut Rect) {
@@ -888,10 +913,14 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, rest: &mut Rect, now: Insta
     let window = detail_height.saturating_sub(usize::from(cropped));
     open.scroll = open.scroll.min(panel.detail.len() - window);
 
+    let what = match open.dialog {
+        crate::dialog::Dialog::Questions(_) => "Question",
+        _ => "Waiting",
+    };
     let label = if identity.is_empty() {
-        " Waiting ".to_string()
+        format!(" {what} ")
     } else {
-        format!(" Waiting · {identity} {switch_hint}")
+        format!(" {what} · {identity} {switch_hint}")
     };
     let mut lines = vec![Line::from(vec![
         Span::styled(label.clone(), theme::WARN),
