@@ -132,6 +132,7 @@ func opencodeEnv(in PrepareInput) (map[string]string, error) {
 			}},
 		},
 	}
+	nestSettings(cfg, in.UserSettings)
 	if in.Model != "" {
 		cfg["model"] = opencodeModel(in.Model)
 	}

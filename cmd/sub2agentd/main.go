@@ -210,6 +210,7 @@ func runServe(args []string) {
 		portal.PublicURL = publicURL
 		portal.Live = liveSessions{gw}
 		portal.Quota = quotaReader{gw}
+		portal.Homes = gw.Homes()
 		portal.Info = admin.SystemInfo{Version: version, StartedAt: startedAt, Listen: cfg.Listen, AdminListen: cfg.Admin.Listen,
 			Sandbox: cfg.Sandbox.Engine, Agents: gw.Agents(), Database: cfg.Database.DSN, DataDir: cfg.DataDir}
 		if downloads != nil {

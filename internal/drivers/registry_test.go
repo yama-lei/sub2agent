@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -214,9 +215,11 @@ func TestClaudeDriverSettingsCannotEnableHooks(t *testing.T) {
 		"enableAllProjectMcpServers": false,
 		"disableClaudeAiConnectors":  true,
 		"autoMemoryEnabled":          false,
+		"useAutoModeDuringPlan":      false,
+		"permissions":                map[string]any{"defaultMode": "default"},
 	}
 	for k, v := range want {
-		if got[k] != v {
+		if !reflect.DeepEqual(got[k], v) {
 			t.Errorf("--settings %s = %v, want %v", k, got[k], v)
 		}
 	}
@@ -268,7 +271,7 @@ func TestClaudeDriverKeepsWebAndSubagentTools(t *testing.T) {
 			t.Errorf("claude runs without %s", flag)
 		}
 	}
-	if !hasPair(spec.Args, "--allowedTools", strings.Join(claudeAllowedTools(), ",")) {
+	if !hasPair(spec.Args, "--allowedTools", strings.Join(claudeAllowedTools(nil), ",")) {
 		t.Errorf("read-only remote tools are not pre-approved: %q", spec.Args)
 	}
 	if spec.Env["ENABLE_CLAUDEAI_MCP_SERVERS"] != "false" || spec.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "1" {
@@ -464,5 +467,83 @@ func TestAgyACPLockdownLandsInTheAccountHome(t *testing.T) {
 	}
 	if _, err := d.Prepare(in); err == nil {
 		t.Error("unreadable settings were accepted")
+	}
+}
+
+func TestUserPermissionsAndPlanModeReachClaude(t *testing.T) {
+	for _, mode := range []proto.Mode{proto.ModePTY, proto.ModeACP} {
+		root := t.TempDir()
+		bin := filepath.Join(root, "claude")
+		if err := os.MkdirAll(filepath.Join(root, "shadow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := (&ClaudeDriver{Binary: bin}).Prepare(PrepareInput{
+			Mode: mode, ShadowDir: filepath.Join(root, "shadow"), AccountHome: filepath.Join(root, "home"), MCPCommand: []string{"shim"},
+			UserSettings: map[string]any{"autoCompactEnabled": false, "effortLevel": "low", "disableAllHooks": false},
+			SafeSettings: map[string]any{"effortLevel": "high"}, AllowTools: []string{"Bash"}, PermissionMode: "plan",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		raw, _ := os.ReadFile(filepath.Join(root, "home", ".claude", "sub2agent-settings.json"))
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if settings["autoCompactEnabled"] != false || settings["effortLevel"] != "high" || settings["disableAllHooks"] != true {
+			t.Errorf("settings = %s", raw)
+		}
+		if !strings.Contains(string(raw), `"defaultMode": "plan"`) {
+			t.Errorf("no plan mode in %s", raw)
+		}
+		own, _ := os.ReadFile(filepath.Join(root, "home", ".claude", "settings.json"))
+		if !strings.Contains(string(own), "plan") {
+			t.Errorf("the ACP adapter reads no plan mode: %q", own)
+		}
+		launch, _ := json.Marshal(spec)
+		if !strings.Contains(string(launch), "mcp__remote__Bash") || strings.Contains(string(launch), "mcp__remote__Edit") {
+			t.Errorf("allowed tools: %s", launch)
+		}
+	}
+}
+
+// Claude Code 2.1.283 made auto its own default in a terminal, so a session
+// whose user had said nothing, or "ask", was no longer asking.
+func TestClaudeDoesNotFallBackToItsOwnAutoMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		ask  []string
+		want string
+	}{
+		{"", nil, `{"permissions":{"defaultMode":"default"},"useAutoModeDuringPlan":false}`},
+		{"plan", nil, `{"permissions":{"defaultMode":"plan"},"useAutoModeDuringPlan":false}`},
+		{"auto", nil, `{"permissions":{"defaultMode":"auto"},"useAutoModeDuringPlan":null}`},
+		{"auto", []string{"Bash"}, `{"permissions":{"ask":["mcp__remote__Bash"],"defaultMode":"auto"},"useAutoModeDuringPlan":null}`},
+	} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "shadow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (&ClaudeDriver{Binary: "claude"}).Prepare(PrepareInput{
+			Mode: proto.ModePTY, ShadowDir: filepath.Join(root, "shadow"), AccountHome: filepath.Join(root, "home"),
+			MCPCommand: []string{"shim"}, PermissionMode: tc.mode, AskTools: tc.ask,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "home", ".claude", "sub2agent-settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := json.Marshal(map[string]any{"permissions": settings["permissions"], "useAutoModeDuringPlan": settings["useAutoModeDuringPlan"]})
+		if string(got) != tc.want {
+			t.Errorf("mode %q: got %s, want %s", tc.mode, got, tc.want)
+		}
 	}
 }

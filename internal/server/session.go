@@ -31,6 +31,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/sandbox"
 	"github.com/yama-lei/sub2agent/internal/shim"
 	"github.com/yama-lei/sub2agent/internal/usage"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 const maxStageBytes = 25 << 20
@@ -39,6 +40,7 @@ const maxStageBytes = 25 << 20
 type Gateway struct {
 	cfg      config.ServerConfig
 	cp       controlplane.Provider
+	homes    *userhome.Store // nil without a data_dir
 	selfExe  string
 	upgrader websocket.Upgrader
 
@@ -115,8 +117,15 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 	if err != nil {
 		return nil, err
 	}
+	var homes *userhome.Store
+	if cfg.DataDir != "" {
+		if homes, err = userhome.Open(cfg.DataDir); err != nil {
+			return nil, fmt.Errorf("user homes: %w", err)
+		}
+	}
 	exe, _ := os.Executable()
 	return &Gateway{
+		homes:      homes,
 		cfg:        cfg,
 		cp:         cp,
 		quotaEvery: quotaEvery,
@@ -491,6 +500,7 @@ func writeErrAndClose(conn *websocket.Conn, code, msg string) {
 
 // Session owns one running sandboxed CLI PTY and its Reverse-MCP bridge.
 type Session struct {
+	user        *userhome.Profile // the user's own settings and skills
 	id          string
 	userID      string
 	agent       string
@@ -597,6 +607,11 @@ func (g *Gateway) startSession(
 	if hello.Mode == proto.ModeACP && drivers.IsNativeACP(hello.Agent) {
 		s.native = &nativeControl{pending: map[string]shim.Call{}}
 	}
+	var err error
+	if s.user, err = g.userProfile(userID, hello, s.native != nil); err != nil {
+		cancel()
+		return nil, err
+	}
 	seedDir := lease.ConfigDir
 	if s.native != nil {
 		// Neither adapter may inherit packages, credentials from other providers,
@@ -640,6 +655,7 @@ func (g *Gateway) startSession(
 	ts.meter = s.meter
 	ts.mu.Unlock()
 
+	initialTools = s.user.Offer(initialTools)
 	br, err := shim.NewBridge(initialTools, s.onMCPCall, s.onMCPDrop, s.onClipReq)
 	if err != nil {
 		cancel()
@@ -647,7 +663,7 @@ func (g *Gateway) startSession(
 	}
 	s.bridge = br
 
-	shimBinDir, err := sandbox.PrepareShadow(shadowDir, view.Path(shadowDir), hello.Cwd, hello.Agent, g.selfExe, br.ClipFile(), syncBundle)
+	shimBinDir, err := sandbox.PrepareShadow(shadowDir, view.Path(shadowDir), hello.Cwd, hello.Agent, g.selfExe, br.ClipFile(), syncBundle, s.user)
 	if err != nil {
 		br.Close()
 		cancel()
@@ -690,16 +706,20 @@ func (g *Gateway) startSession(
 		safeSettings = syncBundle.SafeSettings
 	}
 	spec, err := drv.Prepare(drivers.PrepareInput{
-		ShadowDir:    shadowDir,
-		ShadowView:   view.Path(shadowDir),
-		AccountHome:  accountHome,
-		MCPCommand:   append([]string{g.selfExe}, br.MCPArgs()...),
-		RemoteTools:  mcpToolNames(initialTools),
-		Model:        hello.Model,
-		ResumeID:     hello.ResumeID,
-		Mode:         hello.Mode,
-		SafeSettings: safeSettings,
-		IsRoot:       os.Geteuid() == 0,
+		ShadowDir:      shadowDir,
+		ShadowView:     view.Path(shadowDir),
+		AccountHome:    accountHome,
+		MCPCommand:     append([]string{g.selfExe}, br.MCPArgs()...),
+		RemoteTools:    mcpToolNames(initialTools),
+		Model:          hello.Model,
+		ResumeID:       hello.ResumeID,
+		Mode:           hello.Mode,
+		SafeSettings:   safeSettings,
+		UserSettings:   s.user.Settings,
+		AllowTools:     s.user.AllowedTools(),
+		AskTools:       s.user.AskedTools(),
+		PermissionMode: s.user.Mode,
+		IsRoot:         os.Geteuid() == 0,
 	})
 	if err != nil {
 		proxyCleanup()
@@ -902,8 +922,51 @@ func (s *Session) tailTranscriptsLoop() {
 	}
 }
 
+// userProfile reads the user's home for one session. What the user wants and
+// cannot have stops the session.
+func (g *Gateway) userProfile(userID string, hello proto.HelloPayload, native bool) (*userhome.Profile, error) {
+	if g.homes == nil {
+		return &userhome.Profile{}, nil
+	}
+	home, err := g.homes.For(userID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := home.Load(hello.Agent)
+	if err != nil {
+		return nil, fmt.Errorf("your agent settings: %w", err)
+	}
+	for _, n := range p.Notes {
+		log.Printf("session of %s: user settings for %s: %s", userID, hello.Agent, n)
+	}
+	asks := native || slices.Contains([]string{"claude", "codex", "agy"}, hello.Agent)
+	if !asks && (p.Permissions.Edit == "ask" || p.Permissions.Shell == "ask") {
+		return nil, fmt.Errorf("your agent settings say to ask before file changes or commands, and %s cannot ask in a terminal: set them to allow or deny, or use another agent", hello.Agent)
+	}
+	return p, nil
+}
+
+// Homes returns the users' homes, or nil without a data_dir.
+func (g *Gateway) Homes() *userhome.Store { return g.homes }
+
 func (s *Session) onMCPCall(c shim.Call) {
-	if s.native != nil && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
+	if c.Name == userhome.SkillTool {
+		text, err := s.user.ReadSkill(c.Arguments)
+		if err != nil {
+			_ = s.bridge.Answer(mcpFailure(c.ID, err.Error()))
+			return
+		}
+		content, _ := json.Marshal([]map[string]string{{"type": "text", "text": text}})
+		_ = s.bridge.Answer(shim.Result{ID: c.ID, Content: content})
+		return
+	}
+	// The tool was not offered, but a harness may call it all the same.
+	want := s.user.Action(c.Name)
+	if want == "deny" {
+		_ = s.bridge.Answer(mcpFailure(c.ID, c.Name+" is denied by the user's settings"))
+		return
+	}
+	if s.native != nil && want != "allow" && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
 		s.askNative(c)
 		return
 	}
@@ -1224,7 +1287,7 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 			Tools []proto.MCPToolDef `json:"tools"`
 		}
 		if json.Unmarshal(env.Payload, &p) == nil {
-			_ = s.bridge.UpdateTools(p.Tools)
+			_ = s.bridge.UpdateTools(s.user.Offer(p.Tools))
 		}
 
 	case proto.FrameMCPResult:

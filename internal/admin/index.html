@@ -244,6 +244,7 @@ th.num{text-align:right}
       <a data-page="sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/></svg>Sessions</a>
       <a data-page="quota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/></svg>Quota</a>
       <a data-page="keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>API keys</a>
+      <a data-page="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Agent settings</a>
       <a data-ext="/workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 18a4 4 0 0 1-.6-7.96 6 6 0 0 1 11.7 1.5A3.25 3.25 0 0 1 17.5 18z"/></svg>Workspaces</a>
       <a data-page="guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 8h8M8 12h5"/></svg>Get started</a>
       <a data-page="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</a>
@@ -271,6 +272,7 @@ th.num{text-align:right}
       <section id="ausagePage" class="hidden"></section>
       <section id="systemPage" class="hidden" style="max-width:860px"></section>
       <section id="guidePage" class="hidden guide"></section>
+      <section id="homePage" class="hidden"><div id="homeBox" style="display:grid;gap:16px;grid-template-columns:minmax(0,1fr)"></div></section>
       <section id="keysPage" class="hidden">
         <div class="card">
           <div class="hd"><h2>API keys</h2><button class="btn pri" id="addKey">+ New key</button></div>
@@ -439,7 +441,7 @@ $("#spOut").onclick = async () => { try { await api("POST", "/logout"); } catch 
 $("#logout").onclick = async () => { try { await api("POST", "/logout"); } catch (_) {} showLogin(); };
 
 // ---------- pages ----------
-const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", quota: "Quota", keys: "API keys", guide: "Get started", account: "Profile",
+const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", quota: "Quota", keys: "API keys", home: "Agent settings", guide: "Get started", account: "Profile",
   admin: "Overview", accounts: "Accounts", users: "Users", aquota: "Account quota", asessions: "All sessions", ausage: "All usage", system: "System"};
 const ADMIN_PAGES = new Set(["admin", "accounts", "users", "aquota", "asessions", "ausage", "system"]);
 let page = "", me = null, params = {};
@@ -458,7 +460,7 @@ function go(p, opts) {
   load(p);
 }
 function load(p) {
-  return ({dashboard: loadDashboard, usage: loadUsage, sessions: loadSessions, quota: loadQuota, guide: renderGuide, keys: loadKeys, account: renderAccount,
+  return ({dashboard: loadDashboard, usage: loadUsage, sessions: loadSessions, quota: loadQuota, guide: renderGuide, keys: loadKeys, home: loadHome, account: renderAccount,
     admin: loadOverview, accounts: loadAccounts, users: loadUsers, aquota: loadAdminQuota, asessions: loadAdminSessions, ausage: loadAdminUsage, system: loadSystem})[p]();
 }
 // Pages about what is running now keep themselves fresh, unless that would
@@ -1094,6 +1096,142 @@ function renderAccount() {
       field("Current password", cur), field("New password", nw, "At least 8 characters."), field("Repeat the new password", nw2), pwBtn)),
     h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Email")), h("div", {class: "bd"},
       field("Email", email, "You sign in with it."), field("Current password", cur2), emBtn)));
+}
+
+// ---------- agent settings ----------
+const HOME_TEXTS = [["Claude Code", ".claude/CLAUDE.md"], ["Codex", ".codex/AGENTS.md"], ["pi", ".pi/agent/AGENTS.md"],
+  ["omp", ".omp/agent/AGENTS.md"], ["opencode", ".config/opencode/AGENTS.md"], ["Antigravity", ".gemini/GEMINI.md"]];
+const SKILL_ROOTS = [[".agents/skills/", "All agents"], [".claude/skills/", "Claude Code only"], [".codex/skills/", "Codex only"]];
+const PLUGIN_ROOT = ".agents/plugins/";
+let homeTab = "all";
+async function loadHome() {
+  let d;
+  try { d = await api("GET", "/home"); }
+  catch (e) { if (e.message !== "signed out") $("#homeBox").fill(h("div", {class: "note warn"}, e.message)); return; }
+  const form = d.settings.find((s) => s.agent === homeTab) || d.settings[0];
+  const tabs = h("div", {class: "tabs"}, ...d.settings.map((s) => h("button", {type: "button", class: s === form ? "on" : "",
+    onclick: () => { homeTab = s.agent; loadHome(); }}, s.agent === "all" ? "All agents" : (AGENTS[s.agent] || {label: s.agent}).label)));
+  const folders = (root) => {
+    const by = new Map();
+    for (const f of d.files) if (f.path.startsWith(root)) {
+      const dir = root + f.path.slice(root.length).split("/")[0];
+      by.set(dir, (by.get(dir) || []).concat(f));
+    }
+    return [...by];
+  };
+  const folderRow = (what, where) => ([dir, files]) => h("tr", {},
+    h("td", {class: "wrap"}, h("div", {style: "font-weight:600"}, dir.split("/").pop()), h("div", {class: "sub"}, where),
+      d.unused[dir] ? h("div", {class: "err"}, "Not used here: " + d.unused[dir].join(", ")) : null),
+    h("td", {}, files.length + (files.length === 1 ? " file" : " files")),
+    h("td", {}, h("div", {class: "acts"}, h("button", {class: "btn sm", onclick: () => homeFiles(dir, files)}, "Files"),
+      h("button", {class: "btn sm", onclick: () => homeRemove(what, dir)}, "Remove"))));
+  const skills = SKILL_ROOTS.flatMap(([root, who]) => folders(root).map(folderRow("skill", who)));
+  const plugins = folders(PLUGIN_ROOT).map(folderRow("plugin", "All agents"));
+  const table = (rows, none) => h("table", {}, h("tbody", {}, ...(rows.length ? rows : [h("tr", {}, h("td", {class: "empty"}, none))])));
+  const has = new Set(d.files.map((f) => f.path));
+  const prompts = d.files.filter((f) => /^\.claude\/(commands|agents|rules)\//.test(f.path));
+  const fileRow = (label, path) => h("tr", {}, h("td", {}, h("div", {style: "font-weight:600"}, label), h("div", {class: "sub mono"}, "~/" + path)),
+    h("td", {}, h("div", {class: "acts"}, h("button", {class: "btn sm", onclick: () => homeEdit(path, has.has(path))}, has.has(path) ? "Edit" : "Add"))));
+  $("#homeBox").fill(
+    h("div", {class: "note"}, "These are the files of your home on this server, in each agent's own format. They apply to every agent you start here, from your machine or in a workspace, from its next start. A project's own settings outrank them."),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Settings"),
+      h("button", {class: "btn sm", onclick: () => homeEdit(form.file, has.has(form.file))}, "Edit file")), h("div", {class: "bd"}, tabs, homeForm(form))),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Skills"), h("button", {class: "btn sm pri", onclick: () => homeUpload("skill")}, "Add skill")),
+      table(skills, "No global skills.")),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Plugins"), h("button", {class: "btn sm pri", onclick: () => homeUpload("plugin")}, "Add plugin")),
+      table(plugins, "No plugins.")),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Instructions")), table(HOME_TEXTS.map(([l, p]) => fileRow(l, p)))),
+    h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Claude Code commands, agents and rules"), h("button", {class: "btn sm", onclick: homeNewPrompt}, "Add file")),
+      table(prompts.map((f) => fileRow(f.path.split("/").pop(), f.path)), "None.")));
+}
+function homeForm(form) {
+  const inputs = form.fields.map((f) => {
+    const now = form.values[f.key], val = now === undefined ? "" : String(now);
+    const opts = f.type === "bool" ? [["true", "On"], ["false", "Off"]] : (f.options || []).map((o) => [o, o]);
+    if (val && opts.length && !opts.some(([v]) => v === val)) opts.push([val, val]);
+    const el = opts.length ? h("select", {class: "in"}, h("option", {value: ""}, "Default"), ...opts.map(([v, l]) => h("option", {value: v}, l))) :
+      h("input", {class: "in", type: f.type === "int" ? "number" : "text", min: f.min || 0, placeholder: "Default"});
+    el.id = "home-" + f.key; el.value = val;
+    return {f, el, val};
+  });
+  const save = h("button", {class: "btn pri", onclick: async () => {
+    const values = {};
+    for (const {f, el, val} of inputs) {
+      const v = el.value.trim();
+      if (v !== val) values[f.key] = v === "" ? null : f.type === "bool" ? v === "true" : f.type === "int" ? Number(v) : v;
+    }
+    try { await api("PATCH", "/home/settings", {agent: form.agent, values}); toast("Saved"); loadHome(); } catch (e) { fail(e); }
+  }}, "Save");
+  return h("div", {},
+    form.error ? h("div", {class: "note warn"}, form.error + ". Agents do not start until this is fixed.") : null,
+    form.notes.length ? h("div", {class: "note"}, "In the file, but not used here:", h("ul", {style: "margin:6px 0 0"}, ...form.notes.map((n) => h("li", {}, n)))) : null,
+    form.agent === "all" ? h("p", {class: "sub"}, "An agent's own setting outranks these, but deny always holds.") : null,
+    h("div", {class: "row"}, ...inputs.map(({f, el}) => h("div", {class: "field"}, h("label", {for: el.id}, f.label), el, f.hint ? h("div", {class: "hint"}, f.hint) : null))), save);
+}
+async function homeEdit(path, exists) {
+  let content = "";
+  if (exists) { try { content = (await api("GET", "/home/file?path=" + encodeURIComponent(path))).content; } catch (e) { return fail(e); } }
+  const text = h("textarea", {class: "in", spellcheck: "false", style: "min-height:340px", "aria-label": path});
+  text.value = content;
+  const done = (m) => { closeModal(); toast(m); loadHome(); };
+  openModal("~/" + path, text, [
+    exists ? h("button", {class: "btn", style: "color:var(--bad);margin-right:auto", onclick: () => homeRemove("file", path)}, "Delete") : null,
+    h("button", {class: "btn", onclick: closeModal}, "Cancel"),
+    h("button", {class: "btn pri", onclick: async () => {
+      try { const r = await api("PUT", "/home/file", {path, content: text.value}); done(r.notes.length ? "Saved. Not used here: " + r.notes.length : "Saved"); } catch (e) { fail(e); }
+    }}, "Save")].filter(Boolean));
+  $("#mBox").classList.add("wide");
+  text.focus();
+}
+function homeNewPrompt() {
+  const kind = h("select", {class: "in"}, ...["commands", "agents", "rules"].map((k) => h("option", {value: k}, k)));
+  const name = h("input", {class: "in", placeholder: "review", maxlength: 64});
+  openModal("Add file", h("div", {}, h("div", {class: "field"}, h("label", {}, "Kind"), kind), h("div", {class: "field"}, h("label", {}, "Name"), name)),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), h("button", {class: "btn pri", onclick: () => {
+      const n = name.value.trim().replace(/\.md$/, "");
+      if (!n) return name.focus();
+      closeModal(); homeEdit(".claude/" + kind.value + "/" + n + ".md", false);
+    }}, "Next")]);
+}
+function homeFiles(dir, files) {
+  openModal(dir.split("/").pop(), h("table", {}, h("tbody", {}, ...files.map((f) => h("tr", {}, h("td", {class: "mono wrap"}, f.path.slice(dir.length + 1)),
+    h("td", {}, h("div", {class: "acts"}, h("button", {class: "btn sm", onclick: () => homeEdit(f.path, true)}, "Edit"))))))),
+    [h("button", {class: "btn pri", onclick: closeModal}, "Done")]);
+}
+function homeRemove(what, path) {
+  openModal("Remove " + what, h("div", {}, "Remove ", h("b", {class: "mono"}, "~/" + path), "? This cannot be undone."),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), h("button", {class: "btn pri", style: "background:var(--bad)", onclick: async () => {
+      try { await api("DELETE", "/home/file?path=" + encodeURIComponent(path)); closeModal(); toast("Removed"); loadHome(); } catch (e) { fail(e); }
+    }}, "Remove")]);
+}
+function homeUpload(what) {
+  const pick = h("input", {class: "in", type: "file", multiple: true, webkitdirectory: true});
+  const name = h("input", {class: "in", maxlength: 64});
+  const root = h("select", {class: "in"}, ...SKILL_ROOTS.map(([r, l]) => h("option", {value: r}, l)));
+  pick.onchange = () => { if (pick.files.length && !name.value) name.value = pick.files[0].webkitRelativePath.split("/")[0]; };
+  const add = h("button", {class: "btn pri", onclick: async () => {
+    if (!pick.files.length || !name.value.trim()) return toast("Choose a folder and a name", true);
+    add.disabled = true;
+    try {
+      const files = {};
+      for (const f of pick.files) {
+        const rel = f.webkitRelativePath.split("/").slice(1);
+        if (rel.some((s) => s === ".git" || s === "node_modules" || s === ".DS_Store")) continue;
+        files[rel.join("/")] = await new Promise((ok, no) => {
+          const r = new FileReader(); r.onerror = () => no(r.error); r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.readAsDataURL(f);
+        });
+        if (!f.size) files[rel.join("/")] = "";
+      }
+      await api("POST", "/home/import", {dir: (what === "plugin" ? PLUGIN_ROOT : root.value) + name.value.trim(), files});
+      closeModal(); toast("Added"); loadHome();
+    } catch (e) { fail(e); } finally { add.disabled = false; }
+  }}, "Add");
+  openModal("Add " + what, h("div", {},
+    h("div", {class: "field"}, h("label", {}, "Folder"), pick, h("div", {class: "hint"}, what === "skill" ? "A folder with a SKILL.md in it. .git and node_modules are left out." :
+      "Skills in it go to every agent; commands and agents to Claude Code. Hooks, MCP servers and programs are not run here.")),
+    h("div", {class: "field"}, h("label", {}, "Name"), name, h("div", {class: "hint"}, "One of the same name is replaced.")),
+    what === "skill" ? h("div", {class: "field"}, h("label", {}, "For"), root) : null),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), add]);
 }
 
 // ---------- keys ----------

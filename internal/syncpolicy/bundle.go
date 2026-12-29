@@ -93,7 +93,7 @@ func SanitizeBundle(agent string, in *proto.SyncBundlePayload) (*proto.SyncBundl
 			seen[dir] = true
 			var files []string
 			for _, f := range sk.Files {
-				if c, ok := cleanRel(f); ok && len(files) < MaxSkillFilesListed {
+				if c, ok := CleanRel(f); ok && len(files) < MaxSkillFilesListed {
 					files = append(files, c)
 				}
 			}

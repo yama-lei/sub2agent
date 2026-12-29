@@ -50,8 +50,19 @@ type PrepareInput struct {
 	ResumeID     string
 	Mode         proto.Mode
 	SafeSettings map[string]any // allowlisted project-level behavioral settings
-	ExtraArgs    []string
-	IsRoot       bool
+	// UserSettings are the user's own settings by dotted key, checked by
+	// package userhome. Project settings outrank them.
+	UserSettings map[string]any
+	// AllowTools names the remote tools the harness runs without asking,
+	// besides RemoteReadOnlyTools.
+	AllowTools []string
+	// AskTools names the remote tools Claude Code asks about even in auto mode.
+	AskTools []string
+	// PermissionMode is the mode Claude Code starts in: "plan", "auto", or
+	// "" for the one that asks.
+	PermissionMode string
+	ExtraArgs      []string
+	IsRoot         bool
 }
 
 func (in PrepareInput) shadowView() string {

@@ -26,6 +26,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/shim"
 	"github.com/yama-lei/sub2agent/internal/syncpolicy"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 // etcAllowlist is what a vendor CLI needs from /etc: name resolution, TLS
@@ -121,8 +122,9 @@ func CheckEngine(cfg config.SandboxConfig) error {
 
 // PrepareShadow populates shadowDir with synced project instructions, skills
 // (SKILL.md + remote sibling notes), workflow files, and _xclip-shim wrappers.
-// shownDir is where the CLI sees the shadow (its sandbox view path).
-func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile string, bundle *proto.SyncBundlePayload) (shimBinDir string, err error) {
+// shownDir is where the CLI sees the shadow (its sandbox view path). user is
+// what the user's own home adds; the project's files win over it. It may be nil.
+func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile string, bundle *proto.SyncBundlePayload, user *userhome.Profile) (shimBinDir string, err error) {
 	if err := os.MkdirAll(shadowDir, 0o700); err != nil {
 		return "", err
 	}
@@ -159,6 +161,11 @@ func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile strin
 	for _, d := range dropped {
 		log.Printf("sync: dropped %s", d)
 	}
+	if user != nil {
+		if err := writeUserFiles(shadowDir, agent, &md, bundle, user); err != nil {
+			return "", err
+		}
+	}
 	if bundle != nil {
 		if bundle.GitStatus != "" {
 			fmt.Fprintf(&md, "\n## Local Git Status\n```\n%s\n```\n", bundle.GitStatus)
@@ -194,6 +201,55 @@ func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile strin
 		}
 	}
 	return shimBinDir, nil
+}
+
+// writeUserFiles adds the user's instructions, prompt files and skills. The
+// rest of a skill's files are in the user's home on the server, which only
+// userhome.SkillTool reads.
+func writeUserFiles(shadowDir, agent string, md *strings.Builder, bundle *proto.SyncBundlePayload, user *userhome.Profile) error {
+	if user.Instructions != nil {
+		fmt.Fprintf(md, "\n## User Instructions (~/%s)\n\n%s\n", user.Instructions.RelPath, user.Instructions.Content)
+	}
+	for _, f := range user.Files {
+		if err := writeShadowFile(shadowDir, f.RelPath, f.Content); err != nil {
+			return err
+		}
+	}
+	root := ".agents/skills/"
+	if agent == "claude" {
+		root = ".claude/skills/"
+	}
+	project := map[string]bool{}
+	if bundle != nil {
+		for _, sk := range bundle.Skills {
+			// Claude Code reads no skills but those below .claude.
+			if agent != "claude" || strings.HasPrefix(sk.Dir, root) {
+				project[path.Base(sk.Dir)] = true
+			}
+		}
+	}
+	var listed strings.Builder
+	for _, sk := range user.Skills {
+		if project[sk.Name] {
+			continue
+		}
+		note := fmt.Sprintf("> A global skill of the user. Its files are on no disk you can reach: read them with the `%s` tool of the `remote`\n"+
+			"> server (skill %q, path relative to the skill). To run a script, write its text to the project's machine first.\n> %s",
+			userhome.SkillTool, sk.Name, strings.Join(sk.Files, "  "))
+		rel := root + sk.Name + "/SKILL.md"
+		if err := writeShadowFile(shadowDir, rel, syncpolicy.SanitizePromptFile(rel, insertAfterFrontmatter(sk.MD, note))); err != nil {
+			return err
+		}
+		if frontmatterValue(sk.MD, "disable-model-invocation") != "true" {
+			fmt.Fprintf(&listed, "- %s: %s\n", sk.Name, frontmatterValue(sk.MD, "description"))
+		}
+	}
+	// These do not tell the model about skills themselves.
+	if listed.Len() > 0 && (agent == "pi" || agent == "omp" || agent == "opencode") {
+		fmt.Fprintf(md, "\n## Global Skills\n\nInstructions for particular tasks. When a task matches one, first read it with the `remote` server's\n"+
+			"`%s` tool and follow it.\n\n%s", userhome.SkillTool, listed.String())
+	}
+	return nil
 }
 
 // skillList tells the model which skills there are and where to read them on
