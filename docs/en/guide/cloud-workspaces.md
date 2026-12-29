@@ -44,7 +44,7 @@ Choose a repository, base branch, agent and environment, and describe the task. 
 - **Diff**: all changes against the base branch. You can commit, push and open a PR.
 - **PR**: see checks and comments.
 - **Files and terminal**: browse files, and run single commands in the workspace (2 minutes at most).
-- Stopping a session, or leaving it idle, only ends the agent process. Your next message resumes the same conversation.
+- Stopping a session, or leaving it idle, only ends the agent process. Your next message resumes the same conversation. agy and opencode cannot resume in the cloud: they start a new conversation on the same files, and the session says so.
 
 ### Autofix
 

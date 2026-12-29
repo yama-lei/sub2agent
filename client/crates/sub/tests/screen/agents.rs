@@ -103,9 +103,8 @@ fn agent_switches_without_the_conversation() {
 
 #[test]
 fn agent_is_hidden_without_other_agents() {
-    // No config, and no agent program on PATH.
-    let mut setup = Setup::new(Value::Null);
-    setup.env = vec![("PATH".into(), "/usr/bin:/bin".into())];
+    // No config, and the harness keeps agent programs off PATH.
+    let setup = Setup::new(Value::Null);
     let mut app = setup.start();
     app.see("Mock Fast");
     app.keys("/");

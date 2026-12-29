@@ -466,15 +466,54 @@ fn settings(master: &dyn MasterPty) -> String {
     format!("{:?}", master.get_termios().expect("termios"))
 }
 
-/// The tests' PATH without the folders that hold an agent program.
+const AGENT_PROGRAMS: [&str; 8] = [
+    "claude",
+    "claude-agent-acp",
+    "codex",
+    "agy",
+    "opencode",
+    "pi",
+    "pi-acp",
+    "omp",
+];
+
+/// The tests' PATH without agent programs. A folder that holds one, which may
+/// be /usr/bin, is replaced by links to everything else in it.
 pub fn path_without_agents() -> std::ffi::OsString {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let kept = std::env::split_paths(&path).filter(|dir| {
-        ["claude", "claude-agent-acp", "codex", "agy"]
-            .iter()
-            .all(|agent| !dir.join(agent).exists())
-    });
-    std::env::join_paths(kept).expect("PATH")
+    static PATH: OnceLock<std::ffi::OsString> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let kept = std::env::split_paths(&path).map(|dir| {
+            if AGENT_PROGRAMS.iter().any(|agent| dir.join(agent).exists()) {
+                without_agents(&dir)
+            } else {
+                dir
+            }
+        });
+        std::env::join_paths(kept).expect("PATH")
+    })
+    .clone()
+}
+
+/// Kept in the build folder and only ever added to, so that test runs can
+/// share it.
+fn without_agents(dir: &Path) -> PathBuf {
+    let name = dir.to_string_lossy().replace('/', "+");
+    let links = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("without-agents")
+        .join(name);
+    std::fs::create_dir_all(&links).expect("links");
+    for entry in std::fs::read_dir(dir).expect("PATH folder").flatten() {
+        let name = entry.file_name();
+        if AGENT_PROGRAMS.iter().any(|agent| name == *agent) {
+            continue;
+        }
+        match std::os::unix::fs::symlink(entry.path(), links.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => panic!("link: {e}"),
+            _ => {}
+        }
+    }
+    links
 }
 
 pub fn signal(name: &str, pid: u32) {
