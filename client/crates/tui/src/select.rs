@@ -151,22 +151,10 @@ impl Selection {
         for y in start.y..=end.y.min(area.bottom().saturating_sub(1)) {
             let from = if y == start.y { start.x } else { area.x };
             let to = if y == end.y { end.x } else { area.right() - 1 };
-            // The frame of a card is not part of what is in it.
-            let ends = (area.x, area.right() - 1);
-            let edge = |x: u16| screen[(x, y)].symbol();
-            let several = start.y != end.y;
-            match (edge(ends.0), edge(ends.1)) {
-                ("└", "┘") if several => {}
-                ("│", "│") if area.width > 4 => {
-                    let (from, to) = (from.max(ends.0 + 2), to.min(ends.1 - 2));
-                    lines.push(if from <= to {
-                        row(screen, y, from, to)
-                    } else {
-                        String::new()
-                    });
-                }
-                _ => lines.push(row(screen, y, from, to)),
-            }
+            // The rail beside a tool call is not part of what is in it.
+            let rail = screen[(area.x, y)].symbol() == "│";
+            let from = if rail { from.max(area.x + 2) } else { from };
+            lines.push(row(screen, y, from, to));
         }
         lines.join("\n")
     }
@@ -250,12 +238,11 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_leaves_out_the_frames_of_cards() {
+    fn a_selection_leaves_out_the_rail_of_a_call() {
         let buf = screen(&[
-            "┌ ok Run ls ┐",
-            "│ a.rs      │",
-            "│ b │ c     │",
-            "└───────────┘",
+            "x $ ls      ",
+            "│ a.rs      ",
+            "│ b │ c     ",
             "text         ",
         ]);
         let mut selection = Selection::default();
