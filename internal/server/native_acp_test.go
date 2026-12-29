@@ -43,6 +43,44 @@ func TestNativeToolRequiresOnePermissionPerWrite(t *testing.T) {
 	}
 }
 
+// TestNativeSkillCommandsReachPiAndOmp pins skills that pi and omp could not
+// run: their commands were neither shown nor accepted.
+func TestNativeSkillCommandsReachPiAndOmp(t *testing.T) {
+	session := func(agent string) *Session {
+		return &Session{agent: agent, spool: NewSpool(0), native: &nativeControl{session: "s", pending: map[string]shim.Call{}}}
+	}
+	prompt := func(agent string, parts ...string) bool {
+		var content []map[string]string
+		for _, p := range parts {
+			content = append(content, map[string]string{"type": "text", "text": p})
+		}
+		return session(agent).nativeInput(acp.Encode(acp.Request(json.RawMessage("2"), "session/prompt", map[string]any{"sessionId": "s", "prompt": content})))
+	}
+	for agent, skills := range map[string]bool{"pi": true, "omp": true, "opencode": false} {
+		for _, line := range [][]string{{"/skill:review"}, {"/skill:review the \"diff\"\nin main"}, {"/skill:agents/review"}, {"/skill:review", " now"}} {
+			if prompt(agent, line...) != skills {
+				t.Errorf("%s: %q accepted: %v", agent, line, !skills)
+			}
+		}
+		if !prompt(agent, "/compact") {
+			t.Errorf("%s: /compact refused", agent)
+		}
+		for _, bad := range [][]string{{"/skill:"}, {"/skill: review"}, {"/skills"}, {"/skill review"}, {"/", "skill:x"}, {"/mcp"}, {"/skill:a", "/mcp"}, {"hi", "/login"}} {
+			if prompt(agent, bad...) {
+				t.Errorf("%s: %q accepted", agent, bad)
+			}
+		}
+		out := string(session(agent).nativeOutput([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"available_commands_update","availableCommands":[
+			{"name":"compact","description":"x"},{"name":"login","description":"x"},{"name":"skill:","description":"x"},
+			{"name":"skill:review","description":"Reviews","input":{"hint":"optional arguments"}}]}}}`)))
+		for want, has := range map[string]bool{`"compact"`: true, `"skill:review"`: skills, `"Reviews"`: skills, `"optional arguments"`: skills, `"login"`: false, `"skill:"`: false} {
+			if strings.Contains(out, want) != has {
+				t.Errorf("%s: %s offered: %v, want %v in %s", agent, want, !has, has, out)
+			}
+		}
+	}
+}
+
 func TestNativeHistoryMountUsesSessionIDAndDate(t *testing.T) {
 	const id = "deadbeef-cafe-4abc-8fff-123456789012"
 	for _, agent := range []string{"codex", "pi", "omp"} {

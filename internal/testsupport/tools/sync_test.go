@@ -114,3 +114,39 @@ func TestSyncSendsOnlyWhatTheServerAccepts(t *testing.T) {
 }
 
 func nothingDenied(string) bool { return false }
+
+// TestSyncSendsSkillsLinkedInsideProject pins skills that went missing: one
+// shared between agents by a link (.claude/skills/x -> ../../.agents/skills/x)
+// was left out without a word.
+func TestSyncSendsSkillsLinkedInsideProject(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "proj")
+	put(t, filepath.Join(ws, ".agents", "skills", "shared", "SKILL.md"), "shared body")
+	put(t, filepath.Join(ws, ".agents", "skills", "shared", "run.sh"), "x")
+	put(t, filepath.Join(root, "outside", "SKILL.md"), syncSecret)
+	skills := filepath.Join(ws, ".claude", "skills")
+	if err := os.MkdirAll(skills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, to := range map[string]string{
+		"shared":  "../../.agents/skills/shared",
+		"outside": filepath.Join(root, "outside"),
+		"gone":    "../../nowhere",
+	} {
+		if err := os.Symlink(to, filepath.Join(skills, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := CollectProjectSync(ws, "claude", config.ProjectConfig{SyncSkills: true}, nothingDenied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range b.Skills {
+		got = append(got, s.Dir+" "+s.SkillMD+" "+strings.Join(s.Files, ","))
+	}
+	want := ".agents/skills/shared shared body SKILL.md,run.sh|.claude/skills/shared shared body SKILL.md,run.sh"
+	if strings.Join(got, "|") != want {
+		t.Errorf("synced %q, want %q", got, want)
+	}
+}

@@ -55,6 +55,13 @@ func nativeCommands(agent string) []commandInfo {
 	}
 }
 
+// isSkillCommand reports whether a command's name is that of a skill in pi or
+// omp. Which skill is not checked: they hold only the ones synced from the
+// tenant's project, and add what follows the name to its text as it is.
+func isSkillCommand(agent, name string) bool {
+	return (agent == "pi" || agent == "omp") && strings.HasPrefix(name, "skill:") && name != "skill:"
+}
+
 // commandLine trims what any agent may trim before it looks for a command.
 func commandLine(text string) string {
 	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
@@ -67,6 +74,9 @@ func commandAllowed(agent, line string) bool {
 	name, args := strings.TrimPrefix(line, "/"), ""
 	if i := strings.IndexFunc(name, unicode.IsSpace); i >= 0 {
 		name, args = name[:i], name[i:]
+	}
+	if isSkillCommand(agent, name) {
+		return true
 	}
 	known := slices.ContainsFunc(nativeCommands(agent), func(c commandInfo) bool {
 		return c.Name == name && (args == "" || c.Input != nil)
@@ -223,7 +233,7 @@ func (s *Session) nativeOutput(raw []byte) []byte {
 			SessionID string
 			Update    struct {
 				SessionUpdate     string
-				AvailableCommands []struct{ Name string }
+				AvailableCommands []commandInfo
 			}
 		}
 		if json.Unmarshal(m.Params, &p) != nil {
@@ -239,6 +249,11 @@ func (s *Session) nativeOutput(raw []byte) []byte {
 				}
 				if listed {
 					commands = append(commands, c)
+				}
+			}
+			for _, cmd := range p.Update.AvailableCommands {
+				if isSkillCommand(s.agent, cmd.Name) {
+					commands = append(commands, cmd)
 				}
 			}
 			return acp.Encode(acp.Notification("session/update", map[string]any{"sessionId": p.SessionID, "update": map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": commands}}))

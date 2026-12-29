@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -170,6 +171,9 @@ func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile strin
 				return "", err
 			}
 		}
+		if agent == "pi" || agent == "omp" {
+			md.WriteString(skillList(localCwd, bundle.Skills))
+		}
 		for _, sk := range bundle.Skills {
 			note := fmt.Sprintf("> Local skill files at %s/%s/ (access via mcp__remote__* tools):\n> %s",
 				strings.TrimRight(localCwd, "/"), sk.Dir, strings.Join(sk.Files, "  "))
@@ -191,6 +195,74 @@ func PrepareShadow(shadowDir, shownDir, localCwd, agent, selfExe, clipFile strin
 	}
 	return shimBinDir, nil
 }
+
+// skillList tells the model which skills there are and where to read them on
+// the user's machine. pi and omp do so themselves only when their own file
+// tools are on, and here those are off. Skills only the user may start are
+// left out.
+func skillList(localCwd string, skills []proto.SyncSkill) string {
+	var b strings.Builder
+	seen := map[string]bool{}
+	for _, sk := range skills {
+		name := frontmatterValue(sk.SkillMD, "name")
+		if name == "" {
+			name = path.Base(sk.Dir)
+		}
+		if seen[name] {
+			continue // the same skill under another agent's folder
+		}
+		seen[name] = true
+		if frontmatterValue(sk.SkillMD, "disable-model-invocation") == "true" {
+			continue
+		}
+		if d := frontmatterValue(sk.SkillMD, "description"); d != "" {
+			name += ": " + d
+		}
+		fmt.Fprintf(&b, "- %s (%s/%s/SKILL.md)\n", name, strings.TrimRight(localCwd, "/"), sk.Dir)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\n## Project Skills\n\n" +
+		"Instructions for particular tasks. When a task matches one, first read its file with the `remote` server's\n" +
+		"file reading tool and follow it. Paths in it are relative to its folder.\n\n" + b.String()
+}
+
+// frontmatterValue returns a top-level text value of a leading `---` block on
+// one line, or "". It knows plain, quoted and block scalars, which is what
+// skills use; the result is only shown to the model.
+func frontmatterValue(md, key string) string {
+	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
+	if strings.TrimSpace(lines[0]) != "---" {
+		return ""
+	}
+	var words []string
+	found := false
+	for _, ln := range lines[1:] {
+		if strings.TrimSpace(ln) == "---" || (found && ln != "" && !strings.ContainsAny(ln[:1], " \t")) {
+			break
+		}
+		if found {
+			words = append(words, strings.Fields(ln)...)
+		} else if v, ok := strings.CutPrefix(ln, key+":"); ok {
+			found = true
+			if v = strings.TrimSpace(v); !strings.HasPrefix(v, "|") && !strings.HasPrefix(v, ">") {
+				words = strings.Fields(v)
+			}
+		}
+	}
+	v := strings.Join(words, " ")
+	if len(v) > 1 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		v = v[1 : len(v)-1]
+	}
+	if r := []rune(v); len(r) > maxSkillDescription {
+		v = string(r[:maxSkillDescription])
+	}
+	return v
+}
+
+// maxSkillDescription is the limit of the Agent Skills specification.
+const maxSkillDescription = 1024
 
 // writeShadowFile writes one sanitized workflow file below shadowDir. The
 // path was allowlisted by syncpolicy; containment is checked again here, and

@@ -207,6 +207,58 @@ fn test_sync_skips_symlinked_secrets() {
     assert_eq!(b.skills[0].dir, ".claude/skills/ok");
 }
 
+/// `.claude/skills/x -> ../../.agents/skills/x` is how one skill is shared
+/// between agents. Such skills were left out without a word.
+#[cfg(unix)]
+#[test]
+fn test_sync_sends_skills_linked_inside_the_project() {
+    let home = Home::new(&[
+        ("proj/.agents/skills/shared/SKILL.md", "shared body"),
+        ("proj/.agents/skills/shared/run.sh", "x"),
+        ("proj/.agents/skills/shared/private.txt", KEY),
+        ("proj/.agents/skills/hidden/SKILL.md", KEY),
+        ("outside/SKILL.md", KEY),
+    ]);
+    home.link("proj/.claude/skills/shared", "../../.agents/skills/shared");
+    home.link("proj/.claude/skills/hidden", "../../.agents/skills/hidden");
+    home.link("proj/.claude/skills/outside", home.path.join("outside"));
+    home.link("proj/.claude/skills/gone", "../../nowhere");
+    let rt = home.with(Policy {
+        shell: Shell::Deny,
+        deny_paths: vec![
+            ".agents/skills/shared/private.txt".into(),
+            ".agents/skills/hidden".into(),
+        ],
+        add_dirs: vec![],
+    });
+    let b = collect_project_sync(rt.gate(), "claude", EVERYTHING).unwrap();
+    assert!(!serde_json::to_string(&b).unwrap().contains(KEY), "{b:?}");
+    let dirs: Vec<_> = b.skills.iter().map(|s| s.dir.as_str()).collect();
+    assert_eq!(dirs, [".agents/skills/shared", ".claude/skills/shared"]);
+    for s in &b.skills {
+        assert_eq!(s.skill_md, "shared body");
+        assert_eq!(s.files, ["SKILL.md", "run.sh"], "{}", s.dir);
+    }
+}
+
+/// Links must not use up the limit and push out the skills they point at.
+#[cfg(unix)]
+#[test]
+fn test_sync_linked_skills_do_not_displace_real_ones() {
+    let home = Home::new(&[]);
+    for i in 0..40 {
+        home.put(&format!("proj/.agents/skills/s{i:02}/SKILL.md"), "body");
+        home.link(
+            &format!("proj/.claude/skills/s{i:02}"),
+            format!("../../.agents/skills/s{i:02}"),
+        );
+    }
+    let b = collect_project_sync(home.runtime(Shell::Deny).gate(), "codex", EVERYTHING).unwrap();
+    let real = |s: &&SyncSkill| s.dir.starts_with(".agents/");
+    assert_eq!(b.skills.len(), 64);
+    assert_eq!(b.skills.iter().filter(real).count(), 40);
+}
+
 #[test]
 fn test_sync_sends_only_what_the_server_accepts() {
     let home = Home::new(&[

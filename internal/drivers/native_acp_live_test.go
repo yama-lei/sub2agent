@@ -29,7 +29,7 @@ func TestNativeACPDiscovery(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			args := []string{"--unshare-all", "--die-with-parent", "--clearenv", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "bin", "--symlink", "usr/lib", "lib", "--symlink", "usr/lib64", "lib64", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", root, root, "--chdir", root, "--setenv", "PATH", "/tools:/usr/bin", "--setenv", "OPENAI_API_KEY", "sk-test-offline", "--setenv", "PI_OFFLINE", "1"}
+			args := []string{"--unshare-all", "--die-with-parent", "--clearenv", "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives", "--symlink", "usr/bin", "bin", "--symlink", "usr/lib", "lib", "--symlink", "usr/lib64", "lib64", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--bind", root, root, "--chdir", root, "--setenv", "PATH", "/tools:/usr/bin", "--setenv", "OPENAI_API_KEY", "sk-test-offline", "--setenv", "PI_OFFLINE", "1"}
 			adapter := "omp"
 			if agent == "pi" {
 				adapter = "pi-acp"
@@ -71,6 +71,19 @@ for line in sys.stdin:
 `), 0600); err != nil {
 				t.Fatal(err)
 			}
+			// The memory file lists the synced skills; both must reach the model.
+			skill := filepath.Join(root, ".agents", "skills", "probe")
+			if err := os.MkdirAll(skill, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for path, text := range map[string]string{
+				filepath.Join(skill, "SKILL.md"): "---\nname: probe\ndescription: test\n---\nSKILL-BODY\n",
+				filepath.Join(root, "AGENTS.md"): "CONTEXT-MARKER\n",
+			} {
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			marker := filepath.Join(root, "discovered")
 			commands := []string{"/usr/bin/python3", mock, marker}
 			driver := NativeACP{Agent: agent, Binary: "pi", Adapter: adapter}
@@ -98,6 +111,9 @@ class Model(BaseHTTPRequestHandler):
   chunk={"id":"test","object":"chat.completion.chunk","model":"fixture","created":1,"choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}
   if "yesterday-unique" in str(body["messages"]) and "continue-today" in str(body["messages"]):
    open("resumed","w").close()
+  for marker in ("SKILL-BODY","CONTEXT-MARKER"):
+   if marker in str(body["messages"]):
+    open(marker,"w").close()
   if "from-workspace" in str(body["messages"]):
    open("read-confirmed","w").close()
   elif not os.path.exists("asked") and names:
@@ -131,7 +147,11 @@ sys.exit(subprocess.call(sys.argv[2:]))
 				defer func() { in.Close(); stop(); cmd.Wait() }()
 				scanner := bufio.NewScanner(out)
 				scanner.Buffer(nil, 8<<20)
-				for i, method := range []string{"initialize", "session/new", "session/prompt"} {
+				methods := []string{"initialize", "session/new", "session/prompt"}
+				if !restore {
+					methods = append(methods, "session/prompt")
+				}
+				for i, method := range methods {
 					params := map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}
 					if i == 1 {
 						params = map[string]any{"cwd": root, "mcpServers": []any{map[string]any{"name": "remote", "command": commands[0], "args": commands[1:], "env": []any{}}}}
@@ -140,8 +160,11 @@ sys.exit(subprocess.call(sys.argv[2:]))
 						method = "session/load"
 						params["sessionId"] = session
 					}
-					if i == 2 {
+					if i >= 2 {
 						prompt := "yesterday-unique"
+						if i == 3 {
+							prompt = "/skill:probe go"
+						}
 						if restore {
 							prompt = "continue-today"
 						}
@@ -187,6 +210,11 @@ sys.exit(subprocess.call(sys.argv[2:]))
 					}
 					if _, err := os.Stat(filepath.Join(root, "read-confirmed")); err != nil {
 						t.Error("model did not receive tool result")
+					}
+					for _, text := range []string{"CONTEXT-MARKER", "SKILL-BODY"} {
+						if _, err := os.Stat(filepath.Join(root, text)); err != nil {
+							t.Errorf("model did not receive %s", text)
+						}
 					}
 					expected := `["mcp__remote__read"]`
 					if agent == "omp" {

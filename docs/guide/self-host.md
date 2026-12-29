@@ -146,4 +146,4 @@ opencode = "opencode"
 
 opencode 也接受它自己为 API key 写出的 `auth.json`。opencode 只通过 ACP 运行：它的终端模式不再提供，因为自带工具会在服务器上操作。所有 Agent 和子代理的本地文件与 Shell 工具都已关闭，不读取项目里的 opencode 配置、命令或插件，也不能分享对话。
 
-客户端使用 `sub --agent cloud:pi`、`sub --agent cloud:omp` 或 `sub --agent cloud:opencode`。云端 ACP 只公布经过筛选的命令，写入和执行命令需逐次批准。本地安装的 Agent 仍使用自己的登录和权限。
+客户端使用 `sub --agent cloud:pi`、`sub --agent cloud:omp` 或 `sub --agent cloud:opencode`。云端 ACP 只公布经过筛选的命令，包括 `/compact`，以及 pi 和 omp 中项目技能的 `/skill:<名称>`，写入和执行命令需逐次批准。本地安装的 Agent 仍使用自己的登录和权限。

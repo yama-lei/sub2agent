@@ -31,7 +31,7 @@ This example stops cloud agents from running commands on your machine through sh
 | `[policy].deny_paths` | More paths the file tools may not access. |
 | `[policy].add_dirs` | Folders outside the working folder that file tools may write to. |
 | `[tools].profile` | `auto` picks the tool names and argument formats that suit the cloud agent. |
-| `[project]` | `sync_instructions`, `sync_skills` and `sync_safe_settings` control whether project instructions, skills and permitted settings are synced to the server. |
+| `[project]` | `sync_instructions`, `sync_skills` and `sync_safe_settings` control whether project instructions, skills and permitted settings are synced to the server. A skill folder may be a link to another place in the project; links out of the project are skipped. |
 | `[transcript].mirror_local` | Whether to mirror transcripts of supported agents. |
 | `[terminal].predict` | Local echo prediction for PTY: `adaptive`, `always` or `never`. |
 | `[tui].theme` | Full-screen theme: `dark`, `light` or `none`. When unset, the previous theme is used. A non-empty `NO_COLOR` turns colors off. |
