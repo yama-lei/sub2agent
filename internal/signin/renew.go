@@ -36,6 +36,9 @@ func (m *Manager) Renewer(force bool) controlplane.RenewFunc {
 				return renewCodex(ctx, c, m.Endpoints.CodexToken, raw, "keepalive")
 			}
 		case "agy":
+			if _, err := antigravityClientSecret(); err != nil {
+				return nil, nil // Google's refresh token doesn't rotate; agy refreshes it inside the sandbox
+			}
 			file, due = AgyTokenFile, agyRenewDue
 			renew = func(ctx context.Context, raw []byte) ([]byte, error) {
 				c, err := m.Client(s.ProxyURL)

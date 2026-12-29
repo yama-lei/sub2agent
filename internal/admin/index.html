@@ -1346,7 +1346,7 @@ function methodNote(agent, m) {
   switch (m) {
     case "device": return "You get a link and a one-time code: open the link, sign in to ChatGPT, enter the code. The page finishes by itself.";
     case "browser": return "You get a link: sign in to ChatGPT there. Your browser then ends on a localhost address that fails to load; copy that address and paste it back here.";
-    case "google": return "You get a link: sign in with the Google account. Your browser then ends on a localhost address that fails to load; copy that address and paste it back here.";
+    case "google": return "The server runs Antigravity's own sign-in. Open the link, sign in with your Google account, then paste the authorization code (or the full URL your browser ended on) back here.";
     case "cli": return "The server runs Claude Code's own sign-in. You get a link: sign in to Claude there. Your browser then ends on a localhost address that fails to load (or Claude shows a code); paste that back here.";
     case "setup-token": return "Run `claude setup-token` anywhere and paste the token it prints. It lasts a year, is used only for running Claude Code, and nothing else holds a copy that could rotate it: the best way to pool a Claude subscription.";
     case "codex-apikey": return "Enter an OpenAI Platform API key. Sessions are billed to its OpenAI API project, or to the endpoint you name if you point it at a relay.";
@@ -1384,8 +1384,8 @@ function showFlow(st) {
         h("div", {class: "sub", style: "margin-top:8px"}, h("span", {class: "spin"}), " Waiting for you to finish on that page…"))));
       if (st.paste) {
         const what = {address: "the address your browser ended on (http://localhost…)", code: "the code Claude's page shows",
-          "code-or-address": "the address your browser ended on (http://localhost…, it fails to load), or the code Claude's page shows"}[st.paste] || "what the page shows";
-        const box = h("textarea", {class: "in", spellcheck: "false", placeholder: st.paste === "code" ? "code#state" : "http://localhost:…/…?code=…&state=…"});
+          "code-or-address": "the authorization code, or the full URL your browser ended on"}[st.paste] || "what the page shows";
+        const box = h("textarea", {class: "in", spellcheck: "false", placeholder: st.paste === "code" ? "code#state" : st.paste === "code-or-address" ? "authorization code or https://…/?code=…" : "http://localhost:…/…?code=…&state=…"});
         const send = h("button", {class: "btn pri", onclick: async () => {
           send.disabled = true; send.fill(h("span", {class: "spin"}), " Finishing…");
           try { render(await api("POST", "/signin/" + st.id + "/submit", {text: box.value})); }

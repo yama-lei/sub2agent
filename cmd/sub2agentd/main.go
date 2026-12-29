@@ -166,6 +166,9 @@ func runServe(args []string) {
 	if b := cfg.Binaries["claude"]; b != "" {
 		m.ClaudeBin = b
 	}
+	if b := cfg.Binaries["agy"]; b != "" {
+		m.AgyBin = b
+	}
 	if exe, err := os.Executable(); err == nil {
 		m.Browser = exe
 	}
