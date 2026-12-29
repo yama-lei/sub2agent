@@ -66,6 +66,15 @@ pub(crate) fn error_text(error: &AcpError) -> String {
     let detail = match &error.data {
         None | Some(serde_json::Value::Null) => return error.to_string(),
         Some(serde_json::Value::String(text)) => text.clone(),
+        // The Local Host's marks for programs; its message says it all.
+        Some(serde_json::Value::Object(data)) => {
+            let mut data = data.clone();
+            data.retain(|k, _| k != "reason" && k != "unsent");
+            if data.is_empty() {
+                return error.to_string();
+            }
+            serde_json::Value::Object(data).to_string()
+        }
         Some(data) => data.to_string(),
     };
     let detail: String = detail.chars().take(MAX_DETAIL_CHARS).collect();

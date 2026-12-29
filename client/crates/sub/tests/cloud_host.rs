@@ -51,14 +51,26 @@ for line in sys.stdin:
     method, mid = m.get("method"), m.get("id")
     if method == "initialize":
         assert m["params"]["clientCapabilities"]["terminal"] == False
-        send({"id":mid,"result":{"protocolVersion":1,"agentCapabilities":{}}})
+        send({"id":mid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":True}}})
     elif method == "session/new":
         run = [SERVER_BIN] + m["params"]["mcpServers"][0]["args"]
         send({"id":mid,"result":{"sessionId":sid}})
+    elif method == "session/load":
+        sid = m["params"]["sessionId"]
+        run = [SERVER_BIN] + m["params"]["mcpServers"][0]["args"]
+        say("old history")
+        send({"id":mid,"result":{}})
     elif method == "session/prompt":
         open(os.path.join(DIR,"count"),"a").write("1")
-        text = m["params"]["prompt"][0]["text"]
+        blocks = m["params"]["prompt"]
+        text = blocks[-1]["text"]
         if text == "hang":
+            send({"method":"session/update","params":{"sessionId":sid,"update":
+                {"sessionUpdate":"tool_call","toolCallId":"b","title":"Build it","status":"in_progress"}}})
+            continue
+        if text.startswith("say"):
+            say("heard " + " ".join(b["text"] for b in blocks))
+            send({"id":mid,"result":{"stopReason":"end_turn"}})
             continue
         deadline = time.monotonic() + 60
         while not os.path.exists(os.path.join(DIR,"go")):
@@ -288,40 +300,182 @@ async fn cloud_worker_survives_ui_exit_and_retains_local_gate_and_approval() {
     host.stop();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cloud_worker_disconnect_reports_uncertain_outcome_without_replaying() {
-    let Some(server) = server() else { return };
-    let (relay, ca) = relay::Relay::start_tls(&server.address).await;
-    let mut cfg = server.config();
-    cfg.server = format!(
-        "wss://localhost:{}",
-        relay.address.split(':').nth(1).unwrap()
-    );
-    let cwd = server.path("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let host = Host::start(&server, &cfg, &ca);
-    let mut ui = host.connect("cloud:claude");
-    let sid = ui.new_session(&cwd, None).unwrap();
-    ui.prompt(&sid, "hang").unwrap();
-    wait(|| server.path("count").exists());
-    relay.cut();
-    loop {
-        let msg = ui.next(LIMIT).unwrap();
-        if msg["error"].is_object() {
-            assert!(
-                msg["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("unknown"),
-                "{msg}"
-            );
-            break;
+/// A server behind a relay that can be cut, a Host and an open session.
+struct Cloud {
+    server: server::Server,
+    relay: relay::Relay,
+    host: Host,
+    ui: HostClient,
+    sid: String,
+}
+
+impl Cloud {
+    async fn open() -> Option<Self> {
+        let server = server()?;
+        let (relay, ca) = relay::Relay::start_tls(&server.address).await;
+        let mut cfg = server.config();
+        cfg.server = format!(
+            "wss://localhost:{}",
+            relay.address.split(':').nth(1).unwrap()
+        );
+        cfg.policy.shell = ShellPolicy::Deny;
+        let cwd = server.path("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("input.txt"), "visible").unwrap();
+        std::fs::write(server.path("go"), "").unwrap();
+        let host = Host::start(&server, &cfg, &ca);
+        let mut ui = host.connect("cloud:claude");
+        let sid = ui.new_session(&cwd, None).unwrap();
+        Some(Self {
+            server,
+            relay,
+            host,
+            ui,
+            sid,
+        })
+    }
+
+    fn prompts(&self) -> usize {
+        std::fs::read_to_string(self.server.path("count"))
+            .unwrap_or_default()
+            .len()
+    }
+
+    fn connections(&self) -> usize {
+        self.relay.connections.load(Ordering::SeqCst)
+    }
+
+    fn runtime(&mut self, want: &str) {
+        let (ui, sid) = (&mut self.ui, &self.sid);
+        wait(|| ui.status(sid).unwrap()["runtime"] == want);
+    }
+
+    /// What arrives up to the answer of the running prompt.
+    fn answer(&mut self) -> (String, Value) {
+        let mut seen = String::new();
+        loop {
+            let msg = self.ui.next(LIMIT).unwrap();
+            if msg["method"].is_null() {
+                return (seen, msg);
+            }
+            seen += &msg.to_string();
         }
     }
-    wait(|| ui.status(&sid).unwrap()["runtime"] == "unloaded");
-    assert_eq!(std::fs::read_to_string(server.path("count")).unwrap(), "1");
-    assert_eq!(relay.connections.load(Ordering::SeqCst), 1);
-    host.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_connection_interrupts_the_turn_and_the_next_message_resumes_it() {
+    let Some(mut c) = Cloud::open().await else {
+        return;
+    };
+    c.ui.prompt(&c.sid, "hang").unwrap();
+    wait(|| c.prompts() == 1);
+    let mut seen = String::new();
+    while !seen.contains("Build it") {
+        seen += &c.ui.next(LIMIT).unwrap().to_string();
+    }
+    c.relay.cut();
+    let (_, end) = c.answer();
+    let error = end["error"]["message"].as_str().unwrap();
+    assert_eq!(end["error"]["data"]["reason"], "interrupted", "{end}");
+    assert!(error.contains("connection to the server was lost"), "{end}");
+    assert!(error.contains("run in part: Build it"), "{end}");
+    c.runtime("interrupted");
+    // Nothing runs by itself.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!((c.prompts(), c.connections()), (1, 1));
+
+    c.ui.prompt(&c.sid, "say go on").unwrap();
+    let (seen, end) = c.answer();
+    assert_eq!(end["result"]["stopReason"], "end_turn", "{end}");
+    assert!(seen.contains("heard Note from sub2agent"), "{seen}");
+    assert!(
+        seen.contains("say go on") && !seen.contains("old history"),
+        "{seen}"
+    );
+    assert_eq!((c.prompts(), c.connections()), (2, 2));
+    c.runtime("live");
+    c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_is_void_after_the_connection_is_cut() {
+    let Some(mut c) = Cloud::open().await else {
+        return;
+    };
+    c.ui.prompt(&c.sid, "work").unwrap();
+    let ask = loop {
+        let msg = c.ui.next(LIMIT).unwrap();
+        if msg["method"] == "session/request_permission" {
+            break msg["id"].clone();
+        }
+    };
+    c.relay.cut();
+    assert_eq!(c.answer().1["error"]["data"]["reason"], "interrupted");
+    // The late answer approves nothing, now or after the conversation is
+    // back.
+    let yes = json!({"outcome":{"outcome":"selected","optionId":"yes"}});
+    c.ui.answer(&ask, yes).unwrap();
+    c.ui.prompt(&c.sid, "say go on").unwrap();
+    assert_eq!(c.answer().1["result"]["stopReason"], "end_turn");
+    assert!(!c.server.path("project/output.txt").exists());
+    assert_eq!(c.prompts(), 2);
+    c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_the_server_refuses_comes_back_with_the_reason() {
+    let Some(mut c) = Cloud::open().await else {
+        return;
+    };
+    c.ui.prompt(&c.sid, "say first").unwrap();
+    assert!(c.answer().1["result"].is_object());
+    c.server.account("disable", "claude-1");
+    c.relay.cut();
+    c.runtime("interrupted");
+    c.ui.prompt(&c.sid, "say later").unwrap();
+    let (_, end) = c.answer();
+    assert_eq!(end["error"]["data"]["unsent"], true, "{end}");
+    let error = end["error"]["message"].as_str().unwrap();
+    assert!(error.contains("no claude account is free"), "{end}");
+    c.runtime("interrupted");
+    c.server.account("enable", "claude-1");
+    c.ui.prompt(&c.sid, "say later").unwrap();
+    assert_eq!(c.answer().1["result"]["stopReason"], "end_turn");
+    assert_eq!(c.prompts(), 2);
+    c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_sent_while_offline_waits_for_the_server() {
+    let Some(mut c) = Cloud::open().await else {
+        return;
+    };
+    c.ui.prompt(&c.sid, "say first").unwrap();
+    assert!(c.answer().1["result"].is_object());
+    c.relay.refuse(Duration::from_secs(4));
+    c.relay.cut();
+    c.runtime("interrupted");
+    c.ui.prompt(&c.sid, "say later").unwrap();
+    let (ui, sid) = (&mut c.ui, &c.sid);
+    wait(|| {
+        let st = ui.status(sid).unwrap();
+        st["runtime"] == "recovering"
+            && st["waiting"]
+                .as_str()
+                .is_some_and(|w| w.contains("cannot reach the server"))
+    });
+    assert_eq!(c.prompts(), 1);
+    let (seen, end) = c.answer();
+    assert_eq!(end["result"]["stopReason"], "end_turn", "{end}");
+    // No turn was interrupted, so there is nothing to explain.
+    assert!(seen.contains("heard say later"), "{seen}");
+    assert_eq!(c.prompts(), 2);
+    c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
 }
 
 #[test]

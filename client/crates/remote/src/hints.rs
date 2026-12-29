@@ -53,6 +53,7 @@ pub(crate) fn explain_dial(
             return Error::Dial {
                 status: Some(*status),
                 message,
+                down: false,
             };
         }
         Failure::Status(404) => {
@@ -61,25 +62,41 @@ pub(crate) fn explain_dial(
   Check the \"server\" address in {file}; set it with:
     sub init --server https://<your server>"
             );
-            return Error::Dial { status, message };
+            return Error::Dial {
+                status,
+                message,
+                down: false,
+            };
         }
         Failure::Status(code @ 500..) => {
             let message = format!(
                 "the server at {url} is not answering (HTTP {code}): it or the proxy in front of it is down.
   Try again shortly; if it persists, tell whoever runs the server."
             );
-            return Error::Dial { status, message };
+            return Error::Dial {
+                status,
+                message,
+                down: true,
+            };
         }
         Failure::Status(code) => {
             let message = format!("connect {url} (HTTP {code}): it does not serve WebSockets");
-            return Error::Dial { status, message };
+            return Error::Dial {
+                status,
+                message,
+                down: false,
+            };
         }
         Failure::Untrusted(why) => {
             let message = format!(
                 "cannot trust the server at {url}: {why}.
   Check the \"server\" address in {file}, or that no proxy is intercepting TLS."
             );
-            return Error::Dial { status, message };
+            return Error::Dial {
+                status,
+                message,
+                down: false,
+            };
         }
         Failure::UnknownHost(host) => format!("no such host {host}"),
         Failure::TimedOut => "timed out".into(),
@@ -109,5 +126,9 @@ pub(crate) fn explain_dial(
     sub init --server https://<your server>
   If it is right, the server is down or a network, proxy or firewall is in the way.{direct}"
     );
-    Error::Dial { status, message }
+    Error::Dial {
+        status,
+        message,
+        down: true,
+    }
 }

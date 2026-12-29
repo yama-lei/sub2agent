@@ -36,7 +36,9 @@ fn status(info: &acp::SessionInfo) -> Option<&serde_json::Value> {
 
 pub fn generation(info: &acp::SessionInfo) -> Option<&str> {
     let status = status(info)?;
-    if status.get("runtime")?.as_str()? != "live" {
+    // The Host still holds a session that lost its agent.
+    let held = ["live", "interrupted", "recovering"];
+    if !held.contains(&status.get("runtime")?.as_str()?) {
         return None;
     }
     status.get("generation")?.as_str().filter(|g| !g.is_empty())
@@ -60,6 +62,8 @@ pub fn state_label(info: &acp::SessionInfo) -> &'static str {
     };
     match s["runtime"].as_str() {
         Some("starting") => "starting",
+        Some("recovering") => "reconnecting",
+        Some("interrupted") => "interrupted",
         Some("live") => match s["activity"].as_str() {
             Some("running") => "running",
             Some("waiting") => "waiting",

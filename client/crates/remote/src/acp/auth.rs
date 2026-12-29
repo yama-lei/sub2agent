@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use sub_wire::acp::META_NOT_CONNECTED;
 
 use serde_json::{Value, json};
 use sub_wire::config::ClientConfig;
@@ -65,6 +66,7 @@ pub fn local_initialize(id: Option<&RawJson>, terminal: bool, version: &str) -> 
             },
             "authMethods": [login_method(terminal)],
             "agentInfo": {"name": "sub2agent", "title": "sub2agent", "version": version},
+            "_meta": {META_NOT_CONNECTED: true},
         }),
     )
 }

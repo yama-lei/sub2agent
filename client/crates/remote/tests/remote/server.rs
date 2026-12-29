@@ -193,6 +193,16 @@ impl Server {
         self.password = one_time_password(&String::from_utf8(made.stdout).unwrap());
     }
 
+    /// `sub2agentd account enable|disable`.
+    #[allow(dead_code)]
+    pub fn account(&self, op: &str, name: &str) {
+        run(Command::new(binary().unwrap())
+            .args(["account", op, "--config"])
+            .arg(self.path("server.toml"))
+            .arg(name)
+            .env("HOME", self.path("server-home")));
+    }
+
     pub fn stop(&mut self) {
         self.child.kill().unwrap();
         self.child.wait().unwrap();

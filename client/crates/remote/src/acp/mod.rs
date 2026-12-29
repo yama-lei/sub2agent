@@ -15,6 +15,7 @@ mod rpc;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use sub_wire::acp::{LOST_AGENT, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT};
 
 use sub_wire::config::ClientConfig;
 use sub_wire::json::RawJson;
@@ -182,8 +183,16 @@ where
                                     } => AUTH_REQUIRED,
                                     _ => INTERNAL,
                                 };
-                                let reply =
-                                    rpc::error_response(m.id.0.as_ref(), code, &e.to_string());
+                                let (id, text) = (m.id.0.as_ref(), e.to_string());
+                                let reply = match &e {
+                                    Error::Dial { down: true, .. } => {
+                                        rpc::error_reason(id, code, &text, LOST_UNREACHABLE)
+                                    }
+                                    Error::Broken(_) => {
+                                        rpc::error_reason(id, code, &text, LOST_CONNECTION)
+                                    }
+                                    _ => rpc::error_response(id, code, &text),
+                                };
                                 editor.write(&reply).await;
                             }
                         }
@@ -270,6 +279,7 @@ where
     };
 
     let log = options.log.clone();
+    let mut reason = LOST_CONNECTION;
     let end = loop {
         let Some(event) = events.next().await else {
             break Ok(());
@@ -296,11 +306,12 @@ where
                 plain(&code),
                 plain(&message)
             )),
-            Event::Ended(crate::End::Exited { code, reason }) => {
+            Event::Ended(crate::End::Exited { code, reason: why }) => {
+                reason = LOST_AGENT;
                 break if code != 0 {
                     Err(format!(
                         "remote agent exited ({}, code {code})",
-                        plain(&reason)
+                        plain(&why)
                     ))
                 } else {
                     Ok(())
@@ -323,7 +334,7 @@ where
     // What the agent never answered is unknown; say so, and send nothing again.
     let unanswered: Vec<RawJson> = std::mem::take(&mut *lock(&waiting)).into_values().collect();
     for id in unanswered {
-        let reply = rpc::error_response(Some(&id), INTERNAL, LOST_REQUEST);
+        let reply = rpc::error_reason(Some(&id), INTERNAL, LOST_REQUEST, reason);
         editor.write(&reply).await;
     }
     end
@@ -349,7 +360,12 @@ async fn forward(session: &Session, editor: &Editor, waiting: &Waiting, message:
         && lock(waiting).remove(&id).is_some()
     {
         editor
-            .write(&rpc::error_response(m.id.0.as_ref(), INTERNAL, NOT_SENT))
+            .write(&rpc::error_reason(
+                m.id.0.as_ref(),
+                INTERNAL,
+                NOT_SENT,
+                LOST_UNSENT,
+            ))
             .await;
     }
 }

@@ -213,6 +213,8 @@ pub enum Effect {
     /// Run the user's command, then report [`Session::shell_finished`].
     Shell(String),
     Cancel,
+    /// Put a message that was never sent back into the input box.
+    Return(String),
     AnswerPermission {
         id: PendingRequestId,
         outcome: acp::RequestPermissionOutcome,

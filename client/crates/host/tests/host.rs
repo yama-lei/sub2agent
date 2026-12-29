@@ -172,14 +172,12 @@ fn local_host_agent_exit_interrupts_task() {
         e["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("session ended"),
+            .contains("was interrupted"),
         "{e}"
     );
     let st = c.ok("_com.subagent/session/status", json!({ "sessionId": id }));
-    assert_eq!(st["runtime"], "unloaded");
+    assert_eq!(st["runtime"], "interrupted");
     assert_eq!(st["lastOutcome"], "interrupted");
-    let e = c.err("session/prompt", prompt_params(&id, "again"));
-    assert_eq!(code(&e), -32002);
 }
 
 #[test]
