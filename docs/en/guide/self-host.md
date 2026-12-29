@@ -114,6 +114,8 @@ When the service restarts, sessions still marked as running are recorded as ende
 
 To use Antigravity's Google sign-in or its automatic renewal on the server, set `SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET` in the environment of `sub2agentd`. The repository's Compose file passes the variable of that name to the container.
 
+Cloud `agy` offers both its native terminal (`sub pty agy`) and the full-screen ACP entry (`sub --agent cloud:agy`). The ACP entry needs an `agy` on the server that has the `agy acp` command, and no entry in `[acp_binaries]`. Cloud `agy` keeps no earlier sessions, so start a new conversation after reconnecting.
+
 ## HTTPS for a manual deployment
 
 To open the service to your team, terminate TLS at your HTTPS proxy. Route `/` (the portal) to the portal listener, and only `/v1/*` and `/healthz` to the service listener. Keep the WebSocket upgrade for `/v1/session`, and set `public_url` to the HTTPS address your team uses, so that the portal generates matching install and connection commands. The repository has a [Caddy example](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy).

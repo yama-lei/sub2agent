@@ -324,3 +324,43 @@ fn a_logo_keeps_its_shape_without_colour_and_an_unknown_agent_has_none() {
     let app = open_as("demo", &[]);
     app.see("◈ sub");
 }
+
+/// An agy on PATH needs no configuration: the launcher lists it and starts
+/// it as its own ACP server, `agy acp`.
+#[test]
+fn an_agy_on_path_is_listed_and_runs_its_own_acp_server() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    std::fs::create_dir_all(dir.path().join("config")).expect("config dir");
+    std::fs::write(dir.path().join("config/config.toml"), "").expect("config");
+    let agy = bin.join("agy");
+    let script = format!(
+        "#!/bin/sh\n[ \"$*\" = acp ] || exit 64\nexec '{}'\n",
+        mock_agent().display()
+    );
+    std::fs::write(&agy, script).expect("agy");
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&crate::harness::path_without_agents())),
+    )
+    .expect("PATH");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![
+        ("HOME".into(), dir.path().display().to_string()),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            dir.path().join("run").display().to_string(),
+        ),
+        ("PATH".into(), path.to_string_lossy().into_owned()),
+    ];
+    let mut app = setup.start_bare(dir);
+    app.see("Antigravity");
+    app.keys("Antigravity");
+    app.see("search: Antigravity");
+    app.keys("\r");
+    app.see("Antigravity · local");
+    app.send("hello");
+    app.see("You said: hello");
+}

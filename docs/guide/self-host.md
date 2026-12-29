@@ -115,6 +115,8 @@ client_dir = "./bin/clients"
 
 使用 Antigravity 的 Google 登录或服务端自动续期时，请在 `sub2agentd` 的进程环境设置 `SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET`。仓库的 Compose 配置会把同名变量传给容器。
 
+云端 `agy` 同时支持原生终端（`sub pty agy`）和全屏 ACP 入口（`sub --agent cloud:agy`）。ACP 入口要求服务器上的 `agy` 带有 `agy acp` 命令，不需要在 `[acp_binaries]` 里配置。云端 `agy` 的历史会话不会保留，重新连接后需要新建对话。
+
 ## 手动部署时提供 HTTPS 入口
 
 对团队开放时，用现有的 HTTPS 代理终止 TLS，把 `/`（门户）路由到门户监听器，只把 `/v1/*` 和 `/healthz` 路由到服务监听器。保留 `/v1/session` 的 WebSocket 升级，并把 `public_url` 设为团队实际访问的 HTTPS 地址，让门户生成对应的安装和连接命令。代理配置可以参考仓库里的 [Caddy 示例](https://github.com/yama-lei/sub2agent/blob/main/deploy/docker/sub2agent.caddy)。

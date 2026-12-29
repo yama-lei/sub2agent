@@ -27,6 +27,9 @@ type ServerPolicy struct {
 	// SessionMeta replaces _meta on session-creating requests (claude's
 	// _meta.claudeCode.options). Nil: those requests carry no _meta.
 	SessionMeta map[string]any
+	// ConfiguredMCP: the agent already has Remote in its own config, so
+	// sessions get an empty server list rather than a second copy.
+	ConfiguredMCP bool
 }
 
 // clientRequests are the editor requests a session may make.
@@ -89,7 +92,11 @@ func (p *ServerPolicy) FilterClient(raw []byte) (fwd, reply []byte) {
 	case sessionCreating[m.Method]:
 		setJSON(params, "cwd", p.ShadowDir)
 		delete(params, "additionalDirectories")
-		setJSON(params, "mcpServers", []McpServerStdio{p.Remote})
+		servers := []McpServerStdio{}
+		if !p.ConfiguredMCP {
+			servers = append(servers, p.Remote)
+		}
+		setJSON(params, "mcpServers", servers)
 		if p.SessionMeta != nil {
 			setJSON(params, "_meta", p.SessionMeta)
 		}
@@ -147,6 +154,29 @@ func LockedCapabilities(raw json.RawMessage) map[string]any {
 	caps["fs"] = map[string]bool{"readTextFile": false, "writeTextFile": false}
 	caps["terminal"] = false
 	return caps
+}
+
+// FreshAgent withdraws, from an agent's initialize answer, its offers to
+// load, resume or list earlier sessions and to sign in. Other messages pass
+// unchanged.
+func FreshAgent(raw []byte) []byte {
+	m, err := Parse(raw)
+	if err != nil || !m.IsResponse() || m.Error != nil {
+		return raw
+	}
+	var result, caps, sessions map[string]json.RawMessage
+	if json.Unmarshal(m.Result, &result) != nil || json.Unmarshal(result["agentCapabilities"], &caps) != nil || caps == nil {
+		return raw
+	}
+	caps["loadSession"] = json.RawMessage("false")
+	if json.Unmarshal(caps["sessionCapabilities"], &sessions) == nil && sessions != nil {
+		delete(sessions, "list")
+		delete(sessions, "resume")
+		caps["sessionCapabilities"] = mustJSON(sessions)
+	}
+	result["agentCapabilities"] = mustJSON(caps)
+	result["authMethods"] = json.RawMessage("[]")
+	return Encode(Response(m.ID, result))
 }
 
 // agentRequests are the agent requests an editor gets to see.

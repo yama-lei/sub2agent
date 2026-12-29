@@ -22,7 +22,7 @@ The full-screen commands accept `-C` or `--cwd` for the working folder and `--co
 sub --agent local:codex -C ./project
 ```
 
-The interface shows options such as `/model`, `/effort` and `/mode` according to what the agent offers. For a native terminal, use `sub pty codex --model <model> --cwd ./project`. Cloud agents in full screen need a driver that supports ACP. Claude and Codex do, and admins can enable ACP drivers for pi, omp and opencode. pi keeps its PTY mode, while omp and opencode only offer ACP. What is available also depends on the CLIs, accounts and access your admin has set up.
+The interface shows options such as `/model`, `/effort` and `/mode` according to what the agent offers. For a native terminal, use `sub pty codex --model <model> --cwd ./project`. Cloud agents in full screen need a driver that supports ACP. Claude, Codex and Antigravity (`agy`) do, and admins can enable ACP drivers for pi, omp and opencode. pi keeps its PTY mode, while omp and opencode only offer ACP. What is available also depends on the CLIs, accounts and access your admin has set up.
 
 ### opencode commands {#opencode}
 
