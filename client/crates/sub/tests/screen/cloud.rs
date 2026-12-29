@@ -262,14 +262,105 @@ fn malformed_launch_credentials_do_not_appear_in_execution_errors() {
     assert!(!app.text().contains(private), "{}", app.text());
 }
 
-#[test]
-fn shades_plays_once_before_the_initial_agent_picker() {
+/// Opens the launcher with the mock agent under `id` and starts it.
+fn open_as(id: &str, env: &[(&str, &str)]) -> App {
     let dir = tempfile::tempdir().expect("dir");
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&config).expect("config dir");
+    let command = serde_json::to_string(&[crate::harness::mock_agent().display().to_string()])
+        .expect("command");
+    let text =
+        format!("[[local.agents]]\nid = {id:?}\nname = \"Mock agent\"\ncommand = {command}\n");
+    std::fs::write(config.join("config.toml"), text).expect("config");
     let mut setup = Setup::new(serde_json::Value::Null);
-    setup.env = vec![("HOME".into(), dir.path().display().to_string())];
-    let app = setup.start_bare(dir);
-    app.see("▀");
-    app.see("No agent can start here");
-    app.gone("▀");
-    app.see("No agent can start here");
+    setup.env = vec![
+        ("HOME".into(), dir.path().display().to_string()),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            dir.path().join("run").display().to_string(),
+        ),
+    ];
+    let more = env
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()));
+    setup.env.extend(more);
+    let mut app = setup.start_bare(dir);
+    // Nothing plays or covers the launcher, and no agent has a logo yet.
+    app.see("◈ sub");
+    app.see("Mock agent");
+    app.keys("Mock agent");
+    app.see("search: Mock agent");
+    app.keys("\r");
+    app.see("Mock agent · local");
+    app
+}
+
+#[test]
+fn the_header_shows_the_logo_of_the_agent_in_use() {
+    for (id, logo) in [
+        ("claude", [" ▐▛███▜▌   sub", "▝▜█████▛▘  Local", "  ▘▘ ▝▝"]),
+        ("codex", [" ▗▄██▄▖   sub", "▐█ >_ █▌  Local", " ▝▀██▀▘"]),
+        ("agy", ["   ▟█▙     sub", "  ▟█▀█▙    Local", "▗▟▛   ▜▙▖"]),
+        ("omp", ["████████  sub", " ██  ██   Local", " ▀▀  ██"]),
+    ] {
+        let app = open_as(id, &[]);
+        for row in logo {
+            app.see(row);
+        }
+        // Its name stands there too, not that of the Host in between.
+        app.see("sub  /  Mock agent");
+        assert!(
+            !app.text().contains("sub2agent Local Host"),
+            "{}",
+            app.text()
+        );
+    }
+}
+
+#[test]
+fn a_logo_keeps_its_shape_without_colour_and_an_unknown_agent_has_none() {
+    let app = open_as("claude", &[("NO_COLOR", "1")]);
+    app.see("▝▜█████▛▘  Local");
+    let app = open_as("demo", &[]);
+    app.see("◈ sub");
+}
+
+/// An agy on PATH needs no configuration: the launcher lists it and starts
+/// it as its own ACP server, `agy acp`.
+#[test]
+fn an_agy_on_path_is_listed_and_runs_its_own_acp_server() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    std::fs::create_dir_all(dir.path().join("config")).expect("config dir");
+    std::fs::write(dir.path().join("config/config.toml"), "").expect("config");
+    let agy = bin.join("agy");
+    let script = format!(
+        "#!/bin/sh\n[ \"$*\" = acp ] || exit 64\nexec '{}'\n",
+        mock_agent().display()
+    );
+    std::fs::write(&agy, script).expect("agy");
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&crate::harness::path_without_agents())),
+    )
+    .expect("PATH");
+    let mut setup = Setup::new(serde_json::Value::Null);
+    setup.env = vec![
+        ("HOME".into(), dir.path().display().to_string()),
+        (
+            "XDG_RUNTIME_DIR".into(),
+            dir.path().join("run").display().to_string(),
+        ),
+        ("PATH".into(), path.to_string_lossy().into_owned()),
+    ];
+    let mut app = setup.start_bare(dir);
+    app.see("Antigravity");
+    app.keys("Antigravity");
+    app.see("search: Antigravity");
+    app.keys("\r");
+    app.see("Antigravity · local");
+    app.send("hello");
+    app.see("You said: hello");
 }

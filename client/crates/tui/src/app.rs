@@ -149,7 +149,6 @@ pub struct App {
     /// Where the clock of the conversation starts.
     started: Instant,
     layout: sub_wire::config::TuiLayout,
-    pub welcome_until: Option<Instant>,
     pub connection: Option<Arc<AgentConnection>>,
     pub session: Option<Session>,
     /// What [`App::begin`] is after.
@@ -262,7 +261,6 @@ impl App {
             since: now,
             started: now,
             layout: prefs.layout.unwrap_or_default(),
-            welcome_until: None,
             connection: None,
             session: None,
             start,
@@ -395,7 +393,6 @@ impl App {
             .filter(|at| *at > now);
         [
             self.busy().then(|| now + SPINNER_STEP),
-            self.welcome_until.filter(|at| *at > now),
             self.hint.as_ref().map(|hint| hint.until),
             guard,
         ]

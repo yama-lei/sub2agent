@@ -504,6 +504,7 @@ type Session struct {
 	acpIn        io.WriteCloser    // mode "acp": the agent's stdin
 	acpInMu      sync.Mutex        // one message per write
 	acpPolicy    *acp.ServerPolicy // mode "acp": filter for editor messages
+	acpFresh     bool              // mode "acp": withdraw session history and sign-in
 	native       *nativeControl
 	codex        *acp.CodexBridge // mode "acp" with codex: ACP <-> app-server
 	acpReadDone  chan struct{}    // closed once the agent's stdout is drained

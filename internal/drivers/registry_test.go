@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -403,5 +404,65 @@ func TestRemoteReadOnlyToolsMatchTheClientsHints(t *testing.T) {
 		if !seen[n] {
 			t.Errorf("%s is pre-approved but no profile offers it", n)
 		}
+	}
+}
+
+// `agy acp` takes no --settings: its lockdown must land in the files it does
+// read, over whatever the account's settings already say.
+func TestAgyACPLockdownLandsInTheAccountHome(t *testing.T) {
+	root := t.TempDir()
+	shadow, home := filepath.Join(root, "shadow"), filepath.Join(root, "home")
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seeded := `{"colorScheme":"dark","model":"Old","allowNonWorkspaceAccess":true,"permissions":{"allow":["command(*)"]}}`
+	if err := os.WriteFile(path, []byte(seeded), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := &AgyDriver{Binary: "agy"}
+	in := PrepareInput{
+		Mode: proto.ModeACP, ShadowDir: shadow, AccountHome: home, Model: "New",
+		MCPCommand: []string{"/srv/sub2agentd", "_mcp-shim"}, RemoteTools: []string{"Read"},
+	}
+	spec, err := d.Prepare(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.SupportsMode(proto.ModeACP) || len(spec.Args) != 1 || spec.Args[0] != "acp" || spec.ACP == nil || !spec.ACP.ConfiguredMCP || !spec.ACP.Fresh {
+		t.Fatalf("launch = %+v", spec)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		ColorScheme             string
+		Model                   string
+		AllowNonWorkspaceAccess *bool
+		Permissions             struct{ Deny, Allow []string }
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ColorScheme != "dark" || got.Model != "New" || got.AllowNonWorkspaceAccess == nil || *got.AllowNonWorkspaceAccess {
+		t.Errorf("settings = %s", raw)
+	}
+	for _, rule := range []string{"command(*)", "read_file(*)", "write_file(*)"} {
+		if !slices.Contains(got.Permissions.Deny, rule) || slices.Contains(got.Permissions.Allow, rule) {
+			t.Errorf("%s is not denied: %s", rule, raw)
+		}
+	}
+	for _, f := range []string{filepath.Join(shadow, ".agents", "hooks.json"), filepath.Join(home, ".gemini", "config", "hooks.json")} {
+		if b, err := os.ReadFile(f); err != nil || !strings.Contains(string(b), "run_workflow") {
+			t.Errorf("no guard hook in %s: %v", f, err)
+		}
+	}
+
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Prepare(in); err == nil {
+		t.Error("unreadable settings were accepted")
 	}
 }

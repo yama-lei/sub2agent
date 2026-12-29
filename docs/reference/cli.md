@@ -22,7 +22,7 @@
 sub --agent local:codex -C ./project
 ```
 
-全屏界面按 Agent 声明的能力显示 `/model`、`/effort` 和 `/mode` 等选项。原生终端可以用 `sub pty codex --model <模型名> --cwd ./project`。云端全屏入口需要支持 ACP 的驱动。Claude 和 Codex 支持 ACP，管理员可以另行启用 pi、omp 和 opencode 的 ACP 驱动。pi 保留 PTY，omp 和 opencode 仅提供 ACP。实际可用性还取决于管理员安装的 CLI、账户和权限。
+全屏界面按 Agent 声明的能力显示 `/model`、`/effort` 和 `/mode` 等选项。原生终端可以用 `sub pty codex --model <模型名> --cwd ./project`。云端全屏入口需要支持 ACP 的驱动。Claude、Codex 和 Antigravity（`agy`）支持 ACP，管理员可以另行启用 pi、omp 和 opencode 的 ACP 驱动。pi 保留 PTY，omp 和 opencode 仅提供 ACP。实际可用性还取决于管理员安装的 CLI、账户和权限。
 
 ### opencode 的命令 {#opencode}
 

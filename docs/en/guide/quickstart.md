@@ -39,7 +39,7 @@ The output should contain `You said: hello`. Then run `./bin/sub run -- ./client
 
 ### Local
 
-Install the agent, sign in the way it asks you to, and make sure your terminal finds its program. The built-in local Codex uses `codex app-server`, and local Claude Code uses `claude-agent-acp`. Local pi needs both pi and svkozak's pi-acp: `npm install -g @earendil-works/pi-coding-agent@1.8.0 pi-acp@0.0.36`. Local omp uses `omp acp`, and local opencode uses `opencode acp`: `npm install -g opencode-ai`, then sign in with `opencode auth login`. You can [add other ACP programs](../reference/configuration.md#local-agents) that speak over stdio.
+Install the agent, sign in the way it asks you to, and make sure your terminal finds its program. The built-in local Codex uses `codex app-server`, and local Claude Code uses `claude-agent-acp`. Local Antigravity uses `agy acp`: [install agy](https://antigravity.google/docs/install?tab=cli) and run `agy` once to sign in. Local pi needs both pi and svkozak's pi-acp: `npm install -g @earendil-works/pi-coding-agent@1.8.0 pi-acp@0.0.36`. Local omp uses `omp acp`, and local opencode uses `opencode acp`: `npm install -g opencode-ai`, then sign in with `opencode auth login`. You can [add other ACP programs](../reference/configuration.md#local-agents) that speak over stdio.
 
 ### Cloud
 
@@ -70,6 +70,7 @@ You can also name the agent. Each of these commands starts one session; pick the
 sub --agent local:codex  # local Codex, full screen
 sub --agent local:pi     # local pi
 sub --agent local:omp    # local oh-my-pi
+sub --agent local:agy    # local Antigravity
 sub --agent local:opencode  # local opencode
 sub --agent claude       # cloud Claude Code, full screen
 sub codex                # cloud Codex in its own terminal UI

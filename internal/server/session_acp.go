@@ -31,10 +31,12 @@ func (s *Session) startACP(cmd *exec.Cmd, spec *drivers.LaunchSpec, mcpArgs []st
 		return fmt.Errorf("driver %s has no ACP launch", s.agent)
 	}
 	s.acpPolicy = &acp.ServerPolicy{
-		ShadowDir:   s.view.Path(s.shadowDir),
-		Remote:      acp.McpServerStdio{Name: "remote", Command: s.gw.selfExe, Args: mcpArgs, Env: []acp.EnvVar{}},
-		SessionMeta: spec.ACP.SessionMeta,
+		ShadowDir:     s.view.Path(s.shadowDir),
+		ConfiguredMCP: spec.ACP.ConfiguredMCP,
+		Remote:        acp.McpServerStdio{Name: "remote", Command: s.gw.selfExe, Args: mcpArgs, Env: []acp.EnvVar{}},
+		SessionMeta:   spec.ACP.SessionMeta,
 	}
+	s.acpFresh = spec.ACP.Fresh
 	switch spec.ACP.Translate {
 	case "":
 	case "codex":
@@ -94,6 +96,9 @@ func (s *Session) readACPLoop(out io.Reader) {
 			} else {
 				if s.native != nil {
 					line = s.nativeOutput(line)
+				}
+				if s.acpFresh {
+					line = acp.FreshAgent(line)
 				}
 				if len(line) > 0 {
 					s.emitACP(line)

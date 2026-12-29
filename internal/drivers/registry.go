@@ -369,21 +369,27 @@ func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	}, nil
 }
 
-// AgyDriver launches genuine interactive agy with local tools denied via
-// session --settings and Reverse-MCP registered in the account's global MCP
-// config (~/.gemini/config/mcp_config.json, which is what `agy mcp add` writes;
-// a project-local .agents/mcp_config.json is also written for the IDE).
+// AgyDriver launches genuine agy, interactive or as its own ACP server
+// (`agy acp`), with local tools denied via session settings and Reverse-MCP
+// registered in the account's global MCP config
+// (~/.gemini/config/mcp_config.json, which is what `agy mcp add` writes; a
+// project-local .agents/mcp_config.json is also written for the IDE).
 type AgyDriver struct {
 	Binary string
 }
 
-func (d *AgyDriver) Name() string                   { return "agy" }
-func (d *AgyDriver) DefaultToolProfile() string     { return "generic" }
-func (d *AgyDriver) SupportsMode(m proto.Mode) bool { return m == proto.ModePTY }
+func (d *AgyDriver) Name() string               { return "agy" }
+func (d *AgyDriver) DefaultToolProfile() string { return "generic" }
+func (d *AgyDriver) SupportsMode(m proto.Mode) bool {
+	return m == proto.ModePTY || m == proto.ModeACP
+}
 
 func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if len(in.MCPCommand) == 0 {
 		return nil, fmt.Errorf("agy driver: MCPCommand is required")
+	}
+	if in.Mode == proto.ModeACP && (in.ResumeID != "" || len(in.ExtraArgs) != 0) {
+		return nil, fmt.Errorf("agy driver: ACP mode takes no resume id or extra arguments")
 	}
 	mcpCfg := map[string]any{
 		"mcpServers": map[string]any{
@@ -437,7 +443,6 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if err := os.WriteFile(filepath.Join(agDir, "hooks.json"), hb, 0o600); err != nil {
 		return nil, err
 	}
-	settingsPath := filepath.Join(agDir, "sub2agent-settings.json")
 	settingsCfg := map[string]any{
 		"trustedWorkspaces":       []string{in.shadowView()},
 		"allowNonWorkspaceAccess": false,
@@ -447,6 +452,23 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 			"allow": agyAllowedTools(),
 		},
 	}
+	bin := d.Binary
+	if bin == "" {
+		bin = "agy"
+	}
+	if in.Mode == proto.ModeACP {
+		if err := agyACPConfig(in, settingsCfg, hb); err != nil {
+			return nil, err
+		}
+		return &LaunchSpec{
+			Binary:  bin,
+			Args:    []string{"acp"},
+			Env:     map[string]string{"HOME": in.AccountHome},
+			WorkDir: in.ShadowDir,
+			ACP:     &ACPLaunch{ConfiguredMCP: true, Fresh: true},
+		}, nil
+	}
+	settingsPath := filepath.Join(agDir, "sub2agent-settings.json")
 	sb, _ := json.MarshalIndent(settingsCfg, "", "  ")
 	if err := os.WriteFile(settingsPath, sb, 0o600); err != nil {
 		return nil, err
@@ -461,10 +483,6 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	}
 	args = append(args, in.ExtraArgs...)
 
-	bin := d.Binary
-	if bin == "" {
-		bin = "agy"
-	}
 	return &LaunchSpec{
 		Binary:  bin,
 		Args:    args,
@@ -474,6 +492,45 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 			"\x1b[>c": "\x1b[>0;0;0c",
 		},
 	}, nil
+}
+
+// agyACPConfig locks down `agy acp`, which takes neither --settings nor
+// --model: the session's settings go into the account's settings.json, over
+// the few keys SeedAccountHome kept. The guard hook is also written as a
+// global hook, so it holds even if agy skips a workspace's own hooks.
+func agyACPConfig(in PrepareInput, session map[string]any, hooks []byte) error {
+	gemini := filepath.Join(in.AccountHome, ".gemini")
+	path := filepath.Join(gemini, "antigravity-cli", "settings.json")
+	settings := map[string]any{}
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return fmt.Errorf("agy settings: %w", err)
+		}
+		if settings == nil { // the file says null
+			settings = map[string]any{}
+		}
+	}
+	for k, v := range session {
+		settings[k] = v
+	}
+	if in.Model != "" {
+		settings["model"] = in.Model
+	}
+	b, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(gemini, "config", "hooks.json"), hooks, 0o600)
 }
 
 // GenericDriver launches any custom/test CLI binary in the shadow directory.
