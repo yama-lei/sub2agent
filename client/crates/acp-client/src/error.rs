@@ -25,6 +25,11 @@ impl AcpError {
         }
     }
 
+    /// The Local Host answers so when a message never reached the agent.
+    pub fn is_unsent(&self) -> bool {
+        self.data.as_ref().is_some_and(|d| d["unsent"] == true)
+    }
+
     pub fn is_auth_required(&self) -> bool {
         self.code == Self::AUTH_REQUIRED
     }

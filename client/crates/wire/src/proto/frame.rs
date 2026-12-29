@@ -12,6 +12,7 @@ string_enum! {
         Usage = "usage",
         Error = "error",
         Close = "close",
+        Ack = "ack",
         PtyIn = "pty_in",
         PtyOut = "pty_out",
         PtyResize = "pty_resize",

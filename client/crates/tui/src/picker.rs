@@ -274,7 +274,7 @@ impl Picker {
         // state by itself, including in monochrome terminals.
         let style = if matches!(item.action, Action::Reopen(_)) {
             match full.split([',', ' ']).next() {
-                Some("running" | "starting") => theme::ACCENT,
+                Some("running" | "starting" | "reconnecting") => theme::ACCENT,
                 Some("waiting" | "interrupted") => theme::WARN,
                 Some("failed") => theme::ERROR,
                 Some("completed") => theme::OK,

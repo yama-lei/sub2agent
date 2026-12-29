@@ -28,6 +28,9 @@ pub struct Session {
     /// What commands printed since the last message, for the next one.
     reports: Vec<String>,
 
+    /// The text of the message sent last and the reports sent with it, in
+    /// case it comes back unsent.
+    sent: (String, Vec<String>),
     /// The running prompt, once the UI reported its id.
     prompt: Option<PromptId>,
     /// The running history load.
@@ -92,6 +95,7 @@ impl Session {
             queue: Vec::new(),
             shell: None,
             reports: Vec::new(),
+            sent: Default::default(),
             prompt: None,
             loading: None,
             stream: None,
@@ -550,9 +554,11 @@ impl Session {
         } else {
             self.push(BlockKind::User(message.text.clone()))
         };
+        self.sent = (message.text.clone(), Vec::new());
         // A command must stay at the very start to be one.
         if !message.text.starts_with('/') {
             let reports = std::mem::take(&mut self.reports);
+            self.sent.1.clone_from(&reports);
             message
                 .content
                 .splice(0..0, reports.into_iter().map(Into::into));
@@ -608,6 +614,18 @@ impl Session {
         self.end_turn(cancelling || matches!(result, Err(_) | Ok(acp::StopReason::Cancelled)));
         if let Some((level, text)) = notice {
             self.notice(level, text);
+        }
+        // Withdrawn while the agent was away, or refused by the Host.
+        let unsent = match &result {
+            Ok(acp::StopReason::Cancelled) => self.host.as_ref().is_some_and(|s| s.lost()),
+            Err(err) => err.is_unsent(),
+            Ok(_) => false,
+        };
+        if unsent {
+            let (text, mut reports) = std::mem::take(&mut self.sent);
+            reports.append(&mut self.reports);
+            self.reports = reports;
+            return vec![Effect::Return(text)];
         }
         // After an error the user may want to say something else.
         let go_on = match &result {

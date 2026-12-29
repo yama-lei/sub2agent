@@ -23,9 +23,23 @@ pub struct HostStatus {
     #[serde(default)]
     pub queued: usize,
     pub last_outcome: Option<String>,
+    /// How the agent was lost, while the session is interrupted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<String>,
+    /// Why a message still waits for the agent to come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
+    /// Set while the cloud agent runs on without a connection to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
 }
 
 impl HostStatus {
+    /// The agent is gone and the next message brings it back.
+    pub fn lost(&self) -> bool {
+        matches!(self.runtime.as_str(), "interrupted" | "recovering")
+    }
+
     /// Includes a running turn waiting for permission or another answer.
     pub fn running(&self) -> bool {
         self.runtime == "live"

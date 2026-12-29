@@ -10,6 +10,8 @@ pub enum Error {
         /// The HTTP status, when the server answered with one.
         status: Option<u16>,
         message: String,
+        /// Nothing answers there now; the same attempt may work later.
+        down: bool,
     },
     /// The server answered the hello with an error.
     #[error("server rejected session ({code}): {message}")]

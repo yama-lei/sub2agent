@@ -77,7 +77,9 @@ impl Relay {
                 {
                     continue;
                 }
-                let far = TcpStream::connect(&target).await.unwrap();
+                let Ok(far) = TcpStream::connect(&target).await else {
+                    continue; // the server restarts
+                };
                 let (tls, state) = (tls.clone(), changes.subscribe());
                 tokio::spawn(async move {
                     match tls {

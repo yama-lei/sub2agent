@@ -127,6 +127,7 @@ func (g *Gateway) TerminateSession(id, reason string) bool {
 	s.sendControl(proto.FrameError, "", map[string]string{"code": "terminated", "message": msg})
 	env, _ := proto.NewEnvelope(proto.FrameClose, 0, 0, "", map[string]any{"reason": "terminated", "exit_code": 1})
 	s.emit(env)
+	s.hold()
 	s.Shutdown(controlplane.ReleaseNormal)
 	return true
 }

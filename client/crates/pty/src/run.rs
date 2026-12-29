@@ -102,6 +102,8 @@ async fn session(
                             }
                         });
                     }
+                    // Only ACP sessions.
+                    Event::Stopped { .. } => {}
                     Event::Lost => {
                         reconnecting.store(true, Ordering::SeqCst);
                         let _ = screen.status("connection lost, reconnecting (Ctrl+C gives up)");

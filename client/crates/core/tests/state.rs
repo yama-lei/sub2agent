@@ -1253,6 +1253,7 @@ fn random_streams_are_deterministic_and_keep_the_invariants() {
                     }
                     Effect::Shell(_) => assert!(one.shell_running()),
                     Effect::Cancel => assert!(running, "seed {seed}"),
+                    Effect::Return(_) => panic!("seed {seed}: nothing was unsent"),
                     Effect::AnswerPermission { id, .. } | Effect::AnswerElicitation { id, .. } => {
                         assert!(answered.insert(*id), "seed {seed}: {id:?} answered twice");
                     }
@@ -1396,4 +1397,44 @@ fn truncated_host_replay_is_visible_to_the_rejoining_user() {
         "{:?}",
         outline(&s)
     );
+}
+
+fn host_runtime(runtime: &str) -> AgentEvent {
+    AgentEvent::HostStatus(parse(json!({
+        "sessionId": SESSION, "runtime": runtime, "activity": "idle", "generation": "g",
+        "attachments": 1, "background": false,
+    })))
+}
+
+/// The user's text is never lost when the agent could not be brought back.
+#[test]
+fn an_unsent_message_returns_to_the_input_box() {
+    for refused in [true, false] {
+        let mut s = session();
+        let _ = s.apply(host_runtime("interrupted"));
+        assert_eq!(s.phase(), Phase::Idle);
+        let _ = s.submit("go on".into());
+        let id = PromptId(1);
+        s.prompt_sent(id);
+        let _ = s.apply(host_runtime("recovering"));
+        assert_eq!(s.phase(), Phase::Running);
+        let result = if refused {
+            Err(AcpError {
+                data: Some(json!({"reason": "providerUnavailable", "unsent": true})),
+                ..AcpError::new(-32603, "Signed out. Your message was not sent.")
+            })
+        } else {
+            let _ = s.cancel();
+            Ok(parse(json!({"stopReason": "cancelled"})))
+        };
+        let effects = s.apply(AgentEvent::PromptFinished {
+            session_id: acp::SessionId::new(SESSION),
+            prompt_id: id,
+            result,
+        });
+        assert_eq!(effects, [Effect::Return("go on".into())]);
+        assert_eq!(s.phase(), Phase::Idle);
+        let last = format!("{:?}", s.blocks().last().unwrap().kind);
+        assert!(!last.contains("providerUnavailable"), "{last}");
+    }
 }

@@ -52,11 +52,11 @@ const FULL: &[(&str, &str)] = &[
     ),
     (
         "hello",
-        r#"{"session_id":"s1","agent":"claude","model":"m[1m]","mode":"pty","tool_profile":"auto","cols":65535,"rows":40,"cwd":"/a <b> & c","os":"linux","shell":"bash","resume_id":"r1","steal":true,"last_server_seq":9,"env_meta":{"TZ":"UTC","A":"é\u2028"},"transcripts":{"key":"a2V5","project":"p","home":"/h","rewrite_tool_names":true,"files":[{"session_id":"s","subpath":"subagents/a.jsonl","size":10,"mtime":-5},{}]}}"#,
+        r#"{"session_id":"s1","agent":"claude","model":"m[1m]","mode":"pty","tool_profile":"auto","cols":65535,"rows":40,"cwd":"/a <b> & c","os":"linux","shell":"bash","resume_id":"r1","steal":true,"last_server_seq":9,"env_meta":{"TZ":"UTC","A":"é\u2028"},"replaces":"s0","transcripts":{"key":"a2V5","project":"p","home":"/h","rewrite_tool_names":true,"files":[{"session_id":"s","subpath":"subagents/a.jsonl","size":10,"mtime":-5},{}]}}"#,
     ),
     (
         "welcome",
-        r#"{"session_id":"s1","agent":"codex","mode":"acp","shadow_cwd":"/w","resumed":true,"gap":true,"last_client_seq":3,"capabilities":["a","b"],"transcripts":{"status":"on","need":[{"session_id":"s","subpath":"x.jsonl","offset":4,"prefix_sha256":"ab"}],"later":[{"session_id":"t","offset":0}],"gzip":true}}"#,
+        r#"{"session_id":"s1","agent":"codex","mode":"acp","shadow_cwd":"/w","resumed":true,"gap":true,"last_client_seq":3,"ended":true,"cancelled":true,"offline_cancel_ms":120000,"capabilities":["a","b"],"transcripts":{"status":"on","need":[{"session_id":"s","subpath":"x.jsonl","offset":4,"prefix_sha256":"ab"}],"later":[{"session_id":"t","offset":0}],"gzip":true}}"#,
     ),
     (
         "sync_bundle",
@@ -190,6 +190,15 @@ fn every_type_round_trips_both_ways() {
     }
     // No frame type was forgotten above, and each opens as its payload.
     for kind in FrameType::KNOWN {
+        if *kind == FrameType::Ack {
+            // It says all in its envelope.
+            let ack = Envelope::from_slice(br#"{"v":1,"type":"ack","seq":0,"ack":7}"#).unwrap();
+            assert_eq!((&ack.kind, ack.ack), (kind, 7));
+            assert!(ack.open().is_err());
+            pair.check("envelope", ack.to_json().unwrap().as_bytes())
+                .unwrap();
+            continue;
+        }
         let (_, text) = FULL
             .iter()
             .find(|(k, _)| *k == kind.as_str())

@@ -13,7 +13,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sub_wire::acp::DisplayCaps;
+use sub_wire::acp::{
+    CONNECTION, DisplayCaps, LOST_AGENT, LOST_CONNECTION, LOST_UNSENT, META_NOT_CONNECTED,
+};
 use sub_wire::config::ClientConfig;
 
 use crate::agents::{Agent, PromptCaps};
@@ -27,6 +29,9 @@ use crate::outbox::Outbox;
 use crate::runtime::{Event, Link, Log};
 use crate::source::{Local, Source};
 use crate::workspace::workspace;
+
+mod recovery;
+use recovery::{Down, Loss, Tools};
 
 /// Extension keys and methods (spec §13.6).
 pub const EXT_AGENTS: &str = "com.subagent/agents";
@@ -71,6 +76,8 @@ pub struct Timers {
     pub cancel_grace: Duration,
     /// How long an idle session without a client keeps its agent.
     pub unload: Duration,
+    /// The first wait between two attempts to reach a lost server.
+    pub retry: Duration,
 }
 
 impl Default for Timers {
@@ -80,6 +87,7 @@ impl Default for Timers {
             reconnect: Duration::from_secs(15),
             cancel_grace: Duration::from_secs(5),
             unload: Duration::from_secs(60),
+            retry: Duration::from_secs(1),
         }
     }
 }
@@ -139,7 +147,7 @@ struct State {
     outbox_limit: usize,
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Session>,
-    /// Running and stopping generations until the agent has been reaped.
+    /// Running and stopping agents until each has been reaped.
     processes: BTreeSet<String>,
     next: u64,
     idle_since: Option<Instant>,
@@ -169,7 +177,8 @@ struct Conn {
     next_ask: u64,
 }
 
-/// One live session: a generation of an indexed session.
+/// One live session: a generation of an indexed session. It may go through
+/// several agent processes.
 struct Session {
     rec: SessionRecord,
     /// The v1 index has a title but no provenance. Keep any existing name
@@ -178,7 +187,22 @@ struct Session {
     generation: String,
     agent: Agent,
     link: Box<dyn Link>,
+    /// The current process; events of any other are ignored.
+    process: String,
     ready: bool,
+    /// The agent is gone and the session waits to be resumed.
+    down: Option<Down>,
+    /// The cloud agent runs on, but the connection to it is gone.
+    offline: bool,
+    /// The cloud session, for the next one to replace.
+    server_session: String,
+    /// The agent can open earlier conversations, as far as known.
+    loads: bool,
+    /// What the agent must hear about an interrupted turn before the next.
+    note: Option<String>,
+    /// From the client that opened the session, for a restart.
+    mcp_servers: Raw,
+    meta: Object,
     /// What the opening editor negotiated for this generation.
     display: DisplayCaps,
     /// What the agent answered to new or load, without the session id,
@@ -224,14 +248,17 @@ enum Call {
         method: String,
         params: Raw,
     },
+    /// Puts a setting back after a restart.
+    Restore {
+        method: String,
+        params: Raw,
+    },
 }
 
 struct Start {
-    conn: u64,
-    id: Raw,
+    /// Who asked for the session; none when the Host resumes it.
+    client: Option<(u64, Raw)>,
     load: bool,
-    mcp_servers: Raw,
-    meta: Object,
 }
 
 struct Prompt {
@@ -239,10 +266,18 @@ struct Prompt {
     waiters: Vec<(u64, Raw)>,
     params: Raw,
     op: Option<String>,
+    /// The clients saw it already.
+    shown: bool,
 }
 
 struct Task {
     id: String,
+    from: u64,
+    /// As the client sent them, should the prompt turn out unsent.
+    params: Raw,
+    /// The note it carried.
+    note: Option<String>,
+    tools: Tools,
     /// Only the originating script is eligible to refuse a scripted ask.
     script: Option<u64>,
     /// The Host already fanned these blocks out. Some harnesses echo the
@@ -385,16 +420,17 @@ fn mcp_or_empty(raw_servers: Option<&Raw>) -> Raw {
     }
 }
 
-/// Only the reviewed assistant context is omitted. A user can still type
-/// or paste the preamble as part of their own message.
-fn handoff_context(block: &Value) -> bool {
+/// Only context written by the client is omitted. A user can still type
+/// or paste a preamble as part of their own message.
+fn context_note(block: &Value) -> bool {
     block["type"] == "text"
         && block["annotations"]["audience"]
             .as_array()
             .is_some_and(|a| a.len() == 1 && a[0] == "assistant")
-        && block["text"]
-            .as_str()
-            .is_some_and(|s| s.starts_with(sub_wire::acp::HANDOFF_INTRO))
+        && block["text"].as_str().is_some_and(|s| {
+            s.starts_with(sub_wire::acp::HANDOFF_INTRO)
+                || s.starts_with(sub_wire::acp::INTERRUPTED_INTRO)
+        })
 }
 
 /// The first line of a prompt's text, at most 80 characters.
@@ -410,7 +446,7 @@ fn prompt_title(params: &Raw) -> String {
         // Approval output and handoff notes are separate context blocks.
         // Never use a pasted key as a session label on disk or at exit.
         if sub_wire::privacy::likely_secret(line)
-            || handoff_context(block)
+            || context_note(block)
             || line.starts_with("I ran this command myself in ")
         {
             continue;
@@ -451,7 +487,7 @@ fn validated_title(value: &Value) -> Result<&str, RpcError> {
 fn block_digest(block: &Value) -> [u8; 32] {
     // Some harnesses echo a text block without its display annotations.
     let plain;
-    let block = if handoff_context(block) {
+    let block = if context_note(block) {
         plain = json!({"type":"text", "text":block["text"]});
         &plain
     } else {
@@ -666,15 +702,12 @@ impl Host {
         Ok(())
     }
 
-    fn agent_event(&self, session: &str, generation: &str, event: Event) {
+    fn agent_event(&self, session: &str, process: &str, event: Event) {
         self.with(|s| {
             if matches!(event, Event::Exited(_)) {
-                s.processes.remove(generation);
+                s.processes.remove(process);
             }
-            let current = s
-                .live
-                .get(session)
-                .is_some_and(|x| x.generation == generation);
+            let current = s.live.get(session).is_some_and(|x| x.process == process);
             if !current {
                 return;
             }
@@ -700,7 +733,7 @@ impl Host {
                         Some(why) => s.logf(&format!("session {session}: {agent} exited: {why}")),
                         None => s.logf(&format!("session {session}: {agent} exited")),
                     }
-                    s.end(session, "agent exited");
+                    s.lost(session, &Loss::Exited);
                 }
             }
         });
@@ -730,7 +763,22 @@ fn run_timers(host: &Weak<Host>) {
         for (id, due) in due {
             s.expire(&id, due);
         }
-        let next = s.live.values().filter_map(|x| x.due.map(|(t, _)| t)).min();
+        let retry: Vec<_> = s
+            .live
+            .iter()
+            .filter(|(_, x)| x.retry().is_some_and(|t| t <= now))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in retry {
+            s.recover(&id);
+            s.settle(&id);
+        }
+        let next = s
+            .live
+            .values()
+            .flat_map(|x| [x.due.map(|(t, _)| t), x.retry()])
+            .flatten()
+            .min();
         let wait = next.map_or(Duration::from_secs(1), |t| t.saturating_duration_since(now));
         let s = host
             .changed
@@ -742,12 +790,24 @@ fn run_timers(host: &Weak<Host>) {
 }
 
 impl Session {
+    fn retry(&self) -> Option<Instant> {
+        self.down.as_ref().and_then(|d| d.retry)
+    }
+
+    /// The agent has yet to open the session for the first time.
+    fn opening(&self) -> bool {
+        !self.ready && self.down.is_none()
+    }
+
     fn accepts_print(&self) -> bool {
         self.ready && self.task.is_none() && self.asks.is_empty() && self.queue.is_empty()
     }
 
     fn busy(&self) -> bool {
-        !self.clients.is_empty() || !self.ready || self.task.is_some() || self.background.is_some()
+        !self.clients.is_empty()
+            || self.opening()
+            || self.task.is_some()
+            || self.background.is_some()
     }
 
     /// The latest title is sent separately on attach so even a truncated
@@ -1266,7 +1326,7 @@ impl State {
                 let why = format!("session {} is already open on this connection", rec.id);
                 return self.fail(conn, id, RpcError::new(INVALID_REQUEST, why));
             }
-            if !live.ready {
+            if live.opening() {
                 let why = format!("session {} is still starting", rec.id);
                 return self.fail(conn, id, ext_error("conflict", why));
             }
@@ -1323,44 +1383,31 @@ impl State {
         load: bool,
     ) {
         let generation = random_id("g_");
-        let me = self.me.clone();
-        let (sid, sgen) = (rec.id.clone(), generation.clone());
-        let sink = Arc::new(move |event| {
-            if let Some(host) = me.upgrade() {
-                host.agent_event(&sid, &sgen, event);
-            }
-        });
-        let link = match source.start(
-            &agent,
-            &rec.workspace,
-            &self.version,
-            self.log.clone(),
-            sink,
-        ) {
-            Ok(link) => link,
+        let (process, link) = match self.launch(&rec, &agent, source) {
+            Ok(started) => started,
             Err(why) => return self.fail(conn, id, ext_error("providerUnavailable", why)),
         };
-        self.processes.insert(generation.clone());
         self.logf(&format!(
             "session {}: {} started in {} (generation {generation})",
             rec.id, agent.id, rec.workspace
         ));
-        let start = Start {
-            conn,
-            id,
-            load,
-            mcp_servers: mcp_or_empty(p.mcp_servers.as_ref()),
-            meta: p.meta.as_ref().map(strip_meta).unwrap_or_default(),
-        };
         let sid = rec.id.clone();
         let display = self.display(conn);
-        let mut session = Session {
+        let session = Session {
             keep_title: load && !rec.title.is_empty(),
             rec,
             generation,
             agent,
             link,
+            process,
             ready: false,
+            down: None,
+            offline: false,
+            server_session: String::new(),
+            loads: true,
+            note: None,
+            mcp_servers: mcp_or_empty(p.mcp_servers.as_ref()),
+            meta: p.meta.as_ref().map(strip_meta).unwrap_or_default(),
             display,
             setup: Object::new(),
             clients: BTreeSet::from([conn]),
@@ -1376,16 +1423,12 @@ impl State {
             due: None,
             announced: String::new(),
         };
-        let params = json!({
-            "protocolVersion": 1,
-            "clientCapabilities": display.locked(),
-            "clientInfo": { "name": "sub2agent", "title": "sub2agent Local Host", "version": self.version },
-        });
-        session.call("initialize", raw(&params), Call::Initialize(start));
         self.live.insert(sid.clone(), session);
         if let Some(c) = self.conns.get_mut(&conn) {
-            c.sessions.insert(sid);
+            c.sessions.insert(sid.clone());
         }
+        let client = Some((conn, id));
+        self.initialize_agent(&sid, Start { client, load });
         self.touch();
     }
 
@@ -1515,7 +1558,10 @@ impl State {
             return Some(status);
         };
         status["generation"] = s.generation.clone().into();
-        status["runtime"] = if s.ready { "live" } else { "starting" }.into();
+        s.runtime(&mut status);
+        if s.offline {
+            status["connection"] = "reconnecting".into();
+        }
         status["attachments"] = s.clients.len().into();
         status["background"] = s.background.is_some().into();
         status["queued"] = s.queue.len().into();
@@ -1566,7 +1612,7 @@ impl State {
                 "staleGeneration",
                 format!("session {sid} is now at generation {}", s.generation),
             )),
-            Some(_) if !s.ready => Err(ext_error(
+            Some(_) if s.opening() => Err(ext_error(
                 "conflict",
                 format!("session {sid} is still starting"),
             )),
@@ -1806,9 +1852,13 @@ impl State {
             let why = format!("session {sid} is not open on this connection");
             return self.fail(conn, id, RpcError::new(NOT_FOUND, why));
         };
-        if !s.ready {
+        if s.opening() {
             let why = format!("session {sid} is still starting");
             return self.fail(conn, id, RpcError::new(INVALID_REQUEST, why));
+        }
+        if s.down.is_some() {
+            let why = "The agent is not connected. Send a message to resume the session first";
+            return self.fail(conn, id, ext_error("interrupted", why));
         }
         if msg.method == "session/set_config_option"
             && (!s.display.boolean || !self.conns.get(&conn).is_some_and(|c| c.display.boolean))
@@ -1855,7 +1905,7 @@ impl State {
             let why = format!("session {sid} is not open on this connection");
             return self.fail(conn, id, RpcError::new(NOT_FOUND, why));
         };
-        if !s.ready {
+        if s.opening() {
             let why = format!("session {sid} is still starting");
             return self.fail(conn, id, RpcError::new(INVALID_REQUEST, why));
         }
@@ -1931,8 +1981,10 @@ impl State {
             waiters: vec![(conn, id)],
             params: msg.params.clone().unwrap_or_else(null),
             op,
+            shown: false,
         });
         self.next_task(&sid);
+        self.recover(&sid);
         self.settle(&sid);
     }
 
@@ -1943,7 +1995,7 @@ impl State {
         let Some(s) = self.live.get_mut(sid) else {
             return;
         };
-        if s.task.is_some() {
+        if s.task.is_some() || !s.ready || s.clients.is_empty() {
             return;
         }
         let Some(prompt) = s.queue.pop_front() else {
@@ -1974,12 +2026,18 @@ impl State {
         ahead.outcome = "interrupted".into();
         ahead.updated = Utc::now();
         // Everyone sees the input that now runs, as the agent replays it.
-        let mut blocks: Value = decode(Some(&prompt.params)).unwrap_or_default();
+        let noted = s
+            .note
+            .as_deref()
+            .and_then(|note| recovery::with_note(&prompt.params, note));
+        let note = noted.as_ref().and_then(|_| s.note.take());
+        let sent = noted.as_ref().unwrap_or(&prompt.params);
+        let mut blocks: Value = decode(Some(sent)).unwrap_or_default();
         let mut echoes = Vec::new();
         let mut fingerprints = VecDeque::new();
         for block in blocks["prompt"].as_array_mut().into_iter().flatten() {
             fingerprints.push_back(block_digest(block));
-            if handoff_context(block) {
+            if prompt.shown || context_note(block) {
                 continue;
             }
             let params = json!({
@@ -1993,10 +2051,14 @@ impl State {
             s.journal.push(Update::all(line.clone()));
             echoes.push(line);
         }
-        let params = rewrite_params(Some(&prompt.params), &s.rec.native_id);
+        let params = rewrite_params(Some(sent), &s.rec.native_id);
         s.call("session/prompt", params, Call::Prompt(task_id.clone()));
         s.task = Some(Task {
             id: task_id,
+            from: prompt.from,
+            params: prompt.params,
+            note,
+            tools: Tools::default(),
             script,
             echoes: fingerprints,
             waiters: prompt.waiters,
@@ -2027,7 +2089,11 @@ impl State {
             .and_then(|r| decode::<Value>(Some(r)))
             .and_then(|v| v.get("stopReason")?.as_str().map(String::from))
             .filter(|r| !r.is_empty());
-        s.rec.outcome = stop.unwrap_or_else(|| "failed".into());
+        let failed = match &outcome {
+            Err(e) if e.reason().as_deref() == Some("interrupted") => "interrupted",
+            _ => "failed",
+        };
+        s.rec.outcome = stop.unwrap_or_else(|| failed.into());
         s.rec.updated = Utc::now();
         let rec = s.rec.clone();
         s.complete(task.op.as_deref(), &outcome);
@@ -2168,7 +2234,7 @@ impl State {
         let Some(s) = self
             .live
             .get(&sid)
-            .filter(|s| s.clients.contains(&conn) && s.ready)
+            .filter(|s| s.clients.contains(&conn) && !s.opening())
         else {
             return;
         };
@@ -2176,12 +2242,16 @@ impl State {
             return;
         }
         if msg.method != "session/cancel" {
+            if s.down.is_some() {
+                return;
+            }
             let params = rewrite_params(msg.params.as_ref(), &s.rec.native_id);
             return s.notify(&msg.method, params);
         }
         // Cancels the running task and this client's waiting prompts.
         self.cancel_task(&sid);
         self.drop_queue(&sid, Some(conn));
+        self.give_up(&sid);
         self.settle(&sid);
     }
 
@@ -2227,6 +2297,7 @@ impl State {
         }
         // Replay and the current turn snapshot form one ordered prefix.
         // A joining UI must know the turn is active before load completes.
+        self.recover(sid);
         self.settle(sid);
         setup
     }
@@ -2317,7 +2388,7 @@ impl State {
             self.touch();
             return;
         };
-        if !s.ready && s.clients.is_empty() {
+        if s.opening() && s.clients.is_empty() {
             return self.end(sid, "client left");
         }
         let now = Instant::now();
@@ -2382,7 +2453,13 @@ impl State {
                 self.drop_queue(sid, None);
                 self.settle(sid);
             }
-            Due::Cancelled => self.end(sid, "agent did not finish after cancellation"),
+            Due::Cancelled if s.offline => {
+                // Its tools are stopped and the cancel goes out first.
+                let result = raw(&json!({ "stopReason": "cancelled" }));
+                self.finish_task(sid, Ok(result));
+                self.settle(sid);
+            }
+            Due::Cancelled => self.lost(sid, &Loss::Stuck),
             Due::Unload => self.end(sid, "idle"),
         }
     }
@@ -2410,7 +2487,7 @@ impl State {
                 self.fail(conn, id, error.clone());
             }
         }
-        if s.ready {
+        if !s.opening() {
             // Whatever ran is recorded; also undoes the outcome written
             // ahead when nothing ran.
             self.put(s.rec.clone());
@@ -2423,10 +2500,12 @@ impl State {
         for call in std::mem::take(&mut s.calls).into_values() {
             match call {
                 Call::Initialize(st) | Call::New(st) | Call::Fresh(st) | Call::Load(st) => {
-                    self.fail(st.conn, st.id, error.clone());
+                    if let Some((conn, id)) = st.client {
+                        self.fail(conn, id, error.clone());
+                    }
                 }
                 Call::Forward { conn, id, .. } => self.fail(conn, id, error.clone()),
-                Call::Prompt(_) => {}
+                Call::Prompt(_) | Call::Restore { .. } => {}
             }
         }
         s.link.stop(self.timers.stop_grace);
@@ -2476,7 +2555,12 @@ impl State {
                     .and_then(|s| s.task.as_ref())
                     .is_some_and(|t| t.id == task)
                 {
-                    self.finish_task(sid, outcome);
+                    match outcome.as_ref().err().and_then(RpcError::reason).as_deref() {
+                        Some(LOST_CONNECTION) => self.lost(sid, &Loss::Connection),
+                        Some(LOST_AGENT) => self.lost(sid, &Loss::Exited),
+                        Some(LOST_UNSENT) => self.prompt_unsent(sid),
+                        _ => self.finish_task(sid, outcome),
+                    }
                 }
             }
             Call::Forward {
@@ -2500,6 +2584,20 @@ impl State {
                 });
                 self.send(conn, &Msg::answer(id, result));
             }
+            Call::Restore { method, params } => match outcome {
+                Ok(result) => {
+                    self.track_setup(sid, 0, &method, &params, &result);
+                    self.restore(sid);
+                }
+                Err(e)
+                    if e.reason()
+                        .is_some_and(|r| r == LOST_CONNECTION || r == LOST_UNSENT) =>
+                {
+                    self.recovery_failed(sid, e);
+                }
+                // The setting still differs, which `restore` reports.
+                Err(_) => self.restore(sid),
+            },
             Call::Initialize(start) => self.initialized(sid, start, outcome),
             Call::New(start) | Call::Fresh(start) | Call::Load(start) => {
                 self.opened(sid, start, outcome);
@@ -2508,22 +2606,13 @@ impl State {
     }
 
     /// Fails a start: the client gets the agent's refusal, the session ends.
-    /// A sign-in refusal keeps its code and gains a hint.
-    fn start_failed(&mut self, sid: &str, start: Start, mut error: RpcError) {
-        if error.code == AUTH_REQUIRED {
-            let agent = self
-                .live
-                .get(sid)
-                .map(|s| s.agent.id.clone())
-                .unwrap_or_default();
-            let action = if agent.starts_with(crate::cloud::PREFIX) {
-                "run `sub acp --login` and reconnect"
-            } else {
-                "sign in with the agent's own CLI, then retry"
-            };
-            error.message = format!("{agent}: {} ({action})", error.message);
-        }
-        self.fail(start.conn, start.id, error);
+    /// One the Host wanted to resume stays interrupted instead.
+    fn start_failed(&mut self, sid: &str, start: Start, error: RpcError) {
+        let error = self.sign_in_hint(sid, error);
+        let Some((conn, id)) = start.client else {
+            return self.recovery_failed(sid, error);
+        };
+        self.fail(conn, id, error);
         self.end(sid, "start failed");
     }
 
@@ -2547,12 +2636,16 @@ impl State {
             );
             return self.start_failed(sid, start, RpcError::new(INTERNAL, why));
         }
-        let loads = v.pointer("/agentCapabilities/loadSession") == Some(&json!(true));
+        // Without a server nobody knows what the agent can do. Asking it
+        // brings the real reason, or an answer from a server that is back.
+        let loads = v.pointer("/agentCapabilities/loadSession") == Some(&json!(true))
+            || v["_meta"][META_NOT_CONNECTED] == true;
+        s.loads = loads;
         let mut params = json!({ "cwd": s.rec.workspace });
         let mut params_obj: Object = decode(Some(&raw(&params))).unwrap_or_default();
-        params_obj.insert("mcpServers".into(), start.mcp_servers.clone());
-        if !start.meta.is_empty() {
-            params_obj.insert("_meta".into(), raw(&start.meta));
+        params_obj.insert("mcpServers".into(), s.mcp_servers.clone());
+        if !s.meta.is_empty() {
+            params_obj.insert("_meta".into(), raw(&s.meta));
         }
         if !start.load || s.rec.outcome.is_empty() {
             // A session where no turn ever ran may have no history in the
@@ -2565,7 +2658,10 @@ impl State {
             return s.call("session/new", raw(&params_obj), call);
         }
         if !loads {
-            let why = format!("{} cannot load earlier sessions", s.agent.id);
+            let mut why = format!("{} cannot load earlier sessions", s.agent.id);
+            if start.client.is_none() {
+                why += ". Start a new conversation to go on";
+            }
             return self.start_failed(sid, start, ext_error("historyUnavailable", why));
         }
         params = json!(s.rec.native_id);
@@ -2600,19 +2696,22 @@ impl State {
                 return self.start_failed(sid, start, RpcError::new(INTERNAL, why));
             }
         }
-        s.ready = true;
         s.setup = object.clone();
+        let Some((conn, id)) = start.client else {
+            return self.restore(sid);
+        };
+        s.ready = true;
         if !start.load {
             object.insert("sessionId".into(), raw(&sid));
         } else {
-            if s.keep_title && !self.conns.get(&start.conn).is_some_and(|c| c.opt_in.print) {
+            if s.keep_title && !self.conns.get(&conn).is_some_and(|c| c.opt_in.print) {
                 let update = s.title_update();
-                self.send(start.conn, &update);
+                self.send(conn, &update);
             }
             self.announce(sid);
         }
-        display::filter_setup(&mut object, self.display(start.conn));
-        self.reply(start.conn, start.id, raw(&object));
+        display::filter_setup(&mut object, self.display(conn));
+        self.reply(conn, id, raw(&object));
     }
 
     /// Keeps the setup a joining client gets current, and tells the other
@@ -2657,6 +2756,9 @@ impl State {
             }
             _ => return,
         };
+        if s.down.is_some() {
+            return; // announced once all of them are back
+        }
         let params = json!({ "sessionId": sid, "update": update });
         let notice = Msg::notification("session/update", raw(&params));
         self.broadcast(sid, Update::new(notice, &update), Some(conn));
@@ -2745,6 +2847,9 @@ impl State {
     }
 
     fn agent_notification(&mut self, sid: &str, mut msg: Msg) {
+        if msg.method == CONNECTION {
+            return self.connection(sid, &msg);
+        }
         // Only the Host can publish Host activity and generation tokens.
         if msg.method.starts_with("_com.subagent/") {
             return;
@@ -2769,6 +2874,15 @@ impl State {
             return;
         }
         let update = &v["update"];
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        // Clients have the history already; a resumed agent replays it.
+        let quiet = s.down.is_some() && kind != Some("available_commands_update");
+        if quiet && !matches!(kind, Some("current_mode_update" | "config_option_update")) {
+            return;
+        }
+        if let Some(task) = &mut s.task {
+            task.tools.track(update);
+        }
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("user_message_chunk") if msg.method == "session/update" => {
                 if let Some(task) = &mut s.task
@@ -2825,6 +2939,9 @@ impl State {
                 }
             }
             _ => {}
+        }
+        if quiet {
+            return;
         }
         let notice = Msg::notification(&msg.method, rewrite_params(msg.params.as_ref(), sid));
         if msg.method == "session/update" {

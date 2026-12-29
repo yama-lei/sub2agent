@@ -102,6 +102,7 @@ impl Client {
         for effect in effects {
             match effect {
                 Effect::Shell(_) => panic!("nobody runs commands here"),
+                Effect::Return(_) => panic!("every message is sent here"),
                 Effect::Prompt(message) => {
                     let request =
                         acp::PromptRequest::new(self.session.session_id().clone(), message.content);

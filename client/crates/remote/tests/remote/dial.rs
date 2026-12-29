@@ -15,7 +15,9 @@ async fn failure(
     options: Options,
 ) -> (Option<u16>, String) {
     match connect(config, options).await {
-        Err(Error::Dial { status, message }) => (status, message),
+        Err(Error::Dial {
+            status, message, ..
+        }) => (status, message),
         Err(other) => panic!("{other:?}"),
         Ok(_) => panic!("connected"),
     }

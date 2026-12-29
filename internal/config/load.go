@@ -267,6 +267,7 @@ func DefaultServer() ServerConfig {
 		Listen:        "127.0.0.1:8443",
 		DataDir:       dataDir,
 		IdleHibernate: "8m",
+		OfflineCancel: "2m",
 		SpoolBytes:    16 * 1024 * 1024,
 		Database: DatabaseConfig{
 			Driver: "sqlite",
@@ -329,6 +330,11 @@ func LoadServer(path string) (ServerConfig, error) {
 	if v := os.Getenv("SUB2AGENTD_GITHUB_WEBHOOK_SECRET"); v != "" {
 		cfg.GitHub.WebhookSecret = v
 	}
+	if v := cfg.OfflineCancel; v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+			return cfg, fmt.Errorf("offline_cancel = %q: want a positive duration such as \"2m\"", v)
+		}
+	}
 	if err := checkSandboxHome(cfg.Sandbox.Home); err != nil {
 		return cfg, err
 	}
@@ -385,6 +391,14 @@ func (c ServerConfig) IdleDuration() time.Duration {
 		return d
 	}
 	return 8 * time.Minute
+}
+
+// OfflineCancelDuration parses OfflineCancel, defaulting to 2m.
+func (c ServerConfig) OfflineCancelDuration() time.Duration {
+	if d, err := time.ParseDuration(c.OfflineCancel); err == nil && d > 0 {
+		return d
+	}
+	return 2 * time.Minute
 }
 
 // decodeStrict decodes a TOML file and rejects keys the config does not

@@ -69,3 +69,18 @@ func (s *Spool) ReplaySince(afterSeq uint64) ([][]byte, bool) {
 	}
 	return out, true
 }
+
+// Drop removes frames, so that no replay sends them.
+func (s *Spool) Drop(seqs map[uint64]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make([]spooledFrame, 0, len(s.items))
+	for _, it := range s.items {
+		if seqs[it.seq] {
+			s.curBytes -= it.size
+		} else {
+			kept = append(kept, it)
+		}
+	}
+	s.items = kept
+}

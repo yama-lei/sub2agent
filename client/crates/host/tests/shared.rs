@@ -695,8 +695,13 @@ fn stalled_turn_cannot_be_left_running_by_reattaching_after_cancellation() {
         code(&c.err("session/prompt", prompt_params(&id, "do not run"))),
         "conflict"
     );
-    wait_for("cancellation grace", || r.host.live_count() == 0);
+    // The agent is shut down; the session stays with its terminal.
+    wait_for("cancellation grace", || {
+        status(&mut c, &id)["runtime"] == "interrupted"
+    });
     assert_eq!(status(&mut c, &id)["lastOutcome"], "interrupted");
+    c.hang_up();
+    wait_for("the session to unload", || r.host.live_count() == 0);
 }
 
 #[test]

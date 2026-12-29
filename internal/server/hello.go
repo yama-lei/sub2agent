@@ -44,6 +44,21 @@ func (g *Gateway) validateHello(h *proto.HelloPayload) error {
 			return fmt.Errorf("invalid MCP-over-ACP offer")
 		}
 	}
+	if v, ok := h.EnvMeta[reattachOffer]; ok {
+		first := h.SessionID == "" && v == "1" && h.EnvMeta[mcpLane] != ""
+		back := h.SessionID != "" && registrationID(v)
+		if h.Mode != proto.ModeACP || !first && !back {
+			return fmt.Errorf("invalid %s offer", reattachOffer)
+		}
+	}
+	if h.Replaces != "" {
+		if err := proto.ValidSessionID(h.Replaces); err != nil {
+			return fmt.Errorf("replaces: %w", err)
+		}
+		if h.SessionID != "" {
+			return fmt.Errorf("replaces: not with a session_id")
+		}
+	}
 	if h.Model != "" {
 		if err := proto.ValidModel(h.Model); err != nil {
 			return err
