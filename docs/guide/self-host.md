@@ -104,6 +104,7 @@ client_dir = "./bin/clients"
 - **Dashboard**：今日轮次、Token 和花费（对照每日预算），近 14 天用量，可用的 Agent 和正在运行的会话。
 - **Usage**：按时间范围、Agent 和模型筛选自己的用量，查看每一轮的明细。
 - **Sessions**：自己的会话历史。会话只记录项目文件夹的名称，从不记录完整路径。
+- **Agent settings**：自己的云端 Agent 默认权限、上下文压缩、全局技能和插件，见 [Agent 设置](./agent-settings.md)。
 - **API keys**、**Get started**、**Profile**：管理自己的密钥（可重命名、吊销），查看连接命令，修改密码。
 - **Overview**（管理员）：用户数、各 Agent 账户池的容量与状态、全员用量和排行。
 - **Accounts**、**Users**（管理员）：管理 Agent 账户和用户，可以查看某个用户的密钥并吊销，或跳转到该用户的用量和会话。
@@ -148,4 +149,4 @@ opencode = "opencode"
 
 opencode 也接受它自己为 API key 写出的 `auth.json`。opencode 只通过 ACP 运行：它的终端模式不再提供，因为自带工具会在服务器上操作。所有 Agent 和子代理的本地文件与 Shell 工具都已关闭，不读取项目里的 opencode 配置、命令或插件，也不能分享对话。
 
-客户端使用 `sub --agent cloud:pi`、`sub --agent cloud:omp` 或 `sub --agent cloud:opencode`。云端 ACP 只公布经过筛选的命令，包括 `/compact`，以及 pi 和 omp 中项目技能的 `/skill:<名称>`，写入和执行命令需逐次批准。本地安装的 Agent 仍使用自己的登录和权限。
+客户端使用 `sub --agent cloud:pi`、`sub --agent cloud:omp` 或 `sub --agent cloud:opencode`。云端 ACP 只公布经过筛选的命令，包括 `/compact`，以及 pi 和 omp 中项目技能的 `/skill:<名称>`，写入和执行命令默认需逐次批准，用户可以在 [Agent 设置](./agent-settings.md)里改。本地安装的 Agent 仍使用自己的登录和权限。

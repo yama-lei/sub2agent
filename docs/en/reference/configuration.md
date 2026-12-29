@@ -106,7 +106,7 @@ home = "/home/dev"
 | Setting | Purpose |
 | --- | --- |
 | `listen` | Listen address of the gateway. |
-| `data_dir` | Data folder. Defaults to `~/.local/share/sub2agent`. |
+| `data_dir` | Data folder. Defaults to `~/.local/share/sub2agent`. Its `homes/` holds each user's [agent settings](../guide/agent-settings.md). |
 | `client_dir` | Folder with the binaries from `make clients`. Empty turns downloads off. |
 | `public_url` | The external HTTP(S) origin the portal uses in install and connection commands. |
 | `[database].dsn` | Path of the SQLite file. Check it when you change the data folder. |

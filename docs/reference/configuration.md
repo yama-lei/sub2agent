@@ -106,7 +106,7 @@ home = "/home/dev"
 | 设置 | 用途 |
 | --- | --- |
 | `listen` | 网关监听地址。 |
-| `data_dir` | 服务数据目录。默认位于 `~/.local/share/sub2agent`。 |
+| `data_dir` | 服务数据目录。默认位于 `~/.local/share/sub2agent`。其中的 `homes/` 保存各用户的 [Agent 设置](../guide/agent-settings.md)。 |
 | `client_dir` | `make clients` 生成的二进制目录。留空会关闭服务端下载。 |
 | `public_url` | 门户生成安装和连接命令使用的外部 HTTP(S) 源地址。 |
 | `[database].dsn` | SQLite 文件路径。调整数据目录时一起检查该项。 |
