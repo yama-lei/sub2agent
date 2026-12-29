@@ -409,12 +409,18 @@ impl Transcript {
         buf.set_stringn(x, y, text, usize::from(area.width), style);
     }
 
-    /// Rows of an item including the blank line after it.
+    /// Rows of an item including the blank line after it. Calls of one row
+    /// form a list with the calls that follow.
     fn height_of(&mut self, item: usize, header: &[Line<'static>], all: &[Block]) -> usize {
         match item.checked_sub(1) {
             None => header.len() + 1,
             Some(index) if index < all.len() => match self.layout(index, all) {
                 0 => 0,
+                1 if matches!(all[index].kind, BlockKind::Tool(_)) => {
+                    let next = all.get(self.group(index, all).end);
+                    let listed = next.is_some_and(|b| matches!(b.kind, BlockKind::Tool(_)));
+                    1 + usize::from(!listed)
+                }
                 rows => rows + 1,
             },
             Some(_) => 0,

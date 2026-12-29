@@ -51,33 +51,25 @@ fn play(name: &str, last: &str, width: u16, layout: &str) -> App {
     app
 }
 
-/// Every row of a frame ends in the last column, whatever is in it.
-fn assert_frames_are_closed(name: &str, app: &App, width: u16) {
+/// A rail belongs to the call above it, and narrow screens have none.
+fn assert_rails_follow_a_call(name: &str, app: &App, width: u16) {
     app.with(|screen| {
-        let mut frames = 0;
-        for row in 0..ROWS {
-            let at = |column| screen.cell(row, column).map_or("", |cell| cell.contents());
-            let ends = match at(0) {
-                "┌" => "┐",
-                "│" => "│",
-                "└" => "┘",
-                _ => continue,
-            };
-            frames += 1;
+        let at = |row| screen.cell(row, 0).map_or("", |cell| cell.contents());
+        for row in (1..ROWS).filter(|row| at(*row) == "│") {
             let text = screen.contents_between(row, 0, row, width);
-            assert_eq!(at(width - 1), ends, "{name} at {width}: {text}");
+            assert!(width >= 40, "{name} at {width}: {text}");
+            assert!(
+                matches!(at(row - 1), "│" | "●" | "✓" | "✗" | "!" | "○"),
+                "{name} at {width}: {text}"
+            );
         }
-        assert!(
-            frames == 0 || width >= 40,
-            "{name} at {width}: {frames} rows"
-        );
     });
 }
 
 fn check(name: &str, last: &str) {
     for width in WIDTHS {
         let app = play(name, last, width, "cards");
-        assert_frames_are_closed(name, &app, width);
+        assert_rails_follow_a_call(name, &app, width);
     }
     play(name, last, 100, "compact");
 }
@@ -85,6 +77,29 @@ fn check(name: &str, last: &str) {
 #[test]
 fn every_tool() {
     check("gallery-tools", "That was every tool.");
+}
+
+#[test]
+fn success_is_quiet_and_failure_says_why() {
+    let app = play("gallery-tools", "That was every tool.", 100, "cards");
+    let text = app.text();
+    // Redrawn rows may end in spaces.
+    let text: String = text
+        .lines()
+        .map(|row| format!("{}\n", row.trim_end()))
+        .collect();
+    for shown in [
+        "✓ Edit src/pool.js  +1 · −2\n",
+        "✗ $ npm run lint  exit 1\n",
+        "'depth' is never used",
+        "String to replace not found in file.",
+        "! Explored 2 files, 3 searches  1 failed\n",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    for hidden in ["export const DEPTH = 4", "pool drains"] {
+        assert!(!text.contains(hidden), "{hidden}: {text}");
+    }
 }
 
 #[test]

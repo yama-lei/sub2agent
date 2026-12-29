@@ -214,7 +214,7 @@ fn scrolling_up_stays_put_while_output_arrives() {
 fn the_screen_follows_a_resize() {
     let mut app = App::mock(Value::Null);
     app.send("plan and tool");
-    app.see("README.md");
+    app.see("$ ls -la  3 lines");
     for (columns, rows) in [(40, 12), (1, 1), (7, 3), (3, 20), (120, 40)] {
         app.resize(columns, rows);
         std::thread::sleep(Duration::from_millis(120));
@@ -235,9 +235,9 @@ fn tools_fold_and_unfold() {
                     "content": [{"type": "content", "content": {"type": "text", "text": output}}]}}
     ]}]}));
     app.send("go");
-    // The end of what a command wrote says how it went.
-    app.see("9 lines above");
-    assert!(app.text().contains("out 12") && !app.text().contains("out 9"));
+    // What went well takes one row that says there is more.
+    app.see("Run it  12 lines");
+    assert!(!app.text().contains("out 12"));
     app.keys("\x0f");
     app.see("out 9");
     app.keys("\x0f");

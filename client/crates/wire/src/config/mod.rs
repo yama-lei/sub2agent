@@ -154,10 +154,10 @@ word_enum! {
 word_enum! {
     #[derive(Default)]
     TuiLayout, "tui.layout", {
-        /// A frame around each call with something to show.
+        /// A coloured rail beside what a call has to show.
         #[default]
         Cards = "cards",
-        /// Rows without frames.
+        /// The same without the rail.
         Compact = "compact",
     }
 }

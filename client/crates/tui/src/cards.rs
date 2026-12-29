@@ -3,6 +3,9 @@
 //! What a call means comes from [`Activity`], so nothing here asks which
 //! agent is running. A call first becomes a [`Card`]; only `Card::draw`
 //! knows the two layouts.
+//!
+//! What went well takes one row; what runs or failed shows why it needs a
+//! look. Unfolded, everything shows.
 
 use acp_client::schema as acp;
 use ratatui::text::{Line, Span};
@@ -15,14 +18,13 @@ use crate::editor::columns;
 use crate::theme;
 
 /// Rows of output shown of a folded command: how it ended matters most.
-const DONE_ROWS: usize = 3;
 const FAILED_ROWS: usize = 8;
 const RUNNING_ROWS: usize = 5;
 const TEXT_ROWS: usize = 4;
 const DIFF_ROWS: usize = 24;
 const INPUT_ROWS: usize = 3;
-/// Narrower than this a frame costs more than it helps.
-const FRAME_WIDTH: u16 = 40;
+/// Narrower than this a rail costs more than it helps.
+const RAIL_WIDTH: u16 = 40;
 /// Enough to fill the preview rows on any screen.
 const PREVIEW_LINE_CHARS: usize = 2000;
 
@@ -47,11 +49,13 @@ enum State {
     Running,
     Done,
     Failed,
+    /// Some calls of a group failed.
+    Mixed,
     /// Neither: the user skipped it.
     Open,
 }
 
-/// One tool call or a group of them, before it gets a frame.
+/// One tool call or a group of them, before it is drawn.
 struct Card {
     state: State,
     verb: String,
@@ -60,8 +64,6 @@ struct Card {
     path: bool,
     facts: Vec<Span<'static>>,
     body: Vec<Line<'static>>,
-    /// Whether it may get a frame.
-    boxed: bool,
 }
 
 /// Neighbouring calls of one group, or a single call.
@@ -81,15 +83,18 @@ pub fn asked(asked: &Asked, view: View<'_>) -> Vec<Line<'static>> {
 }
 
 impl View<'_> {
-    fn framed(self) -> bool {
-        self.scene.layout == TuiLayout::Cards && self.width >= FRAME_WIDTH
+    fn railed(self) -> bool {
+        self.scene.layout == TuiLayout::Cards && self.width >= RAIL_WIDTH
     }
 
-    /// Columns inside a frame; without one there are more.
+    /// Columns beside the rail, or the indent that replaces it.
     fn inner(self) -> u16 {
-        self.width
-            .saturating_sub(if self.framed() { 4 } else { 2 })
-            .max(1)
+        self.width.saturating_sub(2).max(1)
+    }
+
+    /// Went well and is not unfolded: one row says enough.
+    fn quiet(self, card: &Card) -> bool {
+        !self.expanded && card.state == State::Done
     }
 
     fn call(self, call: &ToolCall) -> Card {
@@ -108,7 +113,9 @@ impl View<'_> {
                 card.body = if self.expanded {
                     self.agent_work(call, prompt.as_deref(), result.as_deref())
                 } else {
-                    self.agent_news(call, result.as_deref(), TEXT_ROWS)
+                    let failed = card.state == State::Failed;
+                    let rows = if failed { TEXT_ROWS } else { 1 };
+                    self.agent_news(call, result.as_deref(), rows)
                 };
                 return card;
             }
@@ -116,8 +123,7 @@ impl View<'_> {
                 Some(asked) => return self.answers(asked),
                 None => {
                     let mut card = self.card(call, "Question", &call.title);
-                    card.boxed = false;
-                    if call.finished() {
+                    if call.finished() && !self.quiet(&card) {
                         self.text(&call.output(), TEXT_ROWS, &mut card.body);
                     }
                     return card;
@@ -134,8 +140,12 @@ impl View<'_> {
             }
             Activity::Other => return self.other(call),
         };
+        let activity = call.activity();
+        if self.quiet(&card) && !matches!(activity, Activity::Plan(_)) {
+            return card;
+        }
         // Whatever else came with it is not lost.
-        let edit = matches!(call.activity(), Activity::Edit(_));
+        let edit = matches!(activity, Activity::Edit(_));
         for content in &call.content {
             match content {
                 ToolContent::Diff { path, old, new } if !edit => self.fold(
@@ -164,7 +174,6 @@ impl View<'_> {
             path: false,
             facts,
             body: Vec::new(),
-            boxed: true,
         }
     }
 
@@ -205,7 +214,15 @@ impl View<'_> {
         let keep = match card.state {
             State::Failed => FAILED_ROWS,
             State::Running => RUNNING_ROWS,
-            _ => DONE_ROWS,
+            _ => {
+                // Says that there is something to unfold.
+                let lines = run.output.trim().lines().count();
+                if lines > 0 {
+                    let lines = count(lines, "line", "lines");
+                    card.facts.insert(0, Span::styled(lines, theme::DIM));
+                }
+                return card;
+            }
         };
         card.body = ending(&run.output, keep, inner);
         card
@@ -239,7 +256,11 @@ impl View<'_> {
                 card.path = true;
                 card
             }
-            files => self.card(call, "Edit", &format!("{} files", files.len())),
+            files => {
+                let names: Vec<_> = files.iter().map(|(path, _)| self.short(path)).collect();
+                let subject = format!("{} files: {}", files.len(), names.join(", "));
+                self.card(call, "Edit", &subject)
+            }
         };
         if !failed {
             let mut facts = counts(edits.iter());
@@ -252,14 +273,13 @@ impl View<'_> {
             card.facts.splice(0..0, facts);
         }
         // Why it failed matters more than what it would have changed.
-        if failed || self.expanded || files.is_empty() {
+        if failed || self.expanded {
             self.text(&call.output(), FAILED_ROWS, &mut card.body);
         }
-        if failed && !self.expanded {
+        if !self.expanded {
             return card;
         }
         let inner = self.inner();
-        let keep = (DIFF_ROWS / files.len().max(1)).max(4);
         for (path, parts) in &files {
             if files.len() > 1 {
                 let counts = counts(parts.iter().copied());
@@ -276,12 +296,11 @@ impl View<'_> {
                 }
                 card.body.push(Line::from(head));
             }
-            let mut lines = Vec::new();
             for (index, part) in parts.iter().enumerate() {
                 if index > 0 {
-                    lines.push(Line::styled("⋮", theme::DIM));
+                    card.body.push(Line::styled("⋮", theme::DIM));
                 }
-                lines.extend(sub_render::diff_from(
+                card.body.extend(sub_render::diff_from(
                     path,
                     part.old.as_deref(),
                     &part.new,
@@ -289,7 +308,6 @@ impl View<'_> {
                     inner,
                 ));
             }
-            self.fold(lines, keep, &mut card.body);
         }
         card
     }
@@ -349,8 +367,7 @@ impl View<'_> {
             Card {
                 state: match running {
                     Some(_) => State::Running,
-                    None if failed == calls.len() => State::Failed,
-                    None => State::Done,
+                    None => ended(failed, calls.len()),
                 },
                 verb: if running.is_some() {
                     "Exploring"
@@ -362,10 +379,8 @@ impl View<'_> {
                 path: false,
                 facts,
                 body: Vec::new(),
-                boxed: false,
             }
         };
-        card.boxed = false;
         let inner = self.width.saturating_sub(2).max(1);
         for call in calls {
             let failed = state(call) == State::Failed;
@@ -412,19 +427,13 @@ impl View<'_> {
         } else {
             self.card(call, "Fetch", &web.what)
         };
-        card.boxed = false;
         if self.expanded {
             card.body = sub_render::markdown(&web.output, self.inner());
         } else if card.state == State::Failed {
-            self.text(&output(call), DONE_ROWS, &mut card.body);
+            self.text(&output(call), TEXT_ROWS, &mut card.body);
         } else if !web.sites.is_empty() {
-            let sites = format!(
-                "{}: {}",
-                count(web.sites.len(), "site", "sites"),
-                web.sites.join(", ")
-            );
-            let sites = crate::view::cut(&sites, self.width.saturating_sub(2));
-            card.body.push(Line::styled(sites, theme::DIM));
+            let sites = count(web.sites.len(), "site", "sites");
+            card.facts.insert(0, Span::styled(sites, theme::DIM));
         }
         card
     }
@@ -545,7 +554,6 @@ impl View<'_> {
                 path: false,
                 facts: self.agent_facts(call),
                 body: Vec::new(),
-                boxed: false,
             };
             body.push(row.line(inner));
             let within = View {
@@ -563,8 +571,7 @@ impl View<'_> {
         }
         Card {
             state: match running {
-                0 if failed > 0 => State::Failed,
-                0 => State::Done,
+                0 => ended(failed, calls.len()),
                 _ => State::Running,
             },
             verb: count(calls.len(), "agent", "agents"),
@@ -572,7 +579,6 @@ impl View<'_> {
             path: false,
             facts,
             body,
-            boxed: true,
         }
     }
 
@@ -606,7 +612,6 @@ impl View<'_> {
             path: false,
             facts: Vec::new(),
             body,
-            boxed: false,
         }
     }
 
@@ -618,6 +623,12 @@ impl View<'_> {
             tool_name(&title)
         };
         let mut card = self.card(call, &title, "");
+        if self.quiet(&card) {
+            if let Some(input) = call.raw_input.as_ref().filter(|input| !input.is_null()) {
+                card.subject = self.input_rows(input, &title).join(" · ");
+            }
+            return card;
+        }
         let inner = self.inner();
         if self.expanded {
             for (path, line) in &call.locations {
@@ -730,47 +741,38 @@ impl View<'_> {
 
 impl Card {
     fn draw(self, view: View<'_>) -> Vec<Line<'static>> {
-        let width = view.width;
-        if self.body.is_empty() || !self.boxed || !view.framed() {
-            let mut lines = vec![self.line(width)];
+        let mut lines = vec![self.line(view.width)];
+        if !view.railed() {
             if !self.body.is_empty() {
                 lines.extend(hang(self.body, Span::raw("  "), "  "));
             }
             return lines;
         }
-        let tail = self.tail(width / 2);
-        let taken = 8 + span_columns(&tail);
-        let head = self.head(width.saturating_sub(taken));
-        let fill = width.saturating_sub(taken - 1 + span_columns(&head));
-        let mut top = vec![Span::styled("┌─ ", theme::RULE)];
-        top.extend(head);
-        top.push(Span::styled(
-            format!(" {} ", "─".repeat(usize::from(fill))),
-            theme::RULE,
-        ));
-        top.extend(tail);
-        top.push(Span::styled(" ┐", theme::RULE));
-        let mut lines = vec![Line::from(top)];
-        let inner = usize::from(width - 4);
+        let rail = match self.state {
+            State::Running => theme::ACCENT,
+            State::Failed => theme::ERROR,
+            State::Mixed => theme::WARN,
+            State::Done | State::Open => theme::RULE,
+        };
+        let inner = usize::from(view.inner());
         for line in self.body {
             let style = line.style;
             let gap = inner.saturating_sub(line.width());
-            let mut spans = vec![Span::styled("│ ", theme::RULE)];
+            let mut spans = vec![Span::styled("│ ", rail)];
             spans.extend(line.spans.into_iter().map(|mut span| {
                 span.style = style.patch(span.style);
                 span
             }));
-            // The background of a changed line reaches the frame.
-            spans.push(Span::styled(" ".repeat(gap), style));
-            spans.push(Span::styled(" │", theme::RULE));
+            // The background of a changed line reaches the edge.
+            if style.bg.is_some() {
+                spans.push(Span::styled(" ".repeat(gap), style));
+            }
             lines.push(Line::from(spans));
         }
-        let rule = "─".repeat(usize::from(width - 2));
-        lines.push(Line::styled(format!("└{rule}┘"), theme::RULE));
         lines
     }
 
-    /// Without a frame: mark, head and facts in one row.
+    /// Mark, head and facts in one row.
     fn line(&self, width: u16) -> Line<'static> {
         let facts = self.facts(width / 2);
         let gap = if facts.is_empty() { 0 } else { 2 };
@@ -796,16 +798,6 @@ impl Card {
                 crate::view::cut(&subject, left)
             };
             spans.push(Span::raw(format!(" {subject}")));
-        }
-        spans
-    }
-
-    fn tail(&self, room: u16) -> Vec<Span<'static>> {
-        let mut spans = vec![mark(self.state)];
-        let facts = self.facts(room.saturating_sub(2));
-        if !facts.is_empty() {
-            spans.push(Span::raw(" "));
-            spans.extend(facts);
         }
         spans
     }
@@ -836,9 +828,19 @@ fn state(call: &ToolCall) -> State {
     }
 }
 
+/// How a group ended of which this many calls failed.
+fn ended(failed: usize, calls: usize) -> State {
+    match failed {
+        0 => State::Done,
+        _ if failed == calls => State::Failed,
+        _ => State::Mixed,
+    }
+}
+
 fn mark(state: State) -> Span<'static> {
     match state {
-        State::Running => Span::styled("●", theme::WARN),
+        State::Running => Span::styled("●", theme::ACCENT),
+        State::Mixed => Span::styled("!", theme::WARN),
         State::Done => Span::styled("✓", theme::OK),
         State::Failed => Span::styled("✗", theme::ERROR),
         State::Open => Span::styled("○", theme::DIM),

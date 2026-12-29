@@ -166,6 +166,7 @@ pub struct Permission {
     call: ToolCall,
     options: Vec<acp::PermissionOptionId>,
     choices: Choices,
+    /// The whole raw input, also what the rest of the dialog says already.
     show_input: bool,
     /// Detail lines for a width; large diffs are too slow to redo per frame.
     detail: Option<(u16, Vec<Line<'static>>)>,
@@ -186,8 +187,7 @@ impl Permission {
                     .map(|option| Choice::new(option.name.clone()))
                     .collect(),
             ),
-            // With a diff, the raw input mostly repeats it.
-            show_input: !has_diff(&call),
+            show_input: false,
             call,
             detail: None,
         }
@@ -218,8 +218,8 @@ impl Permission {
         let mut answers = vec![Line::default()];
         answers.extend(sub_render::plain(question, width));
         let focus = self.choices.append(&mut answers, width, muted);
-        let mut help = "↑/↓ or a number to choose · enter to confirm · esc to cancel".to_string();
-        if self.call.raw_input.is_some() && has_diff(&self.call) {
+        let mut help = "press a number, or ↑/↓ and enter · esc to cancel".to_string();
+        if self.call.raw_input != self.news() {
             help.push_str(" · ctrl+o raw input");
         }
         Panel {
@@ -229,6 +229,26 @@ impl Permission {
             cursor: None,
             help,
         }
+    }
+
+    /// The raw input without what the dialog shows in full anyway: a diff,
+    /// or a value that is exactly the title. Anything else must be seen.
+    fn news(&self) -> Option<serde_json::Value> {
+        let mut input = self.call.raw_input.clone()?;
+        if has_diff(&self.call) {
+            return None;
+        }
+        if let Some(map) = input.as_object_mut() {
+            let before = map.len();
+            // A title that loses characters on the screen shows less.
+            let title = self.call.title.as_str();
+            let whole = sub_render::sanitize(title) == title;
+            map.retain(|_, value| !whole || value.as_str() != Some(title));
+            if map.is_empty() && before > 0 {
+                return None;
+            }
+        }
+        Some(input)
     }
 
     fn lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -244,7 +264,10 @@ impl Permission {
             acp::ToolKind::SwitchMode => "Change mode",
             _ => "Tool use",
         };
-        let mut lines = vec![Line::styled(label, theme::SELECTED)];
+        let mut lines = Vec::new();
+        if !call.title.starts_with(&format!("{label} ")) {
+            lines.push(Line::styled(label, theme::SELECTED));
+        }
         lines.extend(blocks::styled(
             sub_render::plain(&call.title, width),
             theme::BOLD,
@@ -268,11 +291,14 @@ impl Permission {
                 }
             });
         }
-        if self.show_input
-            && let Some(input) = &call.raw_input
-        {
+        let input = if self.show_input {
+            call.raw_input.clone()
+        } else {
+            self.news()
+        };
+        if let Some(input) = input {
             lines.push(Line::default());
-            lines.extend(blocks::section("Input", &blocks::value_text(input), width));
+            lines.extend(blocks::section("Input", &blocks::value_text(&input), width));
         }
         lines
     }
@@ -331,7 +357,7 @@ impl Url {
             answers,
             focus,
             cursor: None,
-            help: "↑/↓ or a number to choose · enter to confirm · esc to cancel".to_string(),
+            help: "press a number, or ↑/↓ and enter · esc to cancel".to_string(),
         }
     }
 }
@@ -434,7 +460,7 @@ impl Auth {
             answers,
             focus,
             cursor: None,
-            help: "↑/↓ or a number to choose · enter to confirm · ctrl+c twice to quit".to_string(),
+            help: "press a number, or ↑/↓ and enter · ctrl+c twice to quit".to_string(),
         }
     }
 }
@@ -472,5 +498,38 @@ mod tests {
         ] {
             assert!(!is_web_address(bad), "{bad}");
         }
+    }
+
+    fn shown(call: ToolCall) -> String {
+        let id = PendingRequestId(1);
+        let mut dialog = Permission::new(id, call, &[]);
+        let panel = dialog.panel(80, false);
+        let lines = panel.detail.iter().map(ToString::to_string);
+        lines.chain([panel.help]).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_dialog_repeats_only_what_the_title_does_not_say() {
+        let ask = |title: &str, input| {
+            let mut call = ToolCall::new("t");
+            call.title = title.into();
+            call.raw_input = Some(input);
+            shown(call)
+        };
+        let same = ask("rm -rf dist", serde_json::json!({"command": "rm -rf dist"}));
+        assert_eq!(same.matches("rm -rf dist").count(), 1, "{same}");
+        assert!(same.contains("ctrl+o raw input"), "{same}");
+
+        // A title may shorten or hide what really runs.
+        let more = ask(
+            "rm -rf dist",
+            serde_json::json!({"command": "rm -rf dist", "cwd": "/srv"}),
+        );
+        assert!(more.contains("/srv"), "{more}");
+        let other = ask("ls", serde_json::json!({"command": "ls; rm -rf ~"}));
+        assert!(other.contains("ls; rm -rf ~"), "{other}");
+        let odd = "ls \u{202e}x";
+        let odd = ask(odd, serde_json::json!({"command": odd}));
+        assert!(odd.contains("Input"), "{odd}");
     }
 }
