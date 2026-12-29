@@ -40,4 +40,4 @@ MCP、扩展、软件包、技能、提示词模板、主题、会话分支、�
 - **入口**：`sub pty pi` 和 `sub --agent cloud:pi`。
 - **添加账号**：门户不支持登录。管理员用 `sub2agentd account add --config-dir` 注册，步骤见[自建服务](../../guide/self-host.md)。只支持 OpenAI 和 Anthropic 的 API key。
 - **关闭的功能**：自带工具，以及 MCP 之外的所有扩展。
-- **权限**：ACP 入口由服务端代为询问。终端入口**不询问**，如果你的设置是 `ask`，会话不会启动。
+- **权限**：ACP 入口由服务端代为询问，选 YOLO 后不再询问。终端入口**从不询问**。

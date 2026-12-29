@@ -34,11 +34,19 @@ const (
 // (dev-docs/spec.md §8.1).
 var RemoteReadOnlyTools = []string{"Read", "Glob", "Grep", "BashOutput", "read_file", "grep_files", "list_dir"}
 
-// claudeAllowedTools lets Claude Code run the read-only remote tools, and
-// those the user allowed, without asking.
-func claudeAllowedTools(allow []string) []string {
+// unasked are the tools every harness runs without asking: those, and the one
+// the server itself answers (userhome.SkillTool), never the client.
+var unasked = append(slices.Clone(RemoteReadOnlyTools), "skill_file")
+
+// yolo is the PermissionMode that asks nothing. What the harness may do on
+// the server stays as closed as in any other mode.
+const yolo = "yolo"
+
+// claudeAllowedTools lets Claude Code run the read-only remote tools without
+// asking.
+func claudeAllowedTools() []string {
 	var out []string
-	for _, n := range slices.Concat(RemoteReadOnlyTools, allow) {
+	for _, n := range unasked {
 		out = append(out, "mcp__remote__"+n)
 	}
 	return out
@@ -116,28 +124,18 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		return nil, err
 	}
-	// Always name the mode: left out, Claude Code starts in auto in a terminal.
 	mode := in.PermissionMode
-	if mode == "" {
-		mode = "default"
+	if mode == yolo {
+		mode = "bypassPermissions"
 	}
-	permissions := map[string]any{"defaultMode": mode}
-	if mode == "auto" {
-		// Only a rule makes auto mode ask about a tool.
-		var ask []string
-		for _, n := range in.AskTools {
-			ask = append(ask, "mcp__remote__"+n)
+	if mode != "" {
+		// claude-agent-acp takes the starting mode from settings files only,
+		// and the terminal reads there that its warning was accepted.
+		own := map[string]any{"permissions": map[string]any{"defaultMode": mode}}
+		if in.PermissionMode == yolo {
+			own["skipDangerousModePermissionPrompt"] = true
 		}
-		if len(ask) > 0 {
-			permissions["ask"] = ask
-		}
-	} else {
-		settings["useAutoModeDuringPlan"] = false
-	}
-	settings["permissions"] = permissions
-	if in.PermissionMode != "" {
-		// claude-agent-acp takes the starting mode from settings files only.
-		b, err := json.Marshal(map[string]any{"permissions": map[string]any{"defaultMode": mode}})
+		b, err := json.Marshal(own)
 		if err != nil {
 			return nil, err
 		}
@@ -160,8 +158,15 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"--strict-mcp-config",
 		"--tools", claudeHarnessTools,
 		"--disallowedTools", claudeDisallowedTools,
-		"--allowedTools", strings.Join(claudeAllowedTools(in.AllowTools), ","),
+		"--allowedTools", strings.Join(claudeAllowedTools(), ","),
 		"--no-chrome",
+	}
+	switch mode {
+	case "":
+	case "bypassPermissions":
+		args = append(args, "--dangerously-skip-permissions")
+	default:
+		args = append(args, "--permission-mode", mode)
 	}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
@@ -240,8 +245,8 @@ func (d *ClaudeDriver) prepareACP(in PrepareInput, claudeBin string, env map[str
 	options := map[string]any{
 		"tools":                           strings.Split(claudeHarnessTools, ","),
 		"disallowedTools":                 strings.Split(claudeDisallowedTools, ","),
-		"allowedTools":                    claudeAllowedTools(in.AllowTools),
-		"allowDangerouslySkipPermissions": false,
+		"allowedTools":                    claudeAllowedTools(),
+		"allowDangerouslySkipPermissions": in.PermissionMode == yolo,
 		"settings":                        settings,
 		"settingSources":                  []string{"user", "project", "local"},
 		"strictMcpConfig":                 true,
@@ -302,14 +307,16 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	for _, f := range codexDisabledFeatures {
 		args = append(args, "--disable", f)
 	}
+	// --yolo itself would also open codex's own sandbox on this server.
+	approval := "writes"
+	if in.PermissionMode == yolo {
+		approval = "approve"
+	}
 	args = append(args,
 		"-c", fmt.Sprintf("mcp_servers.remote.command=%s", inlineTOMLString(in.MCPCommand[0])),
 		"-c", fmt.Sprintf("mcp_servers.remote.args=%s", inlineTOMLArray(in.MCPCommand[1:])),
-		"-c", `mcp_servers.remote.default_tools_approval_mode="writes"`,
+		"-c", fmt.Sprintf("mcp_servers.remote.default_tools_approval_mode=%q", approval),
 	)
-	for _, n := range in.AllowTools {
-		args = append(args, "-c", "mcp_servers.remote.tools."+n+`.approval_mode="approve"`)
-	}
 	safe := map[string]any{}
 	for k, v := range in.UserSettings {
 		safe[k] = v
@@ -541,7 +548,7 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"statusLine":              map[string]any{"enabled": false},
 		"permissions": map[string]any{
 			"deny":  []string{"command(*)", "read_file(*)", "write_file(*)"},
-			"allow": agyAllowedTools(in.AllowTools),
+			"allow": agyAllowedTools(in.PermissionMode),
 		},
 	}
 	bin := d.Binary
@@ -710,11 +717,14 @@ func inlineTOMLArray(list []string) string {
 // execute on the harness. Anchored, so mcp_remote_read_file is not matched.
 const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|edit_file)$"
 
-// agyAllowedTools lets agy run the read-only remote tools, and those the
-// user allowed, without asking.
-func agyAllowedTools(allow []string) []string {
+// agyAllowedTools lets agy run the read-only remote tools without asking, or
+// all of them.
+func agyAllowedTools(mode string) []string {
+	if mode == yolo {
+		return []string{"mcp(remote/*)"}
+	}
 	var out []string
-	for _, n := range slices.Concat(RemoteReadOnlyTools, allow) {
+	for _, n := range unasked {
 		out = append(out, "mcp(remote/"+n+")")
 	}
 	return out

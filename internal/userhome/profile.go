@@ -19,52 +19,8 @@ import (
 // reach.
 const SkillTool = "skill_file"
 
-var editTools = []string{"Write", "Edit", "apply_patch", "write", "edit"}
-var shellTools = []string{"Bash", "PowerShell", "exec_command", "bash"}
-var readTools = []string{"Read", "Glob", "Grep", "BashOutput", "read_file", "grep_files", "list_dir", "read", "find", "grep", "ls", SkillTool}
-
-// For returns what the user set for a tool of the remote server. A tool it
-// does not know counts as one that runs something.
-func (p Permissions) For(tool string) string {
-	switch {
-	case slices.Contains(readTools, tool):
-		return ""
-	case slices.Contains(editTools, tool):
-		return p.Edit
-	}
-	return p.Shell
-}
-
-// Action is Permissions.For, and "" for a nil profile.
-func (p *Profile) Action(tool string) string {
-	if p == nil {
-		return ""
-	}
-	return p.Permissions.For(tool)
-}
-
-// AllowedTools names the tools to run without asking, all of them ones that
-// are safe inside a flag or a configuration key.
-func (p *Profile) AllowedTools() []string {
-	var out []string
-	if len(p.Skills) > 0 {
-		out = append(out, SkillTool)
-	}
-	return append(out, p.toolsSetTo("allow")...)
-}
-
-// AskedTools names the tools the user wants to be asked about.
-func (p *Profile) AskedTools() []string { return p.toolsSetTo("ask") }
-
-func (p *Profile) toolsSetTo(action string) (out []string) {
-	if p.Permissions.Edit == action {
-		out = append(out, editTools...)
-	}
-	if p.Permissions.Shell == action {
-		out = append(out, shellTools...)
-	}
-	return out
-}
+// YOLO reports whether the user wants this agent to ask nothing.
+func (p *Profile) YOLO() bool { return p != nil && p.Mode == YOLO }
 
 // Skill is one of the user's own skills.
 type Skill struct {
@@ -77,8 +33,7 @@ type Skill struct {
 // Profile is what one session of an agent takes from its user's home.
 type Profile struct {
 	Settings     map[string]any // by dotted key, checked
-	Permissions  Permissions
-	Mode         string // the mode Claude Code starts in: "plan", "auto" or ""
+	Mode         string         // YOLO, a mode of Claude Code, or "" for the default
 	Instructions *proto.SyncFile
 	Files        []proto.SyncFile // Claude Code's commands, agents and rules
 	Skills       []Skill
@@ -110,17 +65,9 @@ func (h *Home) Load(agent string) (*Profile, error) {
 		return data, err
 	}
 
-	data, err := read(PermissionsFile)
-	if err != nil {
-		return nil, err
-	}
-	all, err := parseSettings("all", data)
-	if err != nil {
-		return nil, err
-	}
-	p.Permissions = all.perms
 	if file, ok := settingsFiles[agent]; ok {
-		if data, err = read(file); err != nil {
+		data, err := read(file)
+		if err != nil {
 			return nil, err
 		}
 		own, err := parseSettings(agent, data)
@@ -128,10 +75,10 @@ func (h *Home) Load(agent string) (*Profile, error) {
 			return nil, err
 		}
 		p.Settings, p.Mode, p.Notes = own.settings, own.mode, own.notes
-		p.Permissions = p.Permissions.over(own.perms)
 	}
 	if file := instructionFiles[agent]; file != "" {
-		if data, err = read(file); err != nil {
+		data, err := read(file)
+		if err != nil {
 			return nil, err
 		}
 		if len(data) > 0 {
@@ -243,12 +190,12 @@ func PluginNotes(files []File) map[string][]string {
 	return out
 }
 
-// Offer returns the tools to offer the agent: those the user did not deny,
-// and SkillTool when there are skills.
+// Offer returns the tools to offer the agent: the client's, and SkillTool
+// when there are skills.
 func (p *Profile) Offer(tools []proto.MCPToolDef) []proto.MCPToolDef {
 	out := make([]proto.MCPToolDef, 0, len(tools)+1)
 	for _, t := range tools {
-		if t.Name != SkillTool && p.Permissions.For(t.Name) != "deny" {
+		if t.Name != SkillTool {
 			out = append(out, t)
 		}
 	}

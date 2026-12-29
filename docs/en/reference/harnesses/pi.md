@@ -40,4 +40,4 @@ MCP, extensions, packages, skills, prompt templates, themes, session branches, a
 - **Entry**: `sub pty pi` and `sub --agent cloud:pi`.
 - **Adding an account**: the portal offers no sign-in. Admins register a folder with `sub2agentd account add --config-dir`; see [Self-hosting](../../guide/self-host.md). Only API keys of OpenAI and Anthropic are supported.
 - **Switched off**: its own tools and every extension except MCP.
-- **Permissions**: over ACP the server asks on its behalf. The terminal entry **does not ask**, and the session does not start if your setting is `ask`.
+- **Permissions**: over ACP the server asks on its behalf, unless the user chose YOLO. The terminal entry **does not ask**.

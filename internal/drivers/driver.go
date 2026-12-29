@@ -53,13 +53,8 @@ type PrepareInput struct {
 	// UserSettings are the user's own settings by dotted key, checked by
 	// package userhome. Project settings outrank them.
 	UserSettings map[string]any
-	// AllowTools names the remote tools the harness runs without asking,
-	// besides RemoteReadOnlyTools.
-	AllowTools []string
-	// AskTools names the remote tools Claude Code asks about even in auto mode.
-	AskTools []string
-	// PermissionMode is the mode Claude Code starts in: "plan", "auto", or
-	// "" for the one that asks.
+	// PermissionMode is the mode the user has the agent start in: "" as the
+	// harness does by itself, "yolo", or a mode of Claude Code.
 	PermissionMode string
 	ExtraArgs      []string
 	IsRoot         bool

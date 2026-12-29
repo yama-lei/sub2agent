@@ -53,7 +53,7 @@ func TestUserSettingsReachTheAgentUnderTheProjects(t *testing.T) {
 	rc.send(proto.FrameMCPToolsSync, map[string]any{"tools": []any{}})
 	got := waitArgs(t, argv)
 	for _, want := range []string{`model_reasoning_effort="low"`, `model_verbosity="high"`, "model_auto_compact_token_limit=90000",
-		`mcp_servers.remote.tools.exec_command.approval_mode="approve"`, `mcp_servers.remote.tools.apply_patch.approval_mode="approve"`, "sandbox_approval=false"} {
+		`mcp_servers.remote.default_tools_approval_mode="approve"`, "sandbox_approval=false"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %s in\n%s", want, got)
 		}
@@ -63,21 +63,8 @@ func TestUserSettingsReachTheAgentUnderTheProjects(t *testing.T) {
 	}
 }
 
-func TestAskForAnAgentThatCannotAskStopsTheSession(t *testing.T) {
-	tmp := t.TempDir()
-	argv := filepath.Join(tmp, "argv")
-	srv := startTestServer(t, map[string]string{"pi": writeRecorder(t, tmp, "pi", argv)}, nil)
-	putHome(t, srv, userhome.PermissionsFile, `{"shell":"ask"}`)
-	rc, _ := startRawSession(t, srv, "pi", tmp)
-	if e := rc.waitFor(proto.FrameError, 10*time.Second); !strings.Contains(string(e.Payload), "cannot ask") {
-		t.Errorf("error = %s", e.Payload)
-	}
-	assertNeverRan(t, argv)
-}
-
-// The fake agent calls the tools it was not offered, over the real stdio
-// server, which a denial must survive.
-func TestDeniedToolNeverReachesTheClientAndSkillsAreServed(t *testing.T) {
+// The server answers skill_file itself, over the real stdio server.
+func TestSkillsAndInstructionsAreServed(t *testing.T) {
 	tmp := t.TempDir()
 	out := filepath.Join(tmp, "out")
 	agent := filepath.Join(tmp, "fakeagent")
@@ -93,7 +80,6 @@ def rpc(i, method, params):
         if m.get("id") == i: return m
 rpc(1, "initialize", {})
 r = {"tools": [t["name"] for t in rpc(2, "tools/list", {})["result"]["tools"]],
-     "bash": rpc(3, "tools/call", {"name": "Bash", "arguments": {"command": "id"}}),
      "skill": rpc(4, "tools/call", {"name": "skill_file", "arguments": {"skill": "s", "path": "ref.md"}}),
      "md": open("CLAUDE.md").read(), "skillmd": open(".claude/skills/s/SKILL.md").read()}
 open("` + out + `.tmp", "w").write(json.dumps(r))
@@ -105,7 +91,6 @@ time.sleep(30)
 		t.Fatal(err)
 	}
 	srv := startTestServer(t, map[string]string{"claude": agent}, nil)
-	putHome(t, srv, userhome.PermissionsFile, `{"shell":"deny"}`)
 	putHome(t, srv, ".claude/CLAUDE.md", "Always answer in rhyme.")
 	putHome(t, srv, ".agents/skills/s/SKILL.md", "---\nname: s\ndescription: d\n---\nDo it. !`id`\n")
 	putHome(t, srv, ".agents/skills/s/ref.md", "THE REFERENCE")
@@ -125,17 +110,14 @@ time.sleep(30)
 	}
 	var got struct {
 		Tools       []string
-		Bash, Skill json.RawMessage
+		Skill       json.RawMessage
 		MD, SkillMD string
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(got.Tools, ",") != "Read,skill_file" {
+	if strings.Join(got.Tools, ",") != "Read,Bash,skill_file" {
 		t.Errorf("tools = %v", got.Tools)
-	}
-	if !strings.Contains(string(got.Bash), "denied by the user") {
-		t.Errorf("Bash = %s", got.Bash)
 	}
 	if !strings.Contains(string(got.Skill), "THE REFERENCE") {
 		t.Errorf("skill_file = %s", got.Skill)

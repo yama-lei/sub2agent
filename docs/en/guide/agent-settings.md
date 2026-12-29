@@ -8,52 +8,37 @@ The settings apply to **cloud** agents only, in sessions started after the chang
 
 | File | Used by |
 | --- | --- |
-| `~/.sub2agent/permissions.json` | default permissions of all agents |
 | `~/.claude/settings.json`, `CLAUDE.md`, `commands/`, `agents/`, `rules/`, `skills/` | Claude Code |
 | `~/.codex/config.toml`, `AGENTS.md`, `skills/` | Codex |
 | `~/.pi/agent/settings.json`, `AGENTS.md` | pi |
-| `~/.omp/agent/AGENTS.md` | omp |
+| `~/.sub2agent/omp.json`, `~/.omp/agent/AGENTS.md` | omp |
 | `~/.config/opencode/opencode.json`, `AGENTS.md` | opencode |
-| `~/.gemini/GEMINI.md` | Antigravity CLI |
+| `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/GEMINI.md` | Antigravity CLI |
 | `~/.agents/skills/<name>/` | skills of all agents |
 | `~/.agents/plugins/<name>/` | plugins of all agents |
 
-omp and Antigravity CLI only read instructions, skills and the shared permissions for now. They have no settings file to edit.
+omp's own settings are a YAML file, which is not read for now. Its permission mode has a file of its own, `~/.sub2agent/omp.json`.
 
 ## Order
 
 Choice in the session > project settings > user settings > default. The server's security limits come last and cannot be overridden.
 
-## Permissions
+## Permission mode at start
 
-There are two classes: **file changes** (Write, Edit, apply_patch) and **shell commands** (Bash and every other tool that is not read-only). Reading and searching need no approval.
+Each agent has its own **Permission mode**. It is **Default** unless you choose another: no permission option is added, and the agent does whatever it does by itself.
 
-| Value | Effect |
-| --- | --- |
-| `ask` | Asks you each time. Also what agents that can ask do when nothing is set |
-| `allow` | The agent does not ask |
-| `deny` | The agent is not offered these tools, and calls to them are refused |
-
-```json
-{ "edit": "allow", "shell": "ask" }
-```
-
-An agent's own permission settings are translated into these two classes and outrank the shared ones. A `deny` in either place always wins.
-
-| The agent's own setting | File changes | Shell commands |
+| Agent | Choices | YOLO in the settings file |
 | --- | --- | --- |
-| Claude `default` | ask | ask |
-| Claude `acceptEdits` | allow | ask |
-| Claude `bypassPermissions` | allow | allow |
-| Claude `auto` | Claude Code's classifier decides | Claude Code's classifier decides |
-| Claude `plan` | plans first, with the shared permissions | same |
-| Codex `on-request` | ask | ask |
-| Codex `never` | allow | allow |
-| opencode `permission.edit` / `permission.bash` | as set | as set |
+| Claude Code | Default, Manual, acceptEdits, plan, auto, dontAsk, YOLO | `"permissions": {"defaultMode": "bypassPermissions"}` |
+| Codex | Default, YOLO | `approval_policy = "never"` |
+| Antigravity CLI | Default, YOLO | `"toolPermission": "always-proceed"` |
+| opencode | Default, YOLO | `"permission": "allow"` |
+| pi, omp | Default, YOLO | `"approvalMode": "yolo"` |
 
-- Recent versions of Claude Code start in `auto` by themselves. sub2agent does not follow that: unless you choose a mode, sessions start in `default`. You can still switch with Shift+Tab, and a resumed session keeps the mode it was in.
-- `ask` needs an agent that can ask. pi in a terminal cannot, so the session does not start and tells you to choose `allow` or `deny`.
-- `allow` only means that the agent does not ask. The [`[policy]`](../reference/configuration.md) on your machine still checks every call.
+- Recent versions of Claude Code start in `auto` in a terminal by default, where a classifier decides whether to ask. Choose Manual to confirm every time.
+- pi, omp and opencode do not ask by themselves, or cannot reach you. In Default, sub2agent asks for them about file changes and commands in ACP sessions. pi in a terminal never asks.
+- YOLO only stops the questions. The [`[policy]`](../reference/configuration.md) on your machine still checks every call, and the sandbox and disabled tools on the server stay as they are.
+- You can still switch in a session the agent's own way, such as Shift+Tab in Claude Code.
 
 ## Skills and plugins
 
@@ -67,7 +52,7 @@ Upload the folder of a skill or plugin on the page. `.git`, `node_modules` and `
 
 Hooks, MCP servers, `env`, extensions and status line commands would run on the server next to the account's credentials, so they are never used. Settings that are not recognized stay in the file, and the page lists what has no effect.
 
-A restriction that cannot be enforced is refused when you save, never silently ignored. An example is `"deny": ["Bash(rm:*)"]`: only Edit, Write and Bash as a whole can be restricted here. If a file has an error, the page says so, and the agents it concerns do not start until it is fixed.
+The `permissions.ask` and `permissions.deny` rules of Claude Code cannot be enforced here. They are refused when you save, never silently ignored. If a file has an error, the page says so, and the agents it concerns do not start until it is fixed.
 
 ## Limits
 

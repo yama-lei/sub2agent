@@ -608,7 +608,7 @@ func (g *Gateway) startSession(
 		s.native = &nativeControl{pending: map[string]shim.Call{}}
 	}
 	var err error
-	if s.user, err = g.userProfile(userID, hello, s.native != nil); err != nil {
+	if s.user, err = g.userProfile(userID, hello); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -716,8 +716,6 @@ func (g *Gateway) startSession(
 		Mode:           hello.Mode,
 		SafeSettings:   safeSettings,
 		UserSettings:   s.user.Settings,
-		AllowTools:     s.user.AllowedTools(),
-		AskTools:       s.user.AskedTools(),
 		PermissionMode: s.user.Mode,
 		IsRoot:         os.Geteuid() == 0,
 	})
@@ -922,9 +920,8 @@ func (s *Session) tailTranscriptsLoop() {
 	}
 }
 
-// userProfile reads the user's home for one session. What the user wants and
-// cannot have stops the session.
-func (g *Gateway) userProfile(userID string, hello proto.HelloPayload, native bool) (*userhome.Profile, error) {
+// userProfile reads the user's home for one session.
+func (g *Gateway) userProfile(userID string, hello proto.HelloPayload) (*userhome.Profile, error) {
 	if g.homes == nil {
 		return &userhome.Profile{}, nil
 	}
@@ -938,10 +935,6 @@ func (g *Gateway) userProfile(userID string, hello proto.HelloPayload, native bo
 	}
 	for _, n := range p.Notes {
 		log.Printf("session of %s: user settings for %s: %s", userID, hello.Agent, n)
-	}
-	asks := native || slices.Contains([]string{"claude", "codex", "agy"}, hello.Agent)
-	if !asks && (p.Permissions.Edit == "ask" || p.Permissions.Shell == "ask") {
-		return nil, fmt.Errorf("your agent settings say to ask before file changes or commands, and %s cannot ask in a terminal: set them to allow or deny, or use another agent", hello.Agent)
 	}
 	return p, nil
 }
@@ -960,13 +953,7 @@ func (s *Session) onMCPCall(c shim.Call) {
 		_ = s.bridge.Answer(shim.Result{ID: c.ID, Content: content})
 		return
 	}
-	// The tool was not offered, but a harness may call it all the same.
-	want := s.user.Action(c.Name)
-	if want == "deny" {
-		_ = s.bridge.Answer(mcpFailure(c.ID, c.Name+" is denied by the user's settings"))
-		return
-	}
-	if s.native != nil && want != "allow" && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
+	if s.native != nil && !s.user.YOLO() && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
 		s.askNative(c)
 		return
 	}

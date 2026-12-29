@@ -115,9 +115,6 @@ func checkPath(p string) error {
 	if _, ok := syncpolicy.CleanRel(p); !ok || strings.Count(p, "/") > 12 {
 		return fmt.Errorf("%q is not a valid path", p)
 	}
-	if p == PermissionsFile {
-		return nil
-	}
 	for _, f := range settingsFiles {
 		if p == f {
 			return nil

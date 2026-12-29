@@ -48,5 +48,5 @@
 - **入口**：只有 `sub --agent cloud:opencode`，没有云端终端模式。
 - **添加账号**：门户不支持登录。管理员用 `sub2agentd account add --config-dir` 注册，也接受 opencode 自己写出的 API key `auth.json`。只支持 OpenAI 和 Anthropic。
 - **关闭的功能**：除网页抓取外的自带工具，以及分享、自动更新、快照、LSP、格式化、项目配置、命令和插件。
-- **权限**：由服务端代为询问。用户设置中的 `permission.edit` 和 `permission.bash` 只能整体设置，按命令匹配的规则会被拒绝。
+- **权限**：由服务端代为询问，选 YOLO（`"permission": "allow"`）后不再询问。针对单个工具或命令的规则会被拒绝。
 - **限制**：在云端工作区里不能恢复对话。

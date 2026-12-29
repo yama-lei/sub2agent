@@ -55,5 +55,5 @@ Instructions, output styles, skills, subagents, workflows, MCP, hooks, plugins, 
 - **Portal sign-in**: setup token, CLI sign-in, import of existing credentials, API key. The server does not renew Claude sign-ins.
 - **Tools kept**: subagents, questions, planning, scheduling, skills, web search and fetch.
 - **Switched off**: its own file and shell tools, hooks, project MCP, claude.ai connectors, automatic memory.
-- **Permissions**: the starting mode is always written out. It is `default` when the user chose none, not Claude Code's own `auto`. In `plan`, commands do not go to the classifier. `dontAsk` is not supported.
-- **Not verified**: how the classifier of `auto` judges calls to the `remote` MCP tools has not been tested.
+- **Permissions**: without a choice by the user nothing is added and Claude Code's own default applies. A chosen mode adds `--permission-mode`, and YOLO adds `--dangerously-skip-permissions`, on resume as well. The user's `ask` and `deny` rules are not supported.
+- **Not verified**: how the classifier of `auto` judges calls to the `remote` MCP tools, and a real start in YOLO, have not been tested with a real account.

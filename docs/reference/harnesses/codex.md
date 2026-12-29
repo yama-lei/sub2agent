@@ -57,4 +57,4 @@ Codex 分成两层：沙箱决定**能做什么**，审批决定**何时询问**
 - **入口**：`sub pty codex` 和 `sub --agent cloud:codex`。后者由服务端转换 `codex app-server`，不需要额外的适配器。
 - **门户登录**：设备码、浏览器、导入 `auth.json`、API key。服务端会自动续期。
 - **关闭的功能**：自带的 Shell、看图、钩子、插件、Apps、记忆、浏览器和电脑操作。沙箱固定为 `read-only`，只限制服务器一侧。
-- **权限**：只在调用会修改内容的 `remote` MCP 工具时询问。用户设置里的 `on-request` 对应每次询问，`never` 对应不询问，`untrusted` 会被拒绝。
+- **权限**：只在调用会修改内容的 `remote` MCP 工具时询问。YOLO（`approval_policy = "never"`）不再询问，但不会真的传 `--yolo`：它会同时关闭 Codex 在服务器上的沙箱。

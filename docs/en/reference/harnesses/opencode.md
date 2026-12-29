@@ -48,5 +48,5 @@ Subagents (general, explore, scout), skills, custom commands, plugins, MCP, LSP,
 - **Entry**: `sub --agent cloud:opencode` only. There is no cloud terminal mode.
 - **Adding an account**: the portal offers no sign-in. Admins register a folder with `sub2agentd account add --config-dir`; the `auth.json` that opencode writes for an API key works too. Only OpenAI and Anthropic are supported.
 - **Switched off**: its own tools except web fetch, and sharing, automatic updates, snapshots, LSP, formatters, project configuration, commands and plugins.
-- **Permissions**: the server asks on its behalf. In the user settings, `permission.edit` and `permission.bash` can only be set as a whole; patterns for single commands are refused.
+- **Permissions**: the server asks on its behalf, unless the user chose YOLO (`"permission": "allow"`). Rules for single tools or commands are refused.
 - **Limits**: conversations cannot be resumed in cloud workspaces.

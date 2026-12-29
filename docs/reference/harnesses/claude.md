@@ -55,5 +55,5 @@
 - **门户登录**：setup-token、CLI 登录、导入已有凭据、API key。服务端不自动续期 Claude 的登录。
 - **保留的工具**：子代理、提问、计划、定时、技能、网页搜索和抓取。
 - **关闭的功能**：自带的文件和 Shell 工具、钩子、项目 MCP、claude.ai 连接器、自动记忆。
-- **权限**：启动模式总是明确写出，用户没有选择时为 `default`，不跟随 Claude Code 自己的 `auto`。`plan` 下的命令不交给分类器。`dontAsk` 不支持。
-- **未核实**：`auto` 模式的分类器如何判断 `remote` MCP 工具的调用，没有实测。
+- **权限**：用户没有选择时不加参数，跟随 Claude Code 自己的默认。选了模式就加 `--permission-mode`，YOLO 加 `--dangerously-skip-permissions`，恢复会话时同样生效。不支持用户的 `ask`、`deny` 规则。
+- **未核实**：`auto` 模式的分类器如何判断 `remote` MCP 工具的调用，以及 YOLO 的实际启动，都没有用真实账号实测。

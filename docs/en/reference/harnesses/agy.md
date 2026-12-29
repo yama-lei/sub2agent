@@ -51,5 +51,5 @@ Instructions and rules, skills, hooks, MCP, plugins, subagents, workflows, termi
 - **Entry**: `sub pty agy` and `sub --agent cloud:agy`. The latter needs a version with the `agy acp` command.
 - **Portal sign-in**: Google, import of existing credentials. The server renews sign-ins. For the environment variable it needs, see [Self-hosting](../../guide/self-host.md).
 - **Switched off**: its own commands, file access and workflows. Besides deny rules, a hook refuses these tools before any prompt.
-- **Permissions**: only the `remote` MCP tools can be used, so `auto` mode does not stop the prompts. The shared permissions apply; there is no settings file of its own.
+- **Permissions**: only the `remote` MCP tools can be used, so `auto` mode does not stop the prompts. YOLO (`"toolPermission": "always-proceed"`) allows all of `remote`; the built-in tools stay disabled. This is the only key read from the user's settings file.
 - **Limits**: ACP sessions keep no history. Start a new conversation after a disconnect.

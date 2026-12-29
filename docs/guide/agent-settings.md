@@ -8,52 +8,37 @@
 
 | 文件 | 用于 |
 | --- | --- |
-| `~/.sub2agent/permissions.json` | 所有 Agent 的默认权限 |
 | `~/.claude/settings.json`、`CLAUDE.md`、`commands/`、`agents/`、`rules/`、`skills/` | Claude Code |
 | `~/.codex/config.toml`、`AGENTS.md`、`skills/` | Codex |
 | `~/.pi/agent/settings.json`、`AGENTS.md` | pi |
-| `~/.omp/agent/AGENTS.md` | omp |
+| `~/.sub2agent/omp.json`、`~/.omp/agent/AGENTS.md` | omp |
 | `~/.config/opencode/opencode.json`、`AGENTS.md` | opencode |
-| `~/.gemini/GEMINI.md` | Antigravity CLI |
+| `~/.gemini/antigravity-cli/settings.json`、`~/.gemini/GEMINI.md` | Antigravity CLI |
 | `~/.agents/skills/<名称>/` | 所有 Agent 的技能 |
 | `~/.agents/plugins/<名称>/` | 所有 Agent 的插件 |
 
-omp 和 Antigravity CLI 目前只读取说明、技能和共用权限，没有可编辑的设置文件。
+omp 自己的设置是 YAML 文件，目前不读取，所以它的启动权限单独放在 `~/.sub2agent/omp.json`。
 
 ## 优先级
 
 会话里的选择 > 项目设置 > 用户设置 > 默认值。服务端的安全限制最后生效，不能被覆盖。
 
-## 权限
+## 启动权限
 
-权限分两类：**文件修改**（Write、Edit、apply_patch）和 **Shell 命令**（Bash 以及其他所有非只读工具）。读取和搜索不需要确认。
+每个 Agent 各选各的 **Permission mode**。默认是 **Default**：不加任何权限参数，Agent 自己的默认是什么就是什么。
 
-| 值 | 效果 |
-| --- | --- |
-| `ask` | 每次先问你。未设置时，能询问的 Agent 也按此处理 |
-| `allow` | Agent 不再询问 |
-| `deny` | 不向 Agent 提供这类工具，调用也会被拒绝 |
-
-```json
-{ "edit": "allow", "shell": "ask" }
-```
-
-各 Agent 自己的权限设置会换算成这两类，并优先于共用权限。任何一处写了 `deny`，结果都是 `deny`。
-
-| Agent 自己的设置 | 文件修改 | Shell 命令 |
+| Agent | 可选项 | YOLO 在设置文件中的写法 |
 | --- | --- | --- |
-| Claude `default` | ask | ask |
-| Claude `acceptEdits` | allow | ask |
-| Claude `bypassPermissions` | allow | allow |
-| Claude `auto` | 由 Claude Code 的分类器决定 | 由 Claude Code 的分类器决定 |
-| Claude `plan` | 先出计划，权限沿用共用设置 | 同左 |
-| Codex `on-request` | ask | ask |
-| Codex `never` | allow | allow |
-| opencode `permission.edit` / `permission.bash` | 按设置 | 按设置 |
+| Claude Code | Default、Manual、acceptEdits、plan、auto、dontAsk、YOLO | `"permissions": {"defaultMode": "bypassPermissions"}` |
+| Codex | Default、YOLO | `approval_policy = "never"` |
+| Antigravity CLI | Default、YOLO | `"toolPermission": "always-proceed"` |
+| opencode | Default、YOLO | `"permission": "allow"` |
+| pi、omp | Default、YOLO | `"approvalMode": "yolo"` |
 
-- Claude Code 自己的默认模式在新版本里是 `auto`。sub2agent 没有沿用：你没有选择时，会话以 `default` 启动。会话中仍可以按 Shift+Tab 切换，恢复会话时会沿用上次的模式。
-- `ask` 需要 Agent 能够询问。终端模式的 pi 不能询问，此时会话不会启动，并提示你改成 `allow` 或 `deny`。
-- `allow` 只表示 Agent 不再询问。你本机的 [`[policy]`](../reference/configuration.md) 仍会检查每次调用。
+- 新版 Claude Code 在终端里的默认模式是 `auto`，由分类器决定是否询问。想每次都确认，选 Manual。
+- pi、omp 和 opencode 自己不询问，或者询问不到你。选 Default 时，ACP 会话由 sub2agent 代为询问文件修改和命令。终端模式的 pi 从不询问。
+- YOLO 只表示不再询问。你本机的 [`[policy]`](../reference/configuration.md) 仍会检查每次调用，服务器上的沙箱和禁用的工具也不变。
+- 会话中仍可以用 Agent 自己的方式切换，例如 Claude Code 的 Shift+Tab。
 
 ## 技能和插件
 
@@ -67,7 +52,7 @@ omp 和 Antigravity CLI 目前只读取说明、技能和共用权限，没有�
 
 钩子、MCP 服务、`env`、扩展和状态栏命令会在服务器上、账号凭据旁边执行，所以从不使用。文件里不认识的设置会保留，页面会列出没有生效的项。
 
-不能执行的限制会在保存时被拒绝，不会悄悄忽略。例如 `"deny": ["Bash(rm:*)"]`：这里只能整体限制 Edit、Write 和 Bash。如果文件有错误，页面会提示，修好之前相应的 Agent 不会启动。
+Claude Code 的 `permissions.ask` 和 `permissions.deny` 规则在这里无法执行，保存时会被拒绝，不会悄悄忽略。如果文件有错误，页面会提示，修好之前相应的 Agent 不会启动。
 
 ## 上限
 

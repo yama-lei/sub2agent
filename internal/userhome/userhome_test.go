@@ -92,16 +92,16 @@ func TestSettingsAreSplitIntoUsedAndUnused(t *testing.T) {
 	notes := write(t, h, ".claude/settings.json", `{
 		"autoCompactEnabled": false, "autoCompactWindow": 200000,
 		"hooks": {"Stop": []}, "apiKeyHelper": "/bin/x", "env": {"A": "b"},
-		"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(npm test)", "Bash"], "additionalDirectories": ["/"]}
+		"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(npm test)"], "deny": [], "additionalDirectories": ["/"]}
 	}`)
 	p := load(t, h, "claude")
 	if want := map[string]any{"autoCompactEnabled": false, "autoCompactWindow": int64(200000)}; !reflect.DeepEqual(p.Settings, want) {
 		t.Errorf("settings = %v", p.Settings)
 	}
-	if p.Permissions != (Permissions{Edit: "allow", Shell: "allow"}) {
-		t.Errorf("permissions = %+v", p.Permissions)
+	if p.Mode != "acceptEdits" {
+		t.Errorf("mode = %q", p.Mode)
 	}
-	for _, k := range []string{"hooks", "apiKeyHelper", "env", "Bash(npm test)", "additionalDirectories"} {
+	for _, k := range []string{"hooks", "apiKeyHelper", "env", "permissions.allow", "additionalDirectories"} {
 		if !strings.Contains(strings.Join(notes, "\n"), k) {
 			t.Errorf("%s is ignored without a word: %v", k, notes)
 		}
@@ -112,13 +112,13 @@ func TestRestrictionThatCannotBeKeptIsRefused(t *testing.T) {
 	h := newHome(t)
 	for p, contents := range map[string][]string{
 		".claude/settings.json": {
-			`{"permissions":{"deny":["Bash(rm:*)"]}}`, `{"permissions":{"ask":["Read"]}}`, `{"permissions":{"defaultMode":"dontAsk"}}`,
+			`{"permissions":{"deny":["Bash(rm:*)"]}}`, `{"permissions":{"ask":["Read"]}}`, `{"permissions":{"defaultMode":"yolo"}}`,
 			`{"permissions":{"deny":"Bash"}}`, `{"autoCompactEnabled":"no"}`, `{"autoCompactWindow":5}`, `{`, `[]`, `null`, `{} {}`,
 		},
 		".codex/config.toml":             {`approval_policy = "sometimes"`, `approval_policy = "untrusted"`, `approval_policy = {granular = {}}`, `model_auto_compact_token_limit = "x"`, `x`},
 		".config/opencode/opencode.json": {`{"permission":{"bash":{"rm *":"deny"}}}`, `{"permission":{"webfetch":"deny"}}`, `{"permission":"maybe"}`},
 		".pi/agent/settings.json":        {`{"compaction":{"enabled":1}}`},
-		PermissionsFile:                  {`{"edit":"yes"}`},
+		".sub2agent/omp.json":            {`{"approvalMode":"yes"}`},
 	} {
 		for _, c := range contents {
 			if _, err := h.Write(p, []byte(c)); err == nil {
@@ -127,38 +127,39 @@ func TestRestrictionThatCannotBeKeptIsRefused(t *testing.T) {
 		}
 	}
 	// One that got there another way stops the session.
-	write(t, h, PermissionsFile, `{}`)
-	if err := os.WriteFile(filepath.Join(h.dir, PermissionsFile), []byte(`{"shell":"never"}`), 0o600); err != nil {
+	write(t, h, ".codex/config.toml", "")
+	if err := os.WriteFile(filepath.Join(h.dir, ".codex/config.toml"), []byte(`approval_policy = "sometimes"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Load("codex"); err == nil {
-		t.Error("loaded a broken permissions file")
+		t.Error("loaded a broken settings file")
 	}
 }
 
-func TestPermissionsOfEachAgent(t *testing.T) {
-	allow, ask := Permissions{"allow", "allow"}, Permissions{"ask", "ask"}
-	for _, tc := range []struct {
-		global, agent, file, own string
-		want                     Permissions
-	}{
-		{`{}`, "claude", ".claude/settings.json", `{"permissions":{"defaultMode":"bypassPermissions"}}`, allow},
-		{`{}`, "claude", ".claude/settings.json", `{"permissions":{"defaultMode":"bypassPermissions","deny":["Bash"]}}`, Permissions{"allow", "deny"}},
-		{`{}`, "claude", ".claude/settings.json", `{"permissions":{"allow":["Write"],"deny":["mcp__remote__Bash"]}}`, Permissions{"", "deny"}},
-		{`{"edit":"allow","shell":"allow"}`, "claude", ".claude/settings.json", `{"permissions":{"defaultMode":"default"}}`, ask},
-		{`{"edit":"ask","shell":"deny"}`, "claude", ".claude/settings.json", `{"permissions":{"defaultMode":"auto"}}`, Permissions{"auto", "deny"}},
-		{`{"edit":"allow"}`, "claude", ".claude/settings.json", `{"permissions":{"defaultMode":"auto","ask":["Bash"]}}`, Permissions{"auto", "ask"}},
-		{`{"shell":"deny"}`, "codex", ".codex/config.toml", `approval_policy = "never"`, Permissions{"allow", "deny"}},
-		{`{"edit":"allow"}`, "codex", ".codex/config.toml", `approval_policy = "on-request"`, ask},
-		{`{}`, "opencode", ".config/opencode/opencode.json", `{"permission":{"*":"allow","bash":"ask"}}`, Permissions{"allow", "ask"}},
-		{`{}`, "opencode", ".config/opencode/opencode.json", `{"permission":"deny"}`, Permissions{"deny", "deny"}},
-		{`{"edit":"deny"}`, "pi", ".pi/agent/settings.json", `{}`, Permissions{"deny", ""}},
+func TestStartingModeOfEachAgent(t *testing.T) {
+	claude := func(mode string) string { return `{"permissions":{"defaultMode":"` + mode + `"}}` }
+	for _, tc := range []struct{ agent, own, want string }{
+		{"claude", `{}`, ""},
+		{"claude", claude("default"), "default"},
+		{"claude", claude("manual"), "default"},
+		{"claude", claude("plan"), "plan"},
+		{"claude", claude("auto"), "auto"},
+		{"claude", claude("bypassPermissions"), YOLO},
+		{"codex", ``, ""},
+		{"codex", `approval_policy = "on-request"`, ""},
+		{"codex", `approval_policy = "never"`, YOLO},
+		{"agy", `{"toolPermission":"request-review"}`, ""},
+		{"agy", `{"toolPermission":"always-proceed"}`, YOLO},
+		{"opencode", `{"permission":"allow"}`, YOLO},
+		{"pi", `{"approvalMode":"yolo"}`, YOLO},
+		{"omp", `{"approvalMode":"yolo"}`, YOLO},
 	} {
 		h := newHome(t)
-		write(t, h, PermissionsFile, tc.global)
-		write(t, h, tc.file, tc.own)
-		if got := load(t, h, tc.agent).Permissions; got != tc.want {
-			t.Errorf("%s over %s = %+v, want %+v", tc.own, tc.global, got, tc.want)
+		write(t, h, settingsFiles[tc.agent], tc.own)
+		p := load(t, h, tc.agent)
+		// As a setting it would go over the server's own, opencode's most of all.
+		if p.Mode != tc.want || len(p.Settings) != 0 {
+			t.Errorf("%s %s: mode %q, settings %v; want mode %q alone", tc.agent, tc.own, p.Mode, p.Settings, tc.want)
 		}
 	}
 }
@@ -192,10 +193,10 @@ func TestSetKeepsTheRestOfTheFile(t *testing.T) {
 			t.Errorf("no %s in %s", want, got)
 		}
 	}
-	if p := load(t, h, "claude"); p.Mode != "plan" || p.Permissions.Edit != "allow" {
+	if p := load(t, h, "claude"); p.Mode != "plan" {
 		t.Errorf("profile = %+v", p)
 	}
-	for _, bad := range []map[string]any{{"hooks": 1}, {"autoCompactEnabled": "x"}, {"permissions.defaultMode": "dontAsk"}} {
+	for _, bad := range []map[string]any{{"hooks": 1}, {"autoCompactEnabled": "x"}, {"permissions.defaultMode": "yolo"}} {
 		if _, err := h.Set("claude", bad); err == nil {
 			t.Errorf("set %v", bad)
 		}
@@ -270,19 +271,18 @@ func TestSkillsAndPluginsReachTheRightAgents(t *testing.T) {
 
 func sorted(s []string) []string { slices.Sort(s); return s }
 
-func TestDeniedToolsAreNotOffered(t *testing.T) {
+func TestOnlyTheServerOffersSkillFile(t *testing.T) {
 	h := newHome(t)
-	write(t, h, PermissionsFile, `{"shell":"deny","edit":"allow"}`)
 	write(t, h, ".agents/skills/s/SKILL.md", "x")
 	p := load(t, h, "claude")
 	var got []string
-	for _, d := range p.Offer([]proto.MCPToolDef{{Name: "Read"}, {Name: "Edit"}, {Name: "Bash"}, {Name: "Unheard"}, {Name: SkillTool, Description: "the client's"}}) {
+	for _, d := range p.Offer([]proto.MCPToolDef{{Name: "Read"}, {Name: "Edit"}, {Name: "Bash"}, {Name: SkillTool, Description: "the client's"}}) {
 		got = append(got, d.Name)
 		if d.Description == "the client's" {
 			t.Error("the client's tool took the name of the server's")
 		}
 	}
-	if want := []string{"Read", "Edit", SkillTool}; !reflect.DeepEqual(got, want) {
+	if want := []string{"Read", "Edit", "Bash", SkillTool}; !reflect.DeepEqual(got, want) {
 		t.Errorf("offered %v", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -18,15 +19,18 @@ import (
 	"github.com/yama-lei/sub2agent/internal/syncpolicy"
 )
 
-// PermissionsFile applies to every agent.
-const PermissionsFile = ".sub2agent/permissions.json"
+// YOLO is the starting mode of an agent that asks nothing.
+const YOLO = "yolo"
 
-// settingsFiles are the settings files read, by agent. "all" is PermissionsFile.
+// settingsFiles are the settings files read, by agent. omp keeps its own in
+// YAML, which is not read here.
 var settingsFiles = map[string]string{
 	"claude":   ".claude/settings.json",
 	"codex":    ".codex/config.toml",
 	"pi":       ".pi/agent/settings.json",
 	"opencode": ".config/opencode/opencode.json",
+	"agy":      ".gemini/antigravity-cli/settings.json",
+	"omp":      ".sub2agent/omp.json",
 }
 
 // Field is a setting that agents get, for a form. Key is dotted for a
@@ -38,18 +42,20 @@ type Field struct {
 	Options []string `json:"options,omitempty"`
 	Min     int64    `json:"min,omitempty"`
 	Hint    string   `json:"hint,omitempty"`
+	// Labels name options whose value says too little.
+	Labels map[string]string `json:"labels,omitempty"`
+
+	also []string // values taken from a file but not offered
+	yolo string   // of the permission mode: the value that means YOLO
 }
 
-var actions = []string{"ask", "allow", "deny"}
+const defaultMode = "Default starts the agent as it comes. "
 
 var fields = map[string][]Field{
-	"all": {
-		{Key: "edit", Label: "File changes", Type: "enum", Options: actions, Hint: "Write, Edit and apply_patch."},
-		{Key: "shell", Label: "Shell commands", Type: "enum", Options: actions, Hint: "Bash and every other tool that is not read-only."},
-	},
 	"claude": {
-		{Key: "permissions.defaultMode", Label: "Permission mode", Type: "enum", Options: []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"},
-			Hint: "default asks about file changes and commands. In auto a classifier of Claude Code decides instead of you. bypassPermissions stops asking. Your machine's own policy still applies."},
+		{Key: "permissions.defaultMode", Label: "Permission mode", Type: "enum", Options: []string{"default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"},
+			Labels: map[string]string{"default": "Manual (always ask)", "bypassPermissions": "YOLO (--dangerously-skip-permissions)"}, also: []string{"manual"}, yolo: "bypassPermissions",
+			Hint: defaultMode + "Shift+Tab switches it in a session."},
 		{Key: "model", Label: "Model", Type: "text"},
 		{Key: "effortLevel", Label: "Effort", Type: "enum", Options: []string{"low", "medium", "high", "xhigh", "max"}},
 		{Key: "alwaysThinkingEnabled", Label: "Always think", Type: "bool"},
@@ -60,8 +66,8 @@ var fields = map[string][]Field{
 		{Key: "language", Label: "Language", Type: "text"},
 	},
 	"codex": {
-		{Key: "approval_policy", Label: "Approvals", Type: "enum", Options: []string{"on-request", "never"},
-			Hint: "never stops asking about file changes and commands. on-request asks for each."},
+		{Key: "approval_policy", Label: "Permission mode", Type: "enum", Options: []string{"never"},
+			Labels: map[string]string{"never": "YOLO (--yolo)"}, also: []string{"on-request"}, yolo: "never", Hint: defaultMode},
 		{Key: "model", Label: "Model", Type: "text"},
 		{Key: "model_reasoning_effort", Label: "Reasoning effort", Type: "enum", Options: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}},
 		{Key: "model_verbosity", Label: "Verbosity", Type: "enum", Options: []string{"low", "medium", "high"}},
@@ -69,43 +75,33 @@ var fields = map[string][]Field{
 		{Key: "model_auto_compact_token_limit", Label: "Compact at (tokens)", Type: "int", Min: 1000},
 	},
 	"pi": {
+		{Key: "approvalMode", Label: "Permission mode", Type: "enum", Options: []string{"yolo"},
+			Labels: map[string]string{"yolo": "YOLO"}, yolo: "yolo", Hint: "pi never asks in a terminal. Elsewhere sub2agent asks for it, unless this is YOLO."},
 		{Key: "defaultThinkingLevel", Label: "Thinking", Type: "enum", Options: []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}},
 		{Key: "compaction.enabled", Label: "Compact automatically", Type: "bool"},
 		{Key: "compaction.reserveTokens", Label: "Compact when fewer tokens are free", Type: "int"},
 		{Key: "compaction.keepRecentTokens", Label: "Recent tokens to keep", Type: "int"},
 	},
 	"opencode": {
-		{Key: "permission.edit", Label: "File changes", Type: "enum", Options: actions},
-		{Key: "permission.bash", Label: "Shell commands", Type: "enum", Options: actions},
+		{Key: "permission", Label: "Permission mode", Type: "enum", Options: []string{"allow"},
+			Labels: map[string]string{"allow": "YOLO"}, also: []string{"ask"}, yolo: "allow", Hint: "By default sub2agent asks about file changes and commands."},
 		{Key: "compaction.auto", Label: "Compact automatically", Type: "bool"},
 		{Key: "compaction.reserved", Label: "Compact when fewer tokens are free", Type: "int"},
 	},
-}
-
-// Permissions says what to do before a tool that changes files or runs
-// commands: "ask", "allow", "deny", or "" when the user did not say. "auto"
-// leaves it to Claude Code's classifier.
-type Permissions struct {
-	Edit  string `json:"edit"`
-	Shell string `json:"shell"`
-}
-
-// over puts a more specific setting over p. A deny in either stays.
-func (p Permissions) over(q Permissions) Permissions {
-	pick := func(general, own string) string {
-		if own == "" || general == "deny" {
-			return general
-		}
-		return own
-	}
-	return Permissions{Edit: pick(p.Edit, q.Edit), Shell: pick(p.Shell, q.Shell)}
+	"agy": {
+		{Key: "toolPermission", Label: "Permission mode", Type: "enum", Options: []string{"always-proceed"},
+			Labels: map[string]string{"always-proceed": "YOLO (--dangerously-skip-permissions)"}, also: []string{"request-review"}, yolo: "always-proceed", Hint: defaultMode},
+	},
+	"omp": {
+		{Key: "approvalMode", Label: "Permission mode", Type: "enum", Options: []string{"yolo"},
+			Labels: map[string]string{"yolo": "YOLO"}, yolo: "yolo", Hint: "By default sub2agent asks about file changes and commands."},
+	},
 }
 
 // parsed is what one settings file asks for.
 type parsed struct {
 	settings map[string]any // by dotted key
-	perms    Permissions
-	mode     string // Claude Code's "plan" or "auto"
+	mode     string         // YOLO, a mode of Claude Code, or "" for the default
 	notes    []string
 }
 
@@ -114,10 +110,6 @@ func checkFile(p string, data []byte) ([]string, error) {
 	if len(data) > MaxFile {
 		return nil, fmt.Errorf("%s is larger than 1 MiB", p)
 	}
-	if p == PermissionsFile {
-		out, err := parseSettings("all", data)
-		return out.notes, err
-	}
 	for agent, f := range settingsFiles {
 		if p == f {
 			out, err := parseSettings(agent, data)
@@ -125,14 +117,6 @@ func checkFile(p string, data []byte) ([]string, error) {
 		}
 	}
 	return nil, nil
-}
-
-func fileFor(agent string) (string, bool) {
-	if agent == "all" {
-		return PermissionsFile, true
-	}
-	f, ok := settingsFiles[agent]
-	return f, ok
 }
 
 func decode(agent string, data []byte) (map[string]any, error) {
@@ -193,7 +177,7 @@ func (f Field) value(agent string, v any) (any, error) {
 			return nil, fmt.Errorf("%s must be a whole number from %d to 100000000", f.Key, f.Min)
 		}
 	case "enum":
-		if s, ok := v.(string); !ok || !slices.Contains(f.Options, s) {
+		if s, ok := v.(string); !ok || !slices.Contains(f.Options, s) && !slices.Contains(f.also, s) {
 			return nil, fmt.Errorf("%s must be one of %s", f.Key, strings.Join(f.Options, ", "))
 		}
 	default:
@@ -207,21 +191,16 @@ func (f Field) value(agent string, v any) (any, error) {
 
 func parseSettings(agent string, data []byte) (parsed, error) {
 	out := parsed{settings: map[string]any{}}
-	file, _ := fileFor(agent)
+	file := settingsFiles[agent]
 	m, err := decode(agent, data)
 	if err != nil {
 		return out, fmt.Errorf("~/%s: %w", file, err)
 	}
 	fail := func(err error) (parsed, error) { return out, fmt.Errorf("~/%s: %w", file, err) }
 
-	// Permissions have their own shapes; the rest is one value per key.
-	permKey := map[string]string{"claude": "permissions", "opencode": "permission"}[agent]
 	known := map[string]bool{}
 	for _, f := range fields[agent] {
 		known[f.Key] = true
-		if permKey != "" && strings.HasPrefix(f.Key, permKey+".") {
-			continue
-		}
 		v, ok := lookup(m, f.Key)
 		if !ok {
 			continue
@@ -229,30 +208,30 @@ func parseSettings(agent string, data []byte) (parsed, error) {
 		if v, err = f.value(agent, v); err != nil {
 			return fail(err)
 		}
-		out.settings[f.Key] = v
+		if f.yolo == "" {
+			out.settings[f.Key] = v
+			continue
+		}
+		// The mode is for the driver to apply: some of these keys would
+		// loosen the server's own lockdown.
+		switch {
+		case v == f.yolo:
+			out.mode = YOLO
+		case v == "manual":
+			out.mode = "default"
+		case agent == "claude":
+			out.mode = v.(string)
+		}
 	}
-	switch agent {
-	case "all":
-		out.perms.Edit, _ = out.settings["edit"].(string)
-		out.perms.Shell, _ = out.settings["shell"].(string)
-	case "codex":
-		if v, ok := out.settings["approval_policy"]; ok {
-			delete(out.settings, "approval_policy")
-			out.perms = Permissions{Edit: "ask", Shell: "ask"}
-			if v == "never" {
-				out.perms = Permissions{Edit: "allow", Shell: "allow"}
+	if agent == "claude" {
+		for _, k := range []string{"ask", "deny"} {
+			if v, ok := lookup(m, "permissions."+k); ok && !reflect.DeepEqual(v, []any{}) {
+				return fail(fmt.Errorf("permissions.%s cannot be enforced here", k))
 			}
 		}
-	case "claude":
-		err = out.claudePermissions(m["permissions"])
-	case "opencode":
-		err = out.opencodePermissions(m["permission"])
-	}
-	if err != nil {
-		return fail(err)
 	}
 	for k, v := range m {
-		if k == permKey || k == "$schema" || known[k] {
+		if k == "$schema" || known[k] {
 			continue
 		}
 		sub, ok := v.(map[string]any)
@@ -269,118 +248,6 @@ func parseSettings(agent string, data []byte) (parsed, error) {
 	}
 	sort.Strings(out.notes)
 	return out, nil
-}
-
-// claudeRule reads a rule that names a whole tool.
-func claudeRule(rule string) (class string) {
-	rule = strings.TrimSuffix(strings.TrimPrefix(rule, "mcp__remote__"), "(*)")
-	switch rule {
-	case "Bash", "PowerShell":
-		return "shell"
-	case "Edit":
-		return "edit"
-	}
-	return ""
-}
-
-func (p *parsed) claudePermissions(v any) error {
-	if v == nil {
-		return nil
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return errors.New("permissions must be an object")
-	}
-	if mode, ok := m["defaultMode"]; ok {
-		switch mode {
-		case "default", "manual":
-			p.perms = Permissions{Edit: "ask", Shell: "ask"}
-		case "acceptEdits":
-			p.perms = Permissions{Edit: "allow", Shell: "ask"}
-		case "bypassPermissions":
-			p.perms = Permissions{Edit: "allow", Shell: "allow"}
-		case "plan":
-			p.mode = "plan"
-		case "auto":
-			p.mode, p.perms = "auto", Permissions{Edit: "auto", Shell: "auto"}
-		default:
-			return errors.New("permissions.defaultMode must be one of default, acceptEdits, plan, auto, bypassPermissions")
-		}
-	}
-	for _, action := range []string{"allow", "ask", "deny"} {
-		raw, ok := m[action]
-		if !ok {
-			continue
-		}
-		rules, ok := raw.([]any)
-		if !ok {
-			return fmt.Errorf("permissions.%s must be a list", action)
-		}
-		for _, r := range rules {
-			rule, ok := r.(string)
-			if !ok {
-				return fmt.Errorf("permissions.%s must hold text", action)
-			}
-			class := claudeRule(rule)
-			// Restricting Write alone restricts all file changes; allowing
-			// it alone must not allow more than it says.
-			if class == "" && action != "allow" && claudeRule(strings.Replace(rule, "Write", "Edit", 1)) == "edit" {
-				class = "edit"
-			}
-			switch {
-			case class == "edit":
-				p.perms.Edit = action
-			case class == "shell":
-				p.perms.Shell = action
-			case action == "allow":
-				p.notes = append(p.notes, "permissions.allow: "+rule+" is not used; only Edit and Bash as a whole can be allowed")
-			default:
-				return fmt.Errorf("permissions.%s: %s cannot be enforced here; only Edit, Write and Bash as a whole can", action, rule)
-			}
-		}
-	}
-	for k := range m {
-		if !slices.Contains([]string{"defaultMode", "allow", "ask", "deny"}, k) {
-			p.notes = append(p.notes, "permissions."+k+" is not used")
-		}
-	}
-	return nil
-}
-
-func (p *parsed) opencodePermissions(v any) error {
-	switch x := v.(type) {
-	case nil:
-		return nil
-	case string:
-		v = map[string]any{"*": x}
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return errors.New("permission must be an action or an object")
-	}
-	for _, k := range append([]string{"*"}, sortedKeys(m)...) {
-		raw, ok := m[k]
-		if !ok || (k == "*" && p.perms != Permissions{}) {
-			continue
-		}
-		action, plain := raw.(string)
-		if plain && !slices.Contains(actions, action) {
-			return fmt.Errorf("permission.%s must be one of %s", k, strings.Join(actions, ", "))
-		}
-		switch {
-		case plain && k == "*":
-			p.perms = Permissions{Edit: action, Shell: action}
-		case plain && k == "edit":
-			p.perms.Edit = action
-		case plain && k == "bash":
-			p.perms.Shell = action
-		case plain && action == "allow":
-			p.notes = append(p.notes, "permission."+k+" is not used")
-		default:
-			return fmt.Errorf("permission.%s cannot be enforced here; only edit and bash as a whole can", k)
-		}
-	}
-	return nil
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -407,8 +274,8 @@ func (h *Home) Forms() ([]Form, error) {
 	h.s.mu.RLock()
 	defer h.s.mu.RUnlock()
 	var out []Form
-	for _, agent := range []string{"all", "claude", "codex", "pi", "opencode"} {
-		file, _ := fileFor(agent)
+	for _, agent := range []string{"claude", "codex", "agy", "pi", "omp", "opencode"} {
+		file := settingsFiles[agent]
 		form := Form{Agent: agent, File: file, Fields: fields[agent], Values: map[string]any{}, Notes: []string{}}
 		data, err := h.read(file)
 		if err != nil && !errors.Is(err, ErrNotFound) {
@@ -434,7 +301,7 @@ func (h *Home) Forms() ([]Form, error) {
 // Set changes some settings of an agent's file and leaves the rest of the
 // file alone. A nil value removes the key.
 func (h *Home) Set(agent string, values map[string]any) ([]string, error) {
-	file, ok := fileFor(agent)
+	file, ok := settingsFiles[agent]
 	if !ok {
 		return nil, fmt.Errorf("%s has no settings here", agent)
 	}
@@ -486,9 +353,7 @@ func setNested(m map[string]any, key string, v any) error {
 	}
 	sub, ok := m[head].(map[string]any)
 	if !ok {
-		if s, isText := m[head].(string); isText && head == "permission" {
-			sub = map[string]any{"*": s} // opencode's short form
-		} else if m[head] != nil {
+		if m[head] != nil {
 			return fmt.Errorf("%s is not an object", head)
 		} else if v == nil {
 			return nil

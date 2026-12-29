@@ -51,4 +51,4 @@ Models by role (default, smol, slow, plan, commit, vision, task and more), subag
 - **Entry**: `sub --agent cloud:omp` only. There is no cloud terminal mode.
 - **Adding an account**: the portal offers no sign-in. It works as for [Pi](./pi.md), with a separate account and folder. `agent.db` is not read.
 - **Switched off**: its own tools, extensions, LSP, and skills and rules it finds by itself. Synced project skills and your global skills still work.
-- **Permissions**: the server asks on its behalf; omp's own `approvalMode` is not used. The shared permissions apply, and a user's `config.yml` is not read.
+- **Permissions**: the server asks on its behalf, unless YOLO is chosen in `~/.sub2agent/omp.json`. omp's own `approvalMode` is not used, and a user's `config.yml` is not read.

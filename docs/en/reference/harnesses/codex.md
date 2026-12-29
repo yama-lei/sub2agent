@@ -57,4 +57,4 @@ Codex has two layers: the sandbox decides **what is possible**, and approvals de
 - **Entry**: `sub pty codex` and `sub --agent cloud:codex`. For the latter the server translates `codex app-server`, so no adapter is needed.
 - **Portal sign-in**: device code, browser, import of `auth.json`, API key. The server renews sign-ins.
 - **Switched off**: its own shell, image viewing, hooks, plugins, apps, memories, browser and computer use. The sandbox is always `read-only`, which limits the server side only.
-- **Permissions**: asks only for `remote` MCP tools that change something. In the user settings, `on-request` means ask each time, `never` means do not ask, and `untrusted` is refused.
+- **Permissions**: asks only for `remote` MCP tools that change something. YOLO (`approval_policy = "never"`) stops that, but `--yolo` itself is not passed: it would also switch off Codex's sandbox on the server.
