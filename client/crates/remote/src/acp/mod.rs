@@ -15,7 +15,10 @@ mod rpc;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use sub_wire::acp::{LOST_AGENT, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT};
+use sub_wire::acp::{
+    CONNECTION, LOST_AGENT, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
+    META_REPLACES, OFFLINE, ONLINE, STOPPED,
+};
 
 use sub_wire::config::ClientConfig;
 use sub_wire::json::RawJson;
@@ -89,12 +92,18 @@ where
         terminal: false,
         merge_init: None,
         drop_id: None,
+        host: false,
     };
+    let mut replaces = String::new();
     let mut reader = BufReader::with_capacity(64 << 10, input);
     let mut init_params: Option<RawJson> = None;
     loop {
-        let (line, more) = read_line(&mut reader).await;
-        if let Some(m) = request(&line) {
+        let (mut line, more) = read_line(&mut reader).await;
+        if let Some(mut m) = request(&line) {
+            if m.method == "initialize" {
+                (editor.host, replaces) = take_host_meta(&mut m);
+                line = m.encode();
+            }
             // A sign-in may have changed while a client was looking at
             // its login options. Never fall back to previous credentials or
             // local policy after a failed reload.
@@ -121,7 +130,7 @@ where
                     init_params = Some(m.params.0.clone().unwrap_or_default());
                     editor.terminal = wants_terminal_auth(&m.params);
                     if configured(&config) {
-                        match open(&config, &options).await {
+                        match open(&config, &options, &replaces).await {
                             Ok((session, events)) => {
                                 editor.merge_init = Some(m.id_key());
                                 let pending = vec![lock_initialize(&line)];
@@ -163,7 +172,7 @@ where
                         );
                         editor.write(&reply).await;
                     } else {
-                        match open(&config, &options).await {
+                        match open(&config, &options, &replaces).await {
                             Ok((session, events)) => {
                                 editor.drop_id = Some(rpc::id_key(REPLAY_INIT_ID));
                                 let id =
@@ -214,11 +223,42 @@ fn request(line: &[u8]) -> Option<Msg> {
     Msg::parse(line).ok().filter(Msg::is_request)
 }
 
-async fn open(config: &ClientConfig, options: &AcpOptions) -> Result<(Session, Events), Error> {
+/// What the Local Host adds to its `initialize`; not for the agent. Whether
+/// it wants to hear of the connection, and the session to replace.
+fn take_host_meta(m: &mut Msg) -> (bool, String) {
+    let none = (false, String::new());
+    let Ok(mut params) = rpc::object(&m.params) else {
+        return none;
+    };
+    let meta = params.get("_meta").and_then(|v| v.decode().ok());
+    let Some(serde_json::Value::Object(mut meta)) = meta else {
+        return none;
+    };
+    let host = meta.remove(META_CONNECTION) == Some(true.into());
+    let replaces = meta.remove(META_REPLACES);
+    if !host && replaces.is_none() {
+        return none;
+    }
+    if meta.is_empty() {
+        params.remove("_meta");
+    } else {
+        params.insert("_meta".into(), rpc::raw(&meta));
+    }
+    m.params = rpc::Field(Some(rpc::raw(&params)));
+    let replaces = replaces.and_then(|v| v.as_str().map(String::from));
+    (host, replaces.unwrap_or_default())
+}
+
+async fn open(
+    config: &ClientConfig,
+    options: &AcpOptions,
+    replaces: &str,
+) -> Result<(Session, Events), Error> {
     let mut session = Options::new(options.agent.clone(), options.cwd.clone());
     session.home = options.home.clone();
     session.model = options.model.clone();
     session.size = None;
+    session.replaces = replaces.into();
     session.config_path = options.config_path.clone();
     session.network = options.network.clone();
     connect(config, session).await
@@ -246,6 +286,7 @@ where
 {
     let waiting: Waiting = Arc::default();
     let editor = Arc::new(editor);
+    editor.connection(ONLINE, Some(session.id())).await;
     for message in pending {
         forward(&session, &editor, &waiting, &message).await;
     }
@@ -280,6 +321,8 @@ where
 
     let log = options.log.clone();
     let mut reason = LOST_CONNECTION;
+    // Prompts the editor gave up on: their answers may still come.
+    let mut answered = std::collections::BTreeSet::new();
     let end = loop {
         let Some(event) = events.next().await else {
             break Ok(());
@@ -287,6 +330,9 @@ where
         match event {
             Event::Acp(raw) => {
                 let raw = raw.as_str().as_bytes();
+                if session.agent_gone() && request(raw).is_some() {
+                    continue; // nobody is left to hear the answer
+                }
                 let (fwd, reply) = editor.check_agent(raw);
                 if let Some(reply) = reply {
                     let _ = session.send_acp(to_raw(&reply)).await;
@@ -296,6 +342,10 @@ where
                         && m.is_response()
                     {
                         lock(&waiting).remove(&m.id_key());
+                        session.answered(&m.id_key());
+                        if answered.remove(&m.id_key()) {
+                            continue;
+                        }
                     }
                     editor.write(&fwd).await;
                 }
@@ -307,7 +357,9 @@ where
                 plain(&message)
             )),
             Event::Ended(crate::End::Exited { code, reason: why }) => {
-                reason = LOST_AGENT;
+                if !session.agent_gone() {
+                    reason = LOST_AGENT;
+                }
                 break if code != 0 {
                     Err(format!(
                         "remote agent exited ({}, code {code})",
@@ -324,13 +376,35 @@ where
                 }
                 break Err(why);
             }
-            Event::Output(_)
-            | Event::Clipboard { .. }
-            | Event::Lost
-            | Event::Reconnected { .. } => {}
+            Event::Lost => {
+                log("sub2agent: connection lost; reconnecting");
+                editor.connection(OFFLINE, None).await;
+            }
+            Event::Reconnected { .. } => {
+                log("sub2agent: reconnected");
+                editor.connection(ONLINE, Some(session.id())).await;
+            }
+            Event::Stopped { unsent, open } => {
+                log("sub2agent: not connected for too long; the turn was cancelled");
+                editor.not_sent(&waiting, unsent).await;
+                editor.connection(STOPPED, None).await;
+                // The Host knows how to go on; an editor would wait.
+                for key in open.into_iter().filter(|_| !editor.host) {
+                    let id = lock(&waiting).remove(&key);
+                    if let Some(id) = id {
+                        let reply =
+                            rpc::error_reason(Some(&id), INTERNAL, LOST_REQUEST, LOST_CONNECTION);
+                        editor.write(&reply).await;
+                        answered.insert(key);
+                    }
+                }
+            }
+            Event::Output(_) | Event::Clipboard { .. } => {}
         }
     };
     from_editor.abort();
+    let _ = from_editor.await;
+    editor.not_sent(&waiting, session.unsent()).await;
     // What the agent never answered is unknown; say so, and send nothing again.
     let unanswered: Vec<RawJson> = std::mem::take(&mut *lock(&waiting)).into_values().collect();
     for id in unanswered {
@@ -347,15 +421,43 @@ pub const LOST_REQUEST: &str = "sub2agent: the connection to the server ended be
 pub const NOT_SENT: &str = "sub2agent: not connected to the server; the request was not sent";
 
 async fn forward(session: &Session, editor: &Editor, waiting: &Waiting, message: &[u8]) {
-    let request = Msg::parse(message).ok().filter(Msg::is_request);
+    let parsed = Msg::parse(message).ok();
+    let target = parsed.as_ref().and_then(|m| {
+        let params = rpc::object(&m.params).ok()?;
+        params.get("sessionId")?.decode::<String>().ok()
+    });
+    if let (Some(m), Some(target)) = (&parsed, &target)
+        && m.is_notification()
+        && m.method == "session/cancel"
+    {
+        let (done, unsent) = session.cancel_offline(target);
+        if let Some(id) = unsent.and_then(|key| lock(waiting).remove(&key)) {
+            let result = serde_json::json!({ "stopReason": "cancelled" });
+            editor.write(&rpc::response(Some(&id), &result)).await;
+        }
+        session.retry_now();
+        if done {
+            return;
+        }
+    }
+    let request = parsed.filter(Msg::is_request);
     let id = request.as_ref().map(Msg::id_key);
+    let prompt = request
+        .as_ref()
+        .is_some_and(|m| m.method == "session/prompt");
     if let (Some(m), Some(id)) = (&request, &id)
         && Some(id) != editor.drop_id.as_ref()
         && let Some(raw) = m.id.0.clone()
     {
         lock(waiting).insert(id.clone(), raw);
     }
-    if session.send_acp(to_raw(message)).await.is_err()
+    let prompt = prompt.then(|| target.unwrap_or_default());
+    let sent = session.send_request(to_raw(message), id.clone(), prompt);
+    let sent = sent.await;
+    if request.is_some() {
+        session.retry_now();
+    }
+    if sent.is_err()
         && let (Some(m), Some(id)) = (request, id)
         && lock(waiting).remove(&id).is_some()
     {
@@ -402,6 +504,8 @@ struct Editor {
     merge_init: Option<String>,
     /// A replayed `initialize`, whose result the editor already had.
     drop_id: Option<String>,
+    /// It is the Local Host and wants to hear about the connection.
+    host: bool,
 }
 
 impl Editor {
@@ -411,6 +515,29 @@ impl Editor {
         line.push(b'\n');
         let _ = out.write_all(&line).await;
         let _ = out.flush().await;
+    }
+
+    async fn connection(&self, state: &str, session: Option<&str>) {
+        if self.host {
+            let mut params = serde_json::json!({ "state": state });
+            if let Some(session) = session {
+                params["serverSession"] = session.into();
+            }
+            let note =
+                serde_json::json!({ "jsonrpc": "2.0", "method": CONNECTION, "params": params });
+            self.write(note.to_string().as_bytes()).await;
+        }
+    }
+
+    /// Answers requests that never reached the agent.
+    async fn not_sent(&self, waiting: &Waiting, keys: Vec<String>) {
+        for key in keys {
+            let id = lock(waiting).remove(&key);
+            if let Some(id) = id {
+                let reply = rpc::error_reason(Some(&id), INTERNAL, NOT_SENT, LOST_UNSENT);
+                self.write(&reply).await;
+            }
+        }
     }
 
     fn check_agent(&self, raw: &[u8]) -> (Option<Vec<u8>>, Option<Vec<u8>>) {

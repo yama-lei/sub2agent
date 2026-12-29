@@ -2,6 +2,7 @@
 
 use std::process::Command;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use crate::harness::{App, Setup};
 use crate::server::{Agent, Server};
@@ -291,4 +292,55 @@ async fn cloud_handoff_in_both_directions_preserves_the_original_sessions_withou
         assert!(!replay.contains("Handoff notes"), "{replay}");
         assert!(replay.contains(&format!("❯ {title}")), "{replay}");
     }
+}
+
+/// Answers after a few seconds.
+const SLOW: &str = r#"
+import json, sys, time
+
+def send(o):
+    print(json.dumps(dict(o, jsonrpc="2.0")), flush=True)
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, mid = m.get("method"), m.get("id")
+    if method == "initialize":
+        send({"id":mid,"result":{"protocolVersion":1,"agentCapabilities":{}}})
+    elif method == "session/new":
+        send({"id":mid,"result":{"sessionId":"s1"}})
+    elif method == "session/prompt":
+        time.sleep(4)
+        send({"method":"session/update","params":{"sessionId":"s1","update":
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"slow answer"}}}})
+        send({"id":mid,"result":{"stopReason":"end_turn"}})
+"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_connection_is_shown_until_it_is_back() {
+    let agent = Agent {
+        name: "claude",
+        script: SLOW,
+        acp: true,
+    };
+    let Some((_server, relay, dir)) = sandbox(&[agent]).await else {
+        return;
+    };
+    let mut app = start(dir);
+    app.see("claude · cloud");
+    app.send("take your time");
+    app.see("Working");
+    relay.refuse(Duration::from_secs(2));
+    relay.cut();
+    app.see("Reconnecting to the server");
+    app.see("slow answer");
+    app.gone("Reconnecting");
+    app.gone("esc to interrupt");
+    relay.refuse(Duration::from_secs(2));
+    relay.cut();
+    app.see("The connection to the server was lost. Reconnecting");
+    app.gone("Reconnecting");
+    app.send("/exit");
+    assert!(app.ended());
+    app.assert_restored();
+    crate::host::stop_host(app.dir.path());
 }

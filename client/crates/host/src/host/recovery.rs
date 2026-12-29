@@ -8,9 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use sub_wire::acp::{INTERRUPTED_INTRO, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT};
+use sub_wire::acp::{
+    INTERRUPTED_INTRO, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
+    META_REPLACES, OFFLINE, ONLINE, STOPPED,
+};
 
-use super::{Call, Prompt, RpcError, Session, Start, State, Task, ext_error, random_id};
+use super::{Call, Due, Prompt, RpcError, Session, Start, State, Task, ext_error, random_id};
 use crate::agents::Agent;
 use crate::cloud;
 use crate::display::Update;
@@ -144,6 +147,7 @@ impl Session {
     /// Stops the current process; what it still says is ignored.
     fn drop_process(&mut self, grace: Duration) {
         self.process.clear();
+        self.offline = false;
         self.calls.clear();
         self.link.stop(grace);
     }
@@ -318,12 +322,69 @@ impl State {
         let Some(s) = self.live.get_mut(sid) else {
             return;
         };
-        let params = json!({
+        let mut params = json!({
             "protocolVersion": 1,
             "clientCapabilities": s.display.locked(),
             "clientInfo": { "name": "sub2agent", "title": "sub2agent Local Host", "version": version },
         });
+        if s.cloud() {
+            params["_meta"] = json!({ META_CONNECTION: true });
+            if !s.server_session.is_empty() {
+                params["_meta"][META_REPLACES] = s.server_session.clone().into();
+            }
+        }
         s.call("initialize", raw(&params), Call::Initialize(start));
+    }
+
+    /// What the cloud worker says about its connection. While it is gone the
+    /// agent runs on, and the worker keeps what the Host sends.
+    pub(super) fn connection(&mut self, sid: &str, msg: &Msg) {
+        let v: Value = decode(msg.params.as_deref()).unwrap_or_default();
+        let grace = self.timers.cancel_grace;
+        let Some(s) = self.live.get_mut(sid).filter(|s| s.cloud()) else {
+            return;
+        };
+        match v["state"].as_str() {
+            Some(ONLINE) => {
+                if let Some(session) = v["serverSession"].as_str() {
+                    s.server_session = session.into();
+                }
+                s.offline = false;
+                if s.stopping() {
+                    // Only now does the agent hear of it.
+                    s.due = Some((Instant::now() + grace, Due::Cancelled));
+                }
+            }
+            Some(OFFLINE) => s.offline = true,
+            Some(STOPPED) => self.offline_too_long(sid),
+            _ => {}
+        }
+    }
+
+    /// The server cancels the turn, and the worker has stopped its tools.
+    /// The worker stays, to fetch what the agent still wrote.
+    fn offline_too_long(&mut self, sid: &str) {
+        let why = "The connection to the server was lost for too long";
+        let Some(s) = self.live.get_mut(sid) else {
+            return;
+        };
+        if s.opening() {
+            return self.end(sid, "the connection to the server was lost");
+        }
+        if s.down.is_some() {
+            return self.recovery_failed(sid, ext_error(LOST_CONNECTION, why));
+        }
+        let outcome = match &s.task {
+            None => return,
+            Some(_) if s.stopping() => Ok(raw(&json!({ "stopReason": "cancelled" }))),
+            Some(task) => {
+                let (user, agent) = notes(why, &task.tools, After::Kept);
+                s.note = Some(agent);
+                Err(ext_error("interrupted", user))
+            }
+        };
+        self.logf(&format!("session {sid}: turn stopped: {why}"));
+        self.finish_task(sid, outcome);
     }
 
     /// The agent is gone: the session waits for the next message, or ends
@@ -362,6 +423,7 @@ impl State {
             Loss::Stuck => "The agent did not stop in time and was shut down",
         };
         s.ready = false;
+        s.offline = false;
         s.down = Some(Down {
             why: why.into(),
             starting: false,
@@ -374,7 +436,14 @@ impl State {
         });
         let mut error = None;
         if let Some(task) = &s.task {
-            let (user, agent) = notes(why, &task.tools, cloud, s.loads);
+            let (user, agent) = notes(
+                why,
+                &task.tools,
+                After::Gone {
+                    cloud,
+                    loads: s.loads,
+                },
+            );
             s.note = Some(agent);
             error = Some(ext_error("interrupted", user));
         }
@@ -629,8 +698,14 @@ fn settings(setup: &Object) -> impl Iterator<Item = Value> {
     options.into_iter().chain(mode)
 }
 
+/// What became of the agent whose turn was interrupted.
+enum After {
+    Gone { cloud: bool, loads: bool },
+    Kept,
+}
+
 /// What the user and the agent are told about an interrupted turn.
-fn notes(why: &str, tools: &Tools, cloud: bool, loads: bool) -> (String, String) {
+fn notes(why: &str, tools: &Tools, after: After) -> (String, String) {
     let (finished, open) = tools.summary();
     let mut user = format!("{why}, so this turn was interrupted. It will not run again.");
     let mut agent =
@@ -645,13 +720,20 @@ fn notes(why: &str, tools: &Tools, cloud: bool, loads: bool) -> (String, String)
         user += &format!(" May have run in part: {open}.");
         agent += &format!("These may have run in part: {open}.\n");
     }
-    if cloud {
-        user += " Anything the agent wrote after the connection broke is not shown here.";
-    }
-    user += if loads {
-        " Send a message to continue."
-    } else {
-        " This agent cannot reopen a conversation. Start a new conversation to go on."
+    user += match after {
+        After::Gone { cloud: true, .. } => {
+            " Anything the agent wrote after the connection broke is not shown here."
+        }
+        After::Gone { .. } => "",
+        After::Kept => {
+            " What the agent wrote after the connection broke is shown if it can be reached again."
+        }
+    };
+    user += match after {
+        After::Gone { loads: false, .. } => {
+            " This agent cannot reopen a conversation. Start a new conversation to go on."
+        }
+        _ => " Send a message to continue.",
     };
     agent += "Check the current state before repeating anything. The user's new message follows.\n";
     (user, agent)

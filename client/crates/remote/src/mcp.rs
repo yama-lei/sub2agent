@@ -1,20 +1,22 @@
 //! Stateless MCP tools for the authenticated gateway's ACP hop (spec §13.13).
-//! The registration, gate, execution and cancellation live together for one
-//! socket. The ordinary ACP editor/agent stream never enters this handler.
+//! The registration, gate, execution and cancellation live together: for one
+//! socket, or as long as the worker can come back to its agent (§13.16). The ordinary ACP editor/agent stream never enters this handler.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use sub_gate::{Cancel, ToolCall};
 use sub_wire::crypto::random_hex;
+use sub_wire::json::RawJson;
 use sub_wire::proto::{FrameType, Mode, VERSION, WelcomePayload};
 use tokio::task::JoinSet;
 
 use crate::Error;
 use crate::link::{Link, Reader, frame};
+use crate::outbox::Outbox;
 use crate::tools::Tools;
 
 pub const LANE: &str = "com.subagent/mcp";
@@ -193,9 +195,43 @@ fn response(value: Value) -> String {
     json!({"v":VERSION,"type":"acp_msg","id":LANE,"payload":{"jsonrpc_raw":value}}).to_string()
 }
 
+/// Where answers go.
+#[derive(Clone)]
+pub enum Replies {
+    /// To this connection only.
+    Link(Arc<Link>),
+    /// Over as many as it takes.
+    Outbox(Arc<Outbox>),
+}
+
+impl Replies {
+    async fn send(&self, value: Value, of_tool: bool) -> Result<(), &'static str> {
+        let link = match self {
+            Replies::Outbox(outbox) => {
+                let raw = RawJson::of(&value).map_err(|_| "ACP tool response lost")?;
+                outbox.post_result(raw);
+                return Ok(());
+            }
+            Replies::Link(link) => link,
+        };
+        let sending = async {
+            match of_tool {
+                true => link.send_reply(response(value)).await,
+                false => link.send(response(value)).await,
+            }
+        };
+        tokio::time::timeout(WAIT, sending)
+            .await
+            .map_err(|_| "ACP tool response timed out")?
+            .map_err(|_| "ACP tool response lost")
+    }
+}
+
 struct Active {
     logical: String,
     stop: Cancel,
+    /// Why the worker itself stopped the tool.
+    why: Arc<OnceLock<&'static str>>,
     reserved: usize,
 }
 
@@ -251,7 +287,7 @@ impl Provider {
         &mut self,
         bytes: &[u8],
         seq: u64,
-        link: &Arc<Link>,
+        replies: &Replies,
         tools: &Arc<Tools>,
     ) -> Result<(), &'static str> {
         if seq == 0 {
@@ -278,15 +314,12 @@ impl Provider {
         }
         let reply = match request(id, rpc, &self.server) {
             Err(response) => response,
-            Ok(req) => match self.dispatch(id, req, bytes.len(), link, tools) {
+            Ok(req) => match self.dispatch(id, req, bytes.len(), replies, tools) {
                 Some(response) => response,
                 None => return Ok(()),
             },
         };
-        tokio::time::timeout(WAIT, link.send(response(reply)))
-            .await
-            .map_err(|_| "ACP tool response timed out")?
-            .map_err(|_| "ACP tool response lost")
+        replies.send(reply, false).await
     }
 
     fn dispatch(
@@ -294,7 +327,7 @@ impl Provider {
         id: u64,
         req: Operation,
         bytes: usize,
-        link: &Arc<Link>,
+        replies: &Replies,
         tools: &Arc<Tools>,
     ) -> Option<Value> {
         let logical = &req.request_id;
@@ -338,11 +371,13 @@ impl Provider {
             return Some(binding(id, -32004, "Local tool capacity reached"));
         }
         let stop = Cancel::default();
+        let why = Arc::new(OnceLock::new());
         self.active.insert(
             id,
             Active {
                 logical: req.request_id.clone(),
                 stop: stop.clone(),
+                why: why.clone(),
                 reserved,
             },
         );
@@ -351,11 +386,20 @@ impl Provider {
             name,
             arguments: args,
         };
-        let (link, tools) = (link.clone(), tools.clone());
+        let (replies, tools) = (replies.clone(), tools.clone());
         self.tasks.spawn(async move {
             let cancel = stop.clone();
             let done = tokio::task::spawn_blocking(move || tools.execute(call, &cancel)).await;
             let result = match done {
+                // The agent did not ask for this, so it must hear why.
+                _ if why.get().is_some() => answer(
+                    id,
+                    json!({
+                        "resultType":"complete",
+                        "content":[{"type":"text","text":why.get()}],
+                        "isError":true
+                    }),
+                ),
                 _ if stop.is_cancelled() => binding(id, -32800, "Operation cancelled"),
                 Ok(Some(tool)) => answer(
                     id,
@@ -367,9 +411,8 @@ impl Provider {
                 ),
                 _ => binding(id, -32603, "Local tool failed"),
             };
-            if tokio::time::timeout(WAIT, link.send_reply(response(result)))
-                .await
-                .is_err()
+            if replies.send(result, true).await.is_err()
+                && let Replies::Link(link) = &replies
             {
                 // A partial WebSocket write cannot be recovered or replayed.
                 link.kill();
@@ -377,6 +420,22 @@ impl Provider {
             id
         });
         None
+    }
+
+    /// Names this registration to the server when the worker comes back.
+    pub fn id(&self) -> &str {
+        &self.server
+    }
+
+    /// Stops the running tools; the agent hears `why`.
+    pub fn stop(&self, why: &'static str) {
+        for active in self.active.values() {
+            // One that is already stopped keeps its reason.
+            if !active.stop.is_cancelled() {
+                let _ = active.why.set(why);
+                active.stop.cancel();
+            }
+        }
     }
 
     pub async fn shutdown(&mut self) {

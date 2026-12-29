@@ -318,6 +318,11 @@ fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant) 
         .as_ref()
         .and_then(Session::host_status)
         .filter(|s| s.lost());
+    let offline = app
+        .session
+        .as_ref()
+        .and_then(Session::host_status)
+        .is_some_and(|s| s.connection.is_some());
     let (text, note) = match (app.stage, app.phase()) {
         _ if app.shell_running() => (
             "Running command…".to_string(),
@@ -353,6 +358,15 @@ fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant) 
             let area = take(rest, if rest.height > 6 { 2 } else { 1 });
             return put(frame, area, &[Line::styled(text, theme::WARN)]);
         }
+        (_, Phase::Idle) if offline => {
+            let text = "The connection to the server was lost. Reconnecting…";
+            let area = take(rest, if rest.height > 6 { 2 } else { 1 });
+            return put(frame, area, &[Line::styled(text, theme::WARN)]);
+        }
+        (_, Phase::Running) if offline => (
+            "Reconnecting to the server…".to_string(),
+            format!("{time} · esc to interrupt"),
+        ),
         (_, Phase::Running) => ("Working…".to_string(), format!("{time} · esc to interrupt")),
         (_, Phase::Cancelling) => ("Stopping…".to_string(), time),
         _ => return,

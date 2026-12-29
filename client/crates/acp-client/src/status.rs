@@ -29,6 +29,9 @@ pub struct HostStatus {
     /// Why a message still waits for the agent to come back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
+    /// Set while the cloud agent runs on without a connection to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
 }
 
 impl HostStatus {

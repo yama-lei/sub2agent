@@ -75,13 +75,15 @@ func registration(payload json.RawMessage) (string, error) {
 	var kind, name, id string
 	if err != nil || json.Unmarshal(server["type"], &kind) != nil || kind != "acp" ||
 		json.Unmarshal(server["name"], &name) != nil || name != "remote" ||
-		json.Unmarshal(server["serverId"], &id) != nil || len(id) != 32 || strings.ToLower(id) != id {
-		return "", bad
-	}
-	if _, err := hex.DecodeString(id); err != nil {
+		json.Unmarshal(server["serverId"], &id) != nil || !registrationID(id) {
 		return "", bad
 	}
 	return id, nil
+}
+
+func registrationID(id string) bool {
+	_, err := hex.DecodeString(id)
+	return err == nil && len(id) == 32 && strings.ToLower(id) == id
 }
 
 // One registration for the only provider of an authenticated connection.
@@ -92,6 +94,7 @@ type mcpProvider struct {
 	mu       sync.Mutex
 	next     uint64
 	calls    map[uint64]string
+	seqs     map[uint64]uint64 // the frame of each call
 }
 
 func (p *mcpProvider) request(id uint64, method string, params map[string]any) proto.ACPMsgPayload {
@@ -177,7 +180,7 @@ func discoverTools(conn *websocket.Conn, payload json.RawMessage) (*mcpProvider,
 	if err != nil {
 		return nil, nil, err
 	}
-	provider := &mcpProvider{serverID: id, next: 1, calls: make(map[uint64]string)}
+	provider := &mcpProvider{serverID: id, next: 1, calls: make(map[uint64]string), seqs: make(map[uint64]uint64)}
 	env, err := proto.NewEnvelope(proto.FrameACPMsg, 0, 0, mcpLane, provider.request(1, "tools/list", map[string]any{}))
 	if err != nil {
 		return nil, nil, err
@@ -215,9 +218,23 @@ func mcpFailure(call string, why string) shim.Result {
 
 func (s *Session) sendMCP(c shim.Call) {
 	p := s.mcp
+	// One lock over the check, the entry and the frame: cancelOffline sees a
+	// call either not at all or with the frame to drop.
+	s.writeMu.Lock()
+	if s.re != nil {
+		s.re.mu.Lock()
+		away := s.re.away
+		s.re.mu.Unlock()
+		if away {
+			s.writeMu.Unlock()
+			_ = s.bridge.Answer(mcpFailure(c.ID, "the user's machine is not connected: the tool did not run"))
+			return
+		}
+	}
 	p.mu.Lock()
 	if len(p.calls) >= maxMCPRequests {
 		p.mu.Unlock()
+		s.writeMu.Unlock()
 		_ = s.bridge.Answer(mcpFailure(c.ID, "too many active ACP tool requests"))
 		return
 	}
@@ -226,7 +243,33 @@ func (s *Session) sendMCP(c shim.Call) {
 	p.calls[id] = c.ID
 	p.mu.Unlock()
 	req := p.request(id, "tools/call", map[string]any{"name": c.Name, "arguments": c.Arguments})
-	s.sendControl(proto.FrameACPMsg, mcpLane, req)
+	env, err := proto.NewEnvelope(proto.FrameACPMsg, 0, 0, mcpLane, req)
+	if err == nil {
+		seq := s.emitLocked(env)
+		p.mu.Lock()
+		if _, open := p.calls[id]; open {
+			p.seqs[id] = seq
+		}
+		p.mu.Unlock()
+	}
+	s.writeMu.Unlock()
+}
+
+// void gives up every open call and returns those the agent waits for. The
+// frames of all of them are added to drop.
+func (p *mcpProvider) void(drop map[uint64]bool) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var open []string
+	for id, call := range p.calls {
+		drop[p.seqs[id]] = true
+		if call != "" {
+			open = append(open, call)
+		}
+	}
+	clear(p.calls)
+	clear(p.seqs)
+	return open
 }
 
 func (s *Session) cancelMCP(callID string) {
@@ -258,6 +301,7 @@ func (s *Session) answerMCP(payload json.RawMessage) {
 	p.mu.Lock()
 	call, ok := p.calls[response.ID]
 	delete(p.calls, response.ID)
+	delete(p.seqs, response.ID)
 	p.mu.Unlock()
 	if !ok || call == "" {
 		return // late, duplicate or unrelated

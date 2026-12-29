@@ -24,6 +24,20 @@ pub const LOST_UNREACHABLE: &str = "serverUnreachable";
 /// the server could not be reached. Its capabilities say nothing.
 pub const META_NOT_CONNECTED: &str = "com.subagent/notConnected";
 
+/// In the Local Host's `initialize` params: tell it about the connection,
+/// with [`CONNECTION`].
+pub const META_CONNECTION: &str = "com.subagent/connection";
+/// In the same params: the server session that the new one replaces.
+pub const META_REPLACES: &str = "com.subagent/replaces";
+/// From the cloud worker to the Local Host: `state` is one of the next
+/// three. `online` names the `serverSession`.
+pub const CONNECTION: &str = "_com.subagent/connection";
+pub const ONLINE: &str = "online";
+/// The connection broke; the worker is on its way back to the same agent.
+pub const OFFLINE: &str = "offline";
+/// It took too long: the turn is cancelled on both ends.
+pub const STOPPED: &str = "stopped";
+
 /// In a prompt's result: a text to put into the composer. `/undo` gives
 /// back the message it took back.
 pub const META_DRAFT: &str = "com.subagent/draft";

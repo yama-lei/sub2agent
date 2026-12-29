@@ -13,7 +13,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sub_wire::acp::{DisplayCaps, LOST_AGENT, LOST_CONNECTION, LOST_UNSENT, META_NOT_CONNECTED};
+use sub_wire::acp::{
+    CONNECTION, DisplayCaps, LOST_AGENT, LOST_CONNECTION, LOST_UNSENT, META_NOT_CONNECTED,
+};
 use sub_wire::config::ClientConfig;
 
 use crate::agents::{Agent, PromptCaps};
@@ -190,6 +192,10 @@ struct Session {
     ready: bool,
     /// The agent is gone and the session waits to be resumed.
     down: Option<Down>,
+    /// The cloud agent runs on, but the connection to it is gone.
+    offline: bool,
+    /// The cloud session, for the next one to replace.
+    server_session: String,
     /// The agent can open earlier conversations, as far as known.
     loads: bool,
     /// What the agent must hear about an interrupted turn before the next.
@@ -1396,6 +1402,8 @@ impl State {
             process,
             ready: false,
             down: None,
+            offline: false,
+            server_session: String::new(),
             loads: true,
             note: None,
             mcp_servers: mcp_or_empty(p.mcp_servers.as_ref()),
@@ -1551,6 +1559,9 @@ impl State {
         };
         status["generation"] = s.generation.clone().into();
         s.runtime(&mut status);
+        if s.offline {
+            status["connection"] = "reconnecting".into();
+        }
         status["attachments"] = s.clients.len().into();
         status["background"] = s.background.is_some().into();
         status["queued"] = s.queue.len().into();
@@ -2442,6 +2453,12 @@ impl State {
                 self.drop_queue(sid, None);
                 self.settle(sid);
             }
+            Due::Cancelled if s.offline => {
+                // Its tools are stopped and the cancel goes out first.
+                let result = raw(&json!({ "stopReason": "cancelled" }));
+                self.finish_task(sid, Ok(result));
+                self.settle(sid);
+            }
             Due::Cancelled => self.lost(sid, &Loss::Stuck),
             Due::Unload => self.end(sid, "idle"),
         }
@@ -2830,6 +2847,9 @@ impl State {
     }
 
     fn agent_notification(&mut self, sid: &str, mut msg: Msg) {
+        if msg.method == CONNECTION {
+            return self.connection(sid, &msg);
+        }
         // Only the Host can publish Host activity and generation tokens.
         if msg.method.starts_with("_com.subagent/") {
             return;

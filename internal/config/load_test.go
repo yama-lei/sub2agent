@@ -391,3 +391,26 @@ func TestTUIInvalidPreferencesAreNotWrittenBackToTheRustClient(t *testing.T) {
 		}
 	}
 }
+
+// A wrong offline_cancel is an error: with the default in its place an agent
+// would run on alone for longer than the operator allowed.
+func TestOfflineCancelMustBeADuration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for value, want := range map[string]time.Duration{
+		"": 2 * time.Minute, "30s": 30 * time.Second, "30": 0, "0s": 0, "-1m": 0, "off": 0,
+	} {
+		if err := os.WriteFile(path, []byte("offline_cancel = \""+value+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadServer(path)
+		if want == 0 {
+			if err == nil {
+				t.Errorf("offline_cancel = %q accepted", value)
+			}
+			continue
+		}
+		if err != nil || cfg.OfflineCancelDuration() != want {
+			t.Errorf("offline_cancel = %q: %v, %v", value, cfg.OfflineCancelDuration(), err)
+		}
+	}
+}

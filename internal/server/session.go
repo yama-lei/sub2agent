@@ -58,6 +58,7 @@ type Gateway struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	keepers  map[string]*Session // by kept history folder
+	held     map[string]*Session // ended ones a client may still read
 }
 
 // SignInRenewer is a control plane that renews stored sign-ins under a
@@ -127,6 +128,7 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 		},
 		sessions: map[string]*Session{},
 		keepers:  map[string]*Session{},
+		held:     map[string]*Session{},
 	}, nil
 }
 
@@ -256,10 +258,7 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 
 	// Reattach to existing session if requested.
 	if hello.SessionID != "" {
-		g.mu.Lock()
-		existing := g.sessions[hello.SessionID]
-		g.mu.Unlock()
-		if existing != nil {
+		if existing := g.find(hello.SessionID); existing != nil {
 			if len(principal.AllowedAgents) > 0 && !slices.Contains(principal.AllowedAgents, existing.agent) {
 				writeErrAndClose(conn, "auth", "agent not allowed")
 				return
@@ -268,7 +267,7 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 				writeErrAndClose(conn, "auth", "session belongs to another user")
 				return
 			}
-			if existing.mcp != nil {
+			if existing.mcp != nil && !existing.mayReattach(&hello) {
 				writeErrAndClose(conn, "gone", "ACP provider belongs to another connection")
 				return
 			}
@@ -277,6 +276,10 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 		}
 		writeErrAndClose(conn, "gone", "session expired or closed")
 		return
+	}
+
+	if hello.Replaces != "" && historyFrom(r.Context()) == "" {
+		g.replace(r.Context(), hello.Replaces, principal.UserID)
 	}
 
 	// The server names new sessions; a client-chosen id would let one client
@@ -343,6 +346,10 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 	}
 	if useACPTools {
 		wp.Capabilities = []string{"acp", mcpCapability, "transcript_mirror"}
+		if hello.EnvMeta[reattachOffer] == "1" && historyFrom(r.Context()) == "" {
+			wp.Capabilities = append(wp.Capabilities, reattachOffer)
+			wp.OfflineCancelMS = g.cfg.OfflineCancelDuration().Milliseconds()
+		}
 	}
 	if hello.Transcripts != nil {
 		wp.Transcripts = ts.welcome()
@@ -510,6 +517,7 @@ type Session struct {
 	acpReadDone  chan struct{}    // closed once the agent's stdout is drained
 	bridge       *shim.Bridge
 	mcp          *mcpProvider // only when the ACP web socket negotiated local tools
+	re           *reattach    // only when the worker with those tools may come back
 	tap          *drivers.Tap
 	proxyCleanup func()
 	spool        *Spool
@@ -528,6 +536,9 @@ type Session struct {
 	startedAt   time.Time
 	endNote     string        // why it ended, when not its own doing (controlplane.End*)
 	procDone    chan struct{} // closed once cmd.Wait has returned
+	finished    chan struct{} // closed once Shutdown gave everything back
+	held        bool          // see hold
+	detachedAt  time.Time     // when the last client left
 
 	ts          *transcripts  // transcript sync
 	firstAttach chan struct{} // closed by the first Attach
@@ -577,6 +588,10 @@ func (g *Gateway) startSession(
 		ts:           ts,
 		firstAttach:  make(chan struct{}),
 		startedAt:    time.Now(),
+		finished:     make(chan struct{}),
+	}
+	if provider != nil && keep == "" && hello.EnvMeta[reattachOffer] == "1" {
+		s.re = newReattach()
 	}
 
 	if hello.Mode == proto.ModeACP && drivers.IsNativeACP(hello.Agent) {
@@ -851,6 +866,7 @@ func (s *Session) waitProcessLoop() {
 		"exit_code": code,
 	})
 	s.emit(env)
+	s.hold()
 	s.Shutdown(controlplane.ReleaseNormal)
 }
 
@@ -959,9 +975,14 @@ func (s *Session) sendControl(typ proto.FrameType, id string, payload any) {
 func (s *Session) emit(env proto.Envelope) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, raw, err := s.spool.Append(env)
+	s.emitLocked(env)
+}
+
+// emitLocked is emit with s.writeMu held. It returns the frame's number.
+func (s *Session) emitLocked(env proto.Envelope) uint64 {
+	seq, raw, err := s.spool.Append(env)
 	if err != nil {
-		return
+		return 0
 	}
 	s.mu.Lock()
 	c := s.conn
@@ -969,6 +990,7 @@ func (s *Session) emit(env proto.Envelope) {
 	if c != nil {
 		s.writeLocked(c, raw)
 	}
+	return seq
 }
 
 // writeLocked writes one frame with s.writeMu held. A write that cannot
@@ -988,9 +1010,26 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 	s.writeMu.Lock()
 	s.mu.Lock()
 	if s.closed {
+		held := s.held
 		s.mu.Unlock()
 		s.writeMu.Unlock()
+		if held {
+			s.sendTail(conn, lastServerSeq)
+			return
+		}
 		writeErrAndClose(conn, "gone", "session closed")
+		return
+	}
+	// A new session replays from 0 too: the CLI starts before the first
+	// Attach, and what it printed in between is only in the spool.
+	replay, ok := s.spool.ReplaySince(lastServerSeq)
+	if s.re != nil && resumed && !ok {
+		// A conversation with a hole in it is worse than one that is loaded
+		// again from its history.
+		s.mu.Unlock()
+		s.writeMu.Unlock()
+		writeErrAndClose(conn, "gone", "part of the session's output is gone")
+		s.Shutdown(controlplane.ReleaseNormal)
 		return
 	}
 	if s.conn != nil {
@@ -1007,14 +1046,19 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 		s.linger = nil
 	}
 	s.conn = conn
-	s.mu.Unlock()
-	s.attachOnce.Do(func() { close(s.firstAttach) })
-
-	// A new session replays from 0 too: the CLI starts before the first
-	// Attach, and what it printed in between is only in the spool.
-	replay, ok := s.spool.ReplaySince(lastServerSeq)
-	if resumed {
-		welcome, _ := proto.NewEnvelope(proto.FrameWelcome, 0, 0, "", proto.WelcomePayload{
+	s.detachedAt = time.Time{}
+	var welcome []byte
+	if s.re != nil {
+		if s.re.offline != nil {
+			s.re.offline.Stop()
+		}
+		s.re.mu.Lock()
+		s.re.away = false
+		ended := s.re.ending || s.exited
+		s.re.mu.Unlock()
+		welcome = s.resumedWelcome(ended)
+	} else {
+		env, _ := proto.NewEnvelope(proto.FrameWelcome, 0, 0, "", proto.WelcomePayload{
 			SessionID: s.id,
 			Agent:     s.agent,
 			Mode:      s.mode,
@@ -1022,8 +1066,13 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 			Resumed:   true,
 			Gap:       !ok,
 		})
-		wb, _ := json.Marshal(welcome)
-		s.writeLocked(conn, wb)
+		welcome, _ = json.Marshal(env)
+	}
+	s.mu.Unlock()
+	s.attachOnce.Do(func() { close(s.firstAttach) })
+
+	if resumed {
+		s.writeLocked(conn, welcome)
 	}
 	for _, raw := range replay {
 		s.writeLocked(conn, raw)
@@ -1054,6 +1103,13 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 		}
 	}()
 
+	var ack chan struct{}
+	if s.re != nil {
+		ack = make(chan struct{}, 1)
+		defer close(ack)
+		go s.ackLoop(conn, ack)
+	}
+
 	// Read loop for this attached WebSocket.
 	for {
 		_, raw, err := conn.ReadMessage()
@@ -1065,7 +1121,21 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 		if json.Unmarshal(raw, &env) != nil {
 			continue
 		}
-		s.handleClientFrame(env)
+		if s.re == nil {
+			s.handleClientFrame(env)
+			continue
+		}
+		s.re.in.Lock()
+		if s.take(conn, &env) {
+			if env.Seq > 0 {
+				select {
+				case ack <- struct{}{}:
+				default:
+				}
+			}
+			s.handleClientFrame(env)
+		}
+		s.re.in.Unlock()
 	}
 
 	if s.keep != "" {
@@ -1073,9 +1143,9 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 		return
 	}
 
-	// This provider cannot be rebound to a new socket. The client's Local
-	// Host, not a lingering remote process, owns an unattended ACP turn.
-	if s.mcp != nil {
+	// A worker that did not offer to come back cannot take its tools to a
+	// new socket: the session ends with it.
+	if s.mcp != nil && s.re == nil {
 		s.Shutdown(controlplane.ReleaseNormal)
 		return
 	}
@@ -1084,7 +1154,11 @@ func (s *Session) Attach(conn *websocket.Conn, lastServerSeq uint64, steal, resu
 	s.mu.Lock()
 	if s.conn == conn {
 		s.conn = nil
+		s.detachedAt = time.Now()
 		if !s.closed && !s.exited {
+			if s.re != nil {
+				s.re.offline = time.AfterFunc(s.gw.cfg.OfflineCancelDuration(), s.cancelOffline)
+			}
 			dur := s.gw.cfg.IdleDuration()
 			s.linger = time.AfterFunc(dur, func() {
 				log.Printf("session %s idle linger expired (%s), shutting down", s.id, dur)
@@ -1116,15 +1190,8 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 		if reply != nil {
 			s.emitACP(reply)
 		}
-		if fwd != nil {
-			if s.native != nil && !s.nativeInput(fwd) {
-				return
-			}
-			if s.codex != nil {
-				s.codex.FromClient(fwd)
-			} else {
-				s.writeAgent(fwd)
-			}
+		if fwd != nil && (s.re == nil || s.re.fromClient(fwd)) {
+			s.toAgent(fwd)
 		}
 
 	case proto.FramePTYIn:
@@ -1295,7 +1362,13 @@ func (s *Session) Shutdown(reason controlplane.ReleaseReason) {
 	if s.proxyCleanup != nil {
 		s.proxyCleanup()
 	}
+	if s.re != nil {
+		s.re.mu.Lock()
+		s.re.ending = true
+		s.re.mu.Unlock()
+	}
 	finish := func() {
+		defer close(s.finished)
 		// The CLI may rewrite its credentials while exiting: store them only
 		// once it is gone, and keep the lease (the account slot) until then.
 		if s.procDone != nil {

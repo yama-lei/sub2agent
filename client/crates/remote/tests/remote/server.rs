@@ -99,6 +99,17 @@ impl Server {
         keepalive: &str,
         engine: &str,
     ) -> Option<Server> {
+        Self::start_config(agents, idle, keepalive, engine, "")
+    }
+
+    /// `extra` goes to the top of the server's config.
+    pub fn start_config(
+        agents: &[Agent],
+        idle: &str,
+        keepalive: &str,
+        engine: &str,
+        extra: &str,
+    ) -> Option<Server> {
         let program = binary()?;
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
@@ -117,7 +128,7 @@ impl Server {
         }
         let address = free_port();
         let config = format!(
-            "listen = {address:?}\ndata_dir = {:?}\nidle_hibernate = {idle:?}\n\
+            "{extra}\nlisten = {address:?}\ndata_dir = {:?}\nidle_hibernate = {idle:?}\n\
              keepalive = {keepalive:?}\nquota_after_use = \"off\"\n\
              [admin]\nlisten = \"\"\n[database]\ndriver = \"sqlite\"\ndsn = {:?}\n\
              [security]\nmaster_key_file = {:?}\n[sandbox]\nengine = {engine:?}\n\
@@ -173,12 +184,34 @@ impl Server {
             keepalive: keepalive.into(),
             child,
         };
+        server.listens();
+        Some(server)
+    }
+
+    fn listens(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        while std::net::TcpStream::connect(&server.address).is_err() {
+        while std::net::TcpStream::connect(&self.address).is_err() {
             assert!(Instant::now() < deadline, "sub2agentd does not listen");
             std::thread::sleep(Duration::from_millis(20));
         }
-        Some(server)
+    }
+
+    /// Every session of the old process is gone.
+    #[allow(dead_code)]
+    pub fn restart(&mut self) {
+        self.stop();
+        let log = std::fs::File::create(self.path("server.log")).unwrap();
+        self.child = Command::new(binary().unwrap())
+            .args(["serve", "--config"])
+            .arg(self.path("server.toml"))
+            .env("HOME", self.path("server-home"))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        self.listens();
     }
 
     /// `sub2agentd user password`: a new one-time password, which also

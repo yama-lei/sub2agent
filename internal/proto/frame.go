@@ -18,6 +18,8 @@ const (
 	FrameUsage      FrameType = "usage"
 	FrameError      FrameType = "error"
 	FrameClose      FrameType = "close"
+	// FrameAck confirms the numbered frames up to Envelope.Ack.
+	FrameAck FrameType = "ack"
 
 	// PTY channel
 	FramePTYIn     FrameType = "pty_in"
@@ -98,6 +100,9 @@ type HelloPayload struct {
 	Steal         bool              `json:"steal,omitempty"`
 	LastServerSeq uint64            `json:"last_server_seq,omitempty"`
 	EnvMeta       map[string]string `json:"env_meta,omitempty"`
+	// Replaces is a session of the same user that this new one takes over
+	// from: the server ends it first.
+	Replaces string `json:"replaces,omitempty"`
 	// Transcripts sets up transcript sync (dev-docs/spec.md §7).
 	Transcripts *TranscriptHello `json:"transcripts,omitempty"`
 }
@@ -162,9 +167,17 @@ type WelcomePayload struct {
 	Resumed   bool   `json:"resumed,omitempty"`
 	// Gap is set on a resumed welcome when frames the client asked for
 	// (seq > last_server_seq) are no longer spooled: its screen is stale.
-	Gap           bool     `json:"gap,omitempty"`
-	LastClientSeq uint64   `json:"last_client_seq,omitempty"`
-	Capabilities  []string `json:"capabilities,omitempty"`
+	Gap           bool   `json:"gap,omitempty"`
+	LastClientSeq uint64 `json:"last_client_seq,omitempty"`
+	// Ended: the agent is gone. The rest of its output follows, and nothing
+	// the client sends reaches it.
+	Ended bool `json:"ended,omitempty"`
+	// Cancelled: the turn was cancelled because the client was away too long.
+	Cancelled bool `json:"cancelled,omitempty"`
+	// OfflineCancelMS is after how many milliseconds without a client the
+	// server cancels the turn. The client stops its tools by then, too.
+	OfflineCancelMS int64    `json:"offline_cancel_ms,omitempty"`
+	Capabilities    []string `json:"capabilities,omitempty"`
 	// Transcripts answers hello.transcripts.
 	Transcripts *TranscriptWelcome `json:"transcripts,omitempty"`
 }
