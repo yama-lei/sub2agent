@@ -59,7 +59,7 @@ fn start(dir: tempfile::TempDir) -> App {
     let (setup, agent) = setup(dir.path());
     let app = setup.run(dir, &agent);
     // Connected, and the session is open.
-    app.see("Local Host");
+    app.see("◈ sub  /  Mock ");
     app.see("Mock Fast");
     app
 }

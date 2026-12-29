@@ -14,7 +14,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Places, Stage};
 use crate::choices::one_line;
 use crate::modes::{Modes, option_name};
-use crate::{editor, menu, theme};
+use crate::{editor, logos, menu, theme};
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠴", "⠦", "⠧", "⠇"];
 const QUEUE_ROWS: usize = 3;
@@ -60,9 +60,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>, now: Instant) {
         .draw(rest, frame.buffer_mut(), &header, blocks);
     app.screen.clone_from(frame.buffer_mut());
     app.selection.paint(frame.buffer_mut());
-    if app.welcome_until.is_some() {
-        draw_welcome(frame, screen, now, app.since);
-    }
     crate::look::paint(app.look, frame.buffer_mut());
 }
 
@@ -149,74 +146,6 @@ fn take(rest: &mut Rect, rows: u16) -> Rect {
         y: rest.bottom(),
         height: rows,
         ..*rest
-    }
-}
-
-fn draw_welcome(frame: &mut Frame<'_>, area: Rect, now: Instant, since: Instant) {
-    if area.width < 34 || area.height < 19 {
-        return;
-    }
-    use ratatui::style::Color;
-
-    let phase = now.saturating_duration_since(since).as_millis() as usize / 90;
-    let jump = [7, 5, 3, 1, 0, 0, 0, 0, 0, 0, 0][phase.min(10)];
-    // The 32x32 square tile is packed into 32 columns and 16 terminal rows.
-    // Each terminal cell carries two square pixels using the upper-half block.
-    let tile_x = area.x + area.width.saturating_sub(32) / 2;
-    let tile_y = area.y + area.height.saturating_sub(17) / 2 + jump;
-    let blue = Color::Rgb(36, 65, 175);
-    let color = |pixel| match pixel {
-        'O' | 'K' => Color::Rgb(32, 28, 52),
-        'W' => Color::Rgb(255, 248, 231),
-        'P' => Color::Rgb(255, 129, 144),
-        'T' => Color::Rgb(103, 247, 206),
-        _ => blue,
-    };
-    let sprite = crate::shades::SPRITE.lines().collect::<Vec<_>>();
-    for cell_y in 0..16u16 {
-        for cell_x in 0..32u16 {
-            let px = i32::from(cell_x) - 4;
-            let top_y = i32::from(cell_y) * 2 - 4;
-            let top = sprite
-                .get(usize::try_from(top_y).unwrap_or(usize::MAX))
-                .and_then(|row| {
-                    row.as_bytes()
-                        .get(usize::try_from(px).unwrap_or(usize::MAX))
-                })
-                .copied()
-                .map(char::from)
-                .unwrap_or('.');
-            let bottom_y = top_y + 1;
-            let bottom = sprite
-                .get(usize::try_from(bottom_y).unwrap_or(usize::MAX))
-                .and_then(|row| {
-                    row.as_bytes()
-                        .get(usize::try_from(px).unwrap_or(usize::MAX))
-                })
-                .copied()
-                .map(char::from)
-                .unwrap_or('.');
-            if let Some(cell) = frame
-                .buffer_mut()
-                .cell_mut((tile_x + cell_x, tile_y + cell_y))
-            {
-                cell.set_symbol("▀")
-                    .set_fg(color(top))
-                    .set_bg(color(bottom));
-            }
-        }
-    }
-    let label = "sub2agent";
-    let label_x = area.x + area.width.saturating_sub(label.len() as u16) / 2;
-    let label_y = tile_y.saturating_add(16);
-    for (column, ch) in label.chars().enumerate() {
-        if let Some(cell) = frame
-            .buffer_mut()
-            .cell_mut((label_x + column as u16, label_y))
-        {
-            cell.set_symbol(&ch.to_string())
-                .set_fg(Color::Rgb(103, 247, 206));
-        }
     }
 }
 
@@ -310,6 +239,24 @@ fn titled_rule(app: &App, width: u16) -> Line<'static> {
 }
 
 fn header(app: &App, width: u16) -> Vec<Line<'static>> {
+    // The logo yields to the path on narrow screens.
+    let Some(logo) = app.logo().filter(|_| width >= 48) else {
+        return header_text(app, width, "◈ ", "  ");
+    };
+    let room = width - logos::width(logo) - 2;
+    let mut text = header_text(app, room, "", "").into_iter();
+    logos::lines(logo)
+        .map(|mut line| {
+            if let Some(text) = text.next() {
+                line.push_span(Span::raw("  "));
+                line.spans.extend(text.spans);
+            }
+            line
+        })
+        .collect()
+}
+
+fn header_text(app: &App, width: u16, mark: &str, indent: &str) -> Vec<Line<'static>> {
     let home = std::env::home_dir();
     let cwd = match home.and_then(|home| app.cwd.strip_prefix(home).ok()) {
         Some(path) if path.as_os_str().is_empty() => "~".to_string(),
@@ -317,18 +264,22 @@ fn header(app: &App, width: u16) -> Vec<Line<'static>> {
         None => app.cwd.display().to_string(),
     };
     let prefix = if width >= 32 {
-        "  Local workspace  "
+        format!("{indent}Local workspace  ")
     } else {
-        "  "
+        indent.to_string()
     };
     let cwd = tail(
         &one_line(&cwd),
-        width.saturating_sub(editor::columns(prefix)),
+        width.saturating_sub(editor::columns(&prefix)),
     );
-    let mut brand = Line::from(vec![Span::styled("◈ sub", theme::SELECTED)]);
+    let mut brand = Line::from(vec![Span::styled(format!("{mark}sub"), theme::SELECTED)]);
     let launching = app.stage == Stage::Picking && app.page.is_some();
     if !launching {
-        let peer = cut(&one_line(&app.agent_name()), width.saturating_sub(10));
+        // Behind the Local Host the connection itself only names the Host.
+        let peer = app
+            .agent_label()
+            .map_or_else(|| app.agent_name(), |(name, _)| name.to_string());
+        let peer = cut(&one_line(&peer), width.saturating_sub(10));
         if !peer.is_empty() {
             brand.push_span(Span::styled(format!("  /  {peer}"), theme::BOLD));
         }
