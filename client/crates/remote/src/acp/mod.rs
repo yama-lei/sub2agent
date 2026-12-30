@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use sub_wire::acp::{
     CONNECTION, LOST_AGENT, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
-    META_REPLACES, META_RESUME, OFFLINE, ONLINE, STOPPED,
+    META_REPLACES, META_RESUME, OFFLINE, ONLINE, QUEUED, STOPPED,
 };
 
 use sub_wire::config::ClientConfig;
@@ -131,7 +131,7 @@ where
                     init_params = Some(m.params.0.clone().unwrap_or_default());
                     editor.terminal = wants_terminal_auth(&m.params);
                     if configured(&config) {
-                        match open(&config, &options, &meta).await {
+                        match open(&config, &options, &meta, &editor).await {
                             Ok((session, events)) => {
                                 editor.merge_init = Some(m.id_key());
                                 let pending = vec![lock_initialize(&line)];
@@ -173,7 +173,7 @@ where
                         );
                         editor.write(&reply).await;
                     } else {
-                        match open(&config, &options, &meta).await {
+                        match open(&config, &options, &meta, &editor).await {
                             Ok((session, events)) => {
                                 editor.drop_id = Some(rpc::id_key(REPLAY_INIT_ID));
                                 let id =
@@ -268,6 +268,7 @@ async fn open(
     config: &ClientConfig,
     options: &AcpOptions,
     meta: &HostMeta,
+    editor: &Editor,
 ) -> Result<(Session, Events), Error> {
     let mut session = Options::new(options.agent.clone(), options.cwd.clone());
     session.home = options.home.clone();
@@ -282,7 +283,16 @@ async fn open(
     }
     session.config_path = options.config_path.clone();
     session.network = options.network.clone();
-    connect(config, session).await
+    let queued = Arc::new(tokio::sync::Notify::new());
+    session.queued = Some(queued.clone());
+    let connecting = connect(config, session);
+    tokio::pin!(connecting);
+    tokio::select! {
+        done = &mut connecting => return done,
+        () = queued.notified() => {}
+    }
+    editor.connection(QUEUED, None).await;
+    connecting.await
 }
 
 /// Requests of the editor the agent has not answered yet, by id.

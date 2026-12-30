@@ -402,3 +402,103 @@ fn an_agy_on_path_is_listed_and_runs_its_own_acp_server() {
     app.send("hello");
     app.see("You said: hello");
 }
+
+/// A cloud agent whose conversations differ, and which loads them unless
+/// `LOADS` is False, as agy's do not.
+const KEEPS: &str = r#"
+import json, os, sys
+sid = "c-" + str(os.getpid())
+def send(o):
+    sys.stdout.write(json.dumps(dict(o, jsonrpc="2.0")) + "\n"); sys.stdout.flush()
+def say(text):
+    send({"method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}})
+for line in sys.stdin:
+    m = json.loads(line)
+    meth, mid = m.get("method"), m.get("id")
+    if meth == "initialize":
+        send({"id":mid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":LOADS}}})
+    elif meth == "session/new":
+        send({"id":mid,"result":{"sessionId":sid}})
+    elif meth == "session/load":
+        sid = m["params"]["sessionId"]
+        say("History of " + sid)
+        send({"id":mid,"result":{}})
+    elif meth == "session/prompt":
+        text = m["params"]["prompt"][-1]["text"]
+        say("Heard " + text)
+        send({"id":mid,"result":{"stopReason":"end_turn"}})
+    elif mid is not None and meth is not None:
+        send({"id":mid,"error":{"code":-32601,"message":"no"}})
+"#;
+
+/// The interface on a server whose only account takes one session.
+fn one_slot(loads: bool) -> Option<(Server, App)> {
+    let script = KEEPS.replace("LOADS", if loads { "True" } else { "False" });
+    let agent = Agent {
+        name: "claude",
+        script: &script,
+        acp: true,
+    };
+    let server = Server::start_slots(&[agent], "8m", "2s", "none", "", 1)?;
+    let dir = tempfile::tempdir().expect("dir");
+    let mut app = setup(&dir, &server.url, &server.key).start_bare(dir);
+    // The server's agents arrive after the local ones.
+    app.until("the cloud agent", |screen| {
+        let rows = crate::harness::rows(screen);
+        rows.lines()
+            .any(|r| r.contains("claude") && r.contains("cloud"))
+    });
+    app.keys("\r");
+    app.send("alpha");
+    app.see("Heard alpha");
+    Some((server, app))
+}
+
+/// Switching conversations hung for minutes: the new one waited for the
+/// account that the one being left kept until the new one was there.
+#[test]
+fn switching_does_not_wait_for_the_account_of_the_conversation_it_leaves() {
+    let Some((_server, mut app)) = one_slot(true) else {
+        return;
+    };
+    app.send("/clear");
+    app.gone("Heard alpha");
+    app.send("beta");
+    app.see("Heard beta");
+    // And back to the first one.
+    app.send("/resume");
+    app.see("cloud:claude · ");
+    app.keys("alpha");
+    app.see("1 of 2");
+    app.keys("\r");
+    // Its text is still here; the agent comes back with the next message.
+    app.see("Heard alpha");
+    app.see("next message resumes");
+    app.send("gamma");
+    app.see("Heard gamma");
+    app.send("/exit");
+    assert!(app.ended(), "sub-next failed");
+}
+
+/// agy opens no earlier conversation in the cloud. Trying must neither wait
+/// for an account nor cost the conversation that is open.
+#[test]
+fn a_conversation_that_cannot_come_back_does_not_cost_the_open_one() {
+    let Some((_server, mut app)) = one_slot(false) else {
+        return;
+    };
+    app.send("/clear");
+    app.gone("Heard alpha");
+    app.send("beta");
+    app.see("Heard beta");
+    app.send("/resume");
+    app.see("cloud:claude · ");
+    app.keys("alpha");
+    app.see("1 of 2");
+    app.keys("\r");
+    app.see("cannot load earlier");
+    app.send("gamma");
+    app.see("Heard gamma");
+    app.send("/exit");
+    assert!(app.ended(), "sub-next failed");
+}

@@ -7,7 +7,7 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use serde::Serialize;
 use sub_wire::proto::{Envelope, FrameType};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::time::{MissedTickBehavior, interval_at, timeout};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_util::sync::CancellationToken;
@@ -80,6 +80,7 @@ impl Link {
             stream,
             link: link.clone(),
             silence: every * 3,
+            pinged: None,
         };
         (link, reader)
     }
@@ -158,6 +159,8 @@ pub(crate) struct Reader {
     stream: SplitStream<Socket>,
     link: Arc<Link>,
     silence: Duration,
+    /// Told of every ping from the server.
+    pub pinged: Option<Arc<Notify>>,
 }
 
 impl Drop for Reader {
@@ -186,7 +189,12 @@ impl Reader {
                 Ok(Some(Ok(message))) => match message {
                     Message::Text(_) | Message::Binary(_) => return Ok(message.into_data()),
                     Message::Pong(data) => self.link.proven(&data),
-                    Message::Close(_) | Message::Ping(_) | Message::Frame(_) => {}
+                    Message::Ping(_) => {
+                        if let Some(pinged) = &self.pinged {
+                            pinged.notify_one();
+                        }
+                    }
+                    Message::Close(_) | Message::Frame(_) => {}
                 },
             }
         }

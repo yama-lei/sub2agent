@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sub_wire::acp::{
     INTERRUPTED_INTRO, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
-    META_REPLACES, META_RESUME, OFFLINE, ONLINE, STOPPED,
+    META_REPLACES, META_RESUME, OFFLINE, ONLINE, QUEUED, STOPPED,
 };
 
 use super::{Call, Due, Prompt, RpcError, Session, Start, State, Task, ext_error, random_id};
@@ -53,6 +53,8 @@ pub(super) enum Loss {
     Exited,
     /// It ignored a cancel.
     Stuck,
+    /// The conversation opened instead needed its account.
+    Yielded,
 }
 
 /// The tool calls of one turn, in the order they appeared.
@@ -126,6 +128,10 @@ impl Session {
         self.ready && self.clients.iter().any(|c| !state.opted(*c).print)
     }
 
+    pub(super) fn same_agent(&self, source: &str, agent: &str) -> bool {
+        self.rec.source == source && self.agent.id == agent
+    }
+
     fn cloud(&self) -> bool {
         self.agent.id.starts_with(cloud::PREFIX)
     }
@@ -148,6 +154,7 @@ impl Session {
     fn drop_process(&mut self, grace: Duration) {
         self.process.clear();
         self.offline = false;
+        self.queued = false;
         self.calls.clear();
         self.link.stop(grace);
     }
@@ -353,14 +360,63 @@ impl State {
                     s.server_session = session.into();
                 }
                 s.offline = false;
+                s.queued = false;
                 if s.stopping() {
                     // Only now does the agent hear of it.
                     s.due = Some((Instant::now() + grace, Due::Cancelled));
                 }
             }
+            Some(QUEUED) => {
+                s.queued = true;
+                self.make_room();
+            }
             Some(OFFLINE) => s.offline = true,
             Some(STOPPED) => self.offline_too_long(sid),
             _ => {}
+        }
+    }
+
+    /// A conversation that waits for an account gets the one of an idle
+    /// conversation here: one that nobody has open, or the one its client
+    /// leaves for it. Otherwise the client would keep the old one until the
+    /// new one is there, which waits for the old one's account. Asked again
+    /// whenever a session settles, since the old one may still wind down.
+    pub(super) fn make_room(&mut self) {
+        let waiting: Vec<_> = self
+            .live
+            .iter()
+            .filter(|(_, s)| s.queued)
+            .map(|(sid, _)| sid.clone())
+            .collect();
+        for sid in waiting {
+            let Some(s) = self.live.get(&sid) else {
+                continue;
+            };
+            let idle = |(other, o): &(&String, &Session)| {
+                **other != sid
+                    && o.same_agent(&s.rec.source, &s.agent.id)
+                    && o.accepts_print()
+                    && o.background.is_none()
+            };
+            let left = |(other, o): &(&String, &Session)| {
+                o.clients.is_empty() || (s.leaving.as_ref() == Some(*other) && o.clients.len() == 1)
+            };
+            // One that nobody has open goes first.
+            let found = self
+                .live
+                .iter()
+                .filter(idle)
+                .filter(left)
+                .min_by_key(|(_, o)| o.clients.len())
+                .map(|(other, _)| other.clone());
+            let Some(other) = found else {
+                continue;
+            };
+            // One account is enough.
+            if let Some(s) = self.live.get_mut(&sid) {
+                s.queued = false;
+            }
+            self.lost(&other, &Loss::Yielded);
         }
     }
 
@@ -407,6 +463,7 @@ impl State {
                     Loss::Connection => "the connection to the server was lost",
                     Loss::Exited => "agent exited",
                     Loss::Stuck => "agent did not finish after cancellation",
+                    Loss::Yielded => "another conversation needed its account",
                 },
             );
         }
@@ -424,6 +481,7 @@ impl State {
             Loss::Exited if cloud => "The cloud agent or the connection to it ended",
             Loss::Exited => "The agent stopped unexpectedly",
             Loss::Stuck => "The agent did not stop in time and was shut down",
+            Loss::Yielded => "Its account went to the conversation you were opening",
         };
         s.ready = false;
         s.offline = false;

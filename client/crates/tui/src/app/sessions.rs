@@ -28,8 +28,12 @@ impl App {
         match start {
             Start::New => {
                 self.set_aside(now);
-                let request = acp::NewSessionRequest::new(self.cwd.clone())
+                let mut request = acp::NewSessionRequest::new(self.cwd.clone())
                     .additional_directories(self.dirs.clone());
+                if connection.caps().host_session() {
+                    let leaving = self.previous.as_ref().map(|p| p.session.session_id());
+                    request.meta = sessions::leaving_meta(leaving);
+                }
                 self.opening(now, async move {
                     Task::Opened(connection.new_session(request).await)
                 });
@@ -145,6 +149,7 @@ impl App {
             self.cwd.clone(),
             self.dirs.clone(),
             connection.caps().host_session(),
+            self.session.as_ref().map(Session::session_id),
         );
         let elsewhere = sessions::open_elsewhere(&info);
         let id = info.session_id;

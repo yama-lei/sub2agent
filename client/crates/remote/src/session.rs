@@ -86,6 +86,8 @@ pub struct Options {
     /// The config file that error messages name.
     pub config_path: Option<PathBuf>,
     pub network: Network,
+    /// Notified while the server has no free account and lets us wait.
+    pub queued: Option<Arc<Notify>>,
 }
 
 impl Options {
@@ -103,6 +105,7 @@ impl Options {
             size: Some((120, 40)),
             config_path: None,
             network: Network::from_env(),
+            queued: None,
         }
     }
 }
@@ -588,6 +591,9 @@ impl Dialer {
         link.send(frame(FrameType::Hello, "", hello)?)
             .await
             .map_err(|Dead| broken("the connection broke".into()))?;
+        // Before its welcome the server pings only a client that waits for
+        // an account.
+        reader.pinged.clone_from(&self.options.queued);
         // The agent may take longer to start than a quiet connection lives.
         let bytes = timeout(
             QUEUE_WAIT + WELCOME_WAIT + limit,
@@ -596,6 +602,7 @@ impl Dialer {
         .await
         .unwrap_or_else(|_| Err("timed out".into()))
         .map_err(broken)?;
+        reader.pinged = None;
         let envelope = Envelope::from_slice(&bytes).map_err(|e| broken(e.to_string()))?;
         match envelope.open() {
             Ok(Payload::Welcome(welcome)) => {

@@ -110,6 +110,18 @@ impl Server {
         engine: &str,
         extra: &str,
     ) -> Option<Server> {
+        Self::start_slots(agents, idle, keepalive, engine, extra, 4)
+    }
+
+    /// Each agent's only account takes `slots` sessions.
+    pub fn start_slots(
+        agents: &[Agent],
+        idle: &str,
+        keepalive: &str,
+        engine: &str,
+        extra: &str,
+        slots: u32,
+    ) -> Option<Server> {
         let program = binary()?;
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
@@ -155,7 +167,7 @@ impl Server {
             let (name, account) = (agent.name, format!("{}-1", agent.name));
             run(
                 command(&["account", "add", "--agent", name, "--name", &account])
-                    .args(["--concurrency", "4"]),
+                    .args(["--concurrency", &slots.to_string()]),
             );
         }
         let names: Vec<&str> = agents.iter().map(|a| a.name).collect();
