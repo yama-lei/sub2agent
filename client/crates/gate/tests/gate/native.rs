@@ -66,11 +66,14 @@ fn claude_sessions_have_their_titles_and_empty_ones_are_left_out() {
     // Nobody typed anything in this one.
     write(&file(C), &[json!({"type": "mode", "cwd": home.ws})], 100);
     // Another folder with the same name for Claude Code.
-    let twin = home
-        .ws
-        .to_str()
-        .unwrap()
-        .replace(std::path::MAIN_SEPARATOR, "-");
+    // Windows may give the temporary folder a short name, which it does not go by.
+    let real = home.ws.canonicalize().unwrap();
+    let real = real.to_str().unwrap().trim_start_matches(r"\\?\");
+    let twin = real.replace(std::path::MAIN_SEPARATOR, "-");
+    assert_eq!(
+        claude_project_key(Path::new(&twin)),
+        claude_project_key(&home.ws)
+    );
     write(
         &file(D),
         &[json!({"type": "user", "cwd": twin, "message": {"content": "other"}})],
