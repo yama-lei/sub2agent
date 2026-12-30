@@ -106,7 +106,36 @@ $D start replay 60x24 mock .mock-scenarios/<name>.json
 
 Compare the replay with the live run. When the real agent sent something no fixture has, write a fixture of the same shape **with made-up content**, and list it in the report.
 
-## 7. Checking a fix
+## 7. Compare with the agent's own program
+
+Shows one recorded conversation in Codex itself and in our client. You read both screens and look for what differs or is missing. Use it when the user asks for a comparison, or when a change touches how a real agent's history is shown. Only Codex for now: Claude Code needs `claude-agent-acp`, agy keeps a database.
+
+```sh
+C=.claude/skills/dogfood/compare.sh
+$C list <folder>            # conversations by turns, calls and stops, without their text
+$C open <id> 100x200        # copies, offline, no login: cannot spend quota
+$C shot whole
+$C menu                     # every / command of both
+$C type '?'; $C shot help
+$C stop                     # deletes the copies
+```
+
+**Reading a conversation shows it to you.** Take only conversations of the project at hand, unless the user names another. Pick a short one, and one with a stopped turn or failures. If either side shows an error instead of the conversation, fix that first: a fork, for example, does not open without its parent.
+
+Compare what the two say, not how they look:
+
+1. **Content.** Every message, whole, in order, and not run together with its neighbour. Nothing that the other hides as internal.
+2. **Outcome.** The same calls done, failed and stopped, with the same reasons.
+3. **Context.** What one tells and the other does not: durations, times, warnings, model, folder.
+4. **Features.** Commands and keys that only one has. The same name is not the same function: try the ones that matter.
+
+Check each difference against the record (`jq` on the file under `~/.codex/sessions`) before calling it our bug, and against `dev-docs/spec.md` for what is planned or left out on purpose. What an old conversation *says* about sub2agent may be out of date; it is not evidence.
+
+Report it in three groups: **wrong** (we show something untrue or lose something), **missing** (theirs has it, ours does not; say how much it matters), and **different on purpose**. Pin what is wrong with a made-up fixture of the same shape, never with the recording.
+
+This shows how history is displayed. Approvals, streaming and keys need the walk of step 4 on both.
+
+## 8. Checking a fix
 
 1. Build the version before the fix and see the problem there:
 
@@ -121,7 +150,7 @@ Compare the replay with the live run. When the real agent sent something no fixt
 4. Try one neighbouring path that the fix could have broken.
 5. Remove the worktree: `git worktree remove .worktrees/dogfood-base`.
 
-## 8. Report
+## 9. Report
 
 In the user's language, findings first, worst first:
 
@@ -133,4 +162,4 @@ For each one: what the user sees (the few relevant rows of the shot), why it is 
 
 Then one short paragraph: what was walked, what was skipped, mock or real, and whether the change keeps its promise. No findings is a valid result. Do not pad.
 
-End by asking which findings to fix. Stop every session you started. The shots stay in `/tmp/sub-dogfood/<NAME>/shots/`.
+End by asking which findings to fix. Stop every session you started. The shots stay in `/tmp/sub-dogfood/<NAME>/shots/`; those of a comparison hold the user's conversation, so offer to delete them.
