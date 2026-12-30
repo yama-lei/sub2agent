@@ -344,3 +344,73 @@ fn handoff_round_trip_preserves_each_agent_identity_and_only_current_notes() {
     }
     stop_host(app);
 }
+
+/// The excerpts leave most of a conversation out. The Host writes it down in
+/// full, and the next agent is told where.
+#[test]
+fn handoff_tells_the_next_agent_where_the_conversations_are() {
+    let dir = tempfile::tempdir().expect("dir");
+    let mut setup = setup(&dir);
+    setup.columns = 110;
+    let third = dir.path().join("third.json");
+    let scenario = json!({"turns": [
+        {"match": "current.md", "steps": [{"text": "Knows the folder"}]},
+        {"match": "", "steps": [{"text": "No folder"}]},
+    ]});
+    std::fs::write(&third, scenario.to_string()).expect("scenario");
+    let command = serde_json::to_string(&[mock_agent(), "--scenario".into(), third]).expect("json");
+    let config = dir.path().join("config/config.toml");
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    text.push_str(&format!(
+        "[[local.agents]]\nid = \"third\"\nname = \"Third\"\ncommand = {command}\n"
+    ));
+    std::fs::write(&config, text).expect("config");
+
+    let mut app = setup.start_in(dir);
+    app.see("Mock Fast");
+    switch(&mut app, "fresh");
+    app.send("mango plan");
+    app.see("Second here");
+    app.gone("esc to interrupt");
+    app.send("/new");
+    app.gone("mango plan");
+    app.send("papaya plan");
+    app.see("Second here");
+    app.gone("esc to interrupt");
+    app.send("/handoff");
+    app.see("Hand off to");
+    app.keys("Third\r");
+    app.see("Handoff preview · local · Third");
+    app.see("Tab this conversation only");
+    app.keys("\x1b[F");
+    app.see("current.md");
+    app.keys("\t");
+    app.see("Tab add earlier ones");
+    app.keys(CONFIRM);
+    app.see("Switching to Third");
+    app.send("take over");
+    app.see("Knows the folder");
+
+    let mut folders: Vec<Vec<String>> =
+        std::fs::read_dir(app.dir.path().join("state/sub2agent/handoff"))
+            .expect("folders")
+            .map(|folder| {
+                std::fs::read_dir(folder.expect("folder").path())
+                    .expect("files")
+                    .map(|file| std::fs::read_to_string(file.expect("file").path()).expect("text"))
+                    .collect()
+            })
+            .collect();
+    folders.sort_by_key(Vec::len);
+    assert_eq!(folders.len(), 2, "one for each preview");
+    for folder in &folders {
+        assert!(
+            folder
+                .iter()
+                .any(|text| text.contains("## User\n\npapaya plan"))
+        );
+    }
+    let mango = |folder: &[String]| folder.iter().any(|text| text.contains("mango plan"));
+    assert!(!mango(&folders[0]), "{:?}", folders[0]);
+    stop_host(app);
+}

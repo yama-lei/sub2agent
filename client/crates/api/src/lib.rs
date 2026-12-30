@@ -1,5 +1,5 @@
 //! What the server answers over plain HTTPS for an API key: the account, its
-//! usage and quota, and the transcript key.
+//! usage and quota, and its cloud sync.
 
 use std::error::Error as _;
 use std::net::IpAddr;
@@ -7,21 +7,19 @@ use std::time::Duration;
 
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{Method, StatusCode, redirect};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use sub_wire::Secret;
 use sub_wire::config::{self, ClientConfig};
-use sub_wire::crypto::KeyBox;
 use sub_wire::proto::{
     ME_PATH, MeResponse, QUOTA_PATH, QUOTA_REFRESH_PATH, QuotaRefreshRequest, QuotaResponse,
-    USAGE_PATH, UsageResponse,
+    SYNC_PATH, SyncRequest, SyncResponse, USAGE_PATH, UsageResponse,
 };
 
 const SESSION_PATH: &str = "/v1/session";
-const TRANSCRIPT_KEY_PATH: &str = "/v1/transcript-key";
 const MAX_ANSWER: usize = 1 << 20;
 const READ: Duration = Duration::from_secs(10);
-/// The server derives the key slowly on purpose.
+/// The server checks the password slowly on purpose.
 const SIGN_IN: Duration = Duration::from_secs(60);
 /// Every account is read with its agent's own CLI.
 const REFRESH: Duration = Duration::from_secs(4 * 60);
@@ -42,6 +40,11 @@ pub enum ApiError {
     KeyRefused,
     #[error("refused: {0}")]
     Refused(String),
+    /// The password was reset; the archive is still locked with the old one.
+    #[error(
+        "your password was reset: turn cloud sync on with the new one on a device that already syncs first"
+    )]
+    SyncElsewhere,
     /// An older server, or one that keeps no such data.
     #[error("this server does not offer it")]
     NotOffered,
@@ -116,27 +119,27 @@ impl Api {
             .await
     }
 
-    /// The key of the user's transcripts, for the password of the portal.
-    pub async fn transcript_key(&self, password: &Secret) -> Result<Secret, ApiError> {
-        #[derive(Serialize)]
-        struct Request<'a> {
-            password: &'a Secret,
-        }
-        #[derive(Deserialize)]
-        struct Response {
-            key: Secret,
-        }
-        let response: Response = self
-            .call(
-                Method::POST,
-                TRANSCRIPT_KEY_PATH,
-                Some(&Request { password }),
-                SIGN_IN,
-            )
+    /// Turns cloud sync on for the key, with the password of the portal.
+    pub async fn sync_on(&self, password: Secret) -> Result<(), ApiError> {
+        let request = SyncRequest { password };
+        let answer: SyncResponse = self
+            .call(Method::POST, SYNC_PATH, Some(&request), SIGN_IN)
             .await?;
-        KeyBox::from_base64(&response.key)
-            .map_err(|_| ApiError::Answer("not a valid key".to_string()))?;
-        Ok(response.key)
+        if !answer.sync {
+            return Err(ApiError::Answer("sync is still off".into()));
+        }
+        Ok(())
+    }
+
+    /// Turns it off: the key no longer opens the archive.
+    pub async fn sync_off(&self) -> Result<(), ApiError> {
+        let answer: SyncResponse = self
+            .call::<(), _>(Method::DELETE, SYNC_PATH, None, READ)
+            .await?;
+        if answer.sync {
+            return Err(ApiError::Answer("sync is still on".into()));
+        }
+        Ok(())
     }
 
     async fn call<B: Serialize, T: DeserializeOwned>(
@@ -183,12 +186,11 @@ impl Api {
             StatusCode::NOT_FOUND => Err(ApiError::NotOffered),
             // Sign-in responses may quote the password or the entire key.
             StatusCode::FORBIDDEN if path == ME_PATH => Err(ApiError::KeyRefused),
-            StatusCode::FORBIDDEN if path == TRANSCRIPT_KEY_PATH => {
+            StatusCode::CONFLICT if path == SYNC_PATH => Err(ApiError::SyncElsewhere),
+            StatusCode::FORBIDDEN if path == SYNC_PATH => {
                 Err(ApiError::Refused("invalid password".into()))
             }
-            _ if matches!(path, ME_PATH | TRANSCRIPT_KEY_PATH) => {
-                Err(ApiError::Status(status.to_string()))
-            }
+            _ if matches!(path, ME_PATH | SYNC_PATH) => Err(ApiError::Status(status.to_string())),
             StatusCode::FORBIDDEN => Err(ApiError::Refused(first_line(&answer))),
             _ => Err(ApiError::Status(
                 format!("{status}: {}", first_line(&answer))

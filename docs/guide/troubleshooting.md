@@ -12,7 +12,7 @@
 
 检查服务地址是否是从客户端可达的 HTTPS 地址。代理应把 `/v1/*` 和 `/healthz` 转发到网关，并支持在 `/v1/session` 升级为 WebSocket。客户端使用 `/v1/me` 验证密钥和查询 Agent。仅能访问 `/healthz` 还不足以登录。
 
-认证失败时，先确认 `SUB2AGENT_SERVER` 或 `SUB2AGENT_TOKEN` 有没有覆盖配置。用 `sub acp --login` 重新输入服务地址和 **API keys** 中的有效密钥。验证失败时会保留原配置。
+认证失败时，先确认 `SUB2AGENT_SERVER` 或 `SUB2AGENT_TOKEN` 有没有覆盖配置。从门户的 **API keys** 复制有效的登录串，运行 `sub login` 粘贴。验证失败时会保留原配置。
 
 ## Agent 启动失败
 
@@ -57,4 +57,4 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 
 ## 转到另一台设备后看不到会话
 
-加密归档用于延续历史记录。新设备无法直接接入另一台电脑的 Local Host。用同一个门户用户配置 API key，运行 `sub login`，再用相应 Agent 打开项目。如果最近更改过门户密码，请在旧设备上也重新登录。排查前先保留本地会话副本。
+加密归档用于延续历史记录。新设备无法直接接入另一台电脑的 Local Host。用同一个门户用户的密钥登录，在 `/settings` 中开启 **cloud sync**，再用相应 Agent 打开项目。如果提示要先在已同步的设备上确认，说明管理员重置过门户密码：在旧设备的 `/settings` 中对 **cloud sync** 按 Enter，输入新密码。排查前先保留本地会话副本。

@@ -5,6 +5,7 @@
 mod compare;
 #[cfg(unix)]
 mod files;
+mod native;
 mod ported;
 #[cfg(unix)]
 mod processes;

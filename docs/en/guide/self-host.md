@@ -103,6 +103,7 @@ Everyone signs in to the same portal. Users see the **Console** pages, and admin
 - **Dashboard**: today's turns, tokens and cost against the daily budget, usage over the last 14 days, available agents and running sessions.
 - **Usage**: your usage by time range, agent and model, with details for each turn.
 - **Sessions**: your session history. Only the name of the project folder is recorded, never its full path.
+- **Agent settings**: default permissions, compaction, global skills and plugins of your own cloud agents. See [Agent settings](./agent-settings.md).
 - **API keys**, **Get started**, **Profile**: manage your keys (rename, revoke), see the connection commands and change your password.
 - **Overview** (admin): number of users, capacity and state of each agent's account pool, usage and rankings for everyone.
 - **Accounts**, **Users** (admin): manage agent accounts and users. You can see and revoke a user's keys, or jump to their usage and sessions.
@@ -146,4 +147,4 @@ For development, use a separate restricted folder whose `auth.json` holds one Op
 
 For opencode, the `auth.json` that opencode writes for an API key works too. opencode runs over ACP only: its terminal mode is no longer offered, because its own tools would work on the server. Its file and shell tools are switched off for every agent and subagent, it reads no opencode configuration, command or plugin of a project, and it does not share conversations.
 
-Clients use `sub --agent cloud:pi`, `sub --agent cloud:omp` or `sub --agent cloud:opencode`. Cloud ACP offers a filtered set of commands, including `/compact` and, in pi and omp, `/skill:<name>` for project skills, and every write or command needs its own approval. Locally installed agents keep their own sign-in and permissions.
+Clients use `sub --agent cloud:pi`, `sub --agent cloud:omp` or `sub --agent cloud:opencode`. Cloud ACP offers a filtered set of commands, including `/compact` and, in pi and omp, `/skill:<name>` for project skills, and by default every write or command needs its own approval, which users can change in their [agent settings](./agent-settings.md). Locally installed agents keep their own sign-in and permissions.

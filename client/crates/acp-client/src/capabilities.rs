@@ -9,6 +9,8 @@ pub const HOST_BACKGROUND: &str = "com.subagent/background";
 pub const HOST_STOP: &str = "com.subagent/stop";
 /// A name stored in the Local Host's session list.
 pub const HOST_RENAME: &str = "com.subagent/rename";
+/// The Local Host writes earlier conversations for the next agent to read.
+pub const HOST_HANDOFF: &str = "com.subagent/handoff";
 /// This connection is one-shot, for a script that cannot answer a human's asks.
 pub const HOST_PRINT: &str = "com.subagent/print";
 
@@ -46,11 +48,17 @@ impl ClientOptions {
             // Only the Local Host reads these; other agents ignore `_meta`,
             // and the server drops it.
             .meta(
-                [HOST_SESSION, HOST_BACKGROUND, HOST_STOP, HOST_RENAME]
-                    .into_iter()
-                    .chain(print.then_some(HOST_PRINT))
-                    .map(|key| (key.to_string(), json!({ "version": 1 })))
-                    .collect::<serde_json::Map<_, _>>(),
+                [
+                    HOST_SESSION,
+                    HOST_BACKGROUND,
+                    HOST_STOP,
+                    HOST_RENAME,
+                    HOST_HANDOFF,
+                ]
+                .into_iter()
+                .chain(print.then_some(HOST_PRINT))
+                .map(|key| (key.to_string(), json!({ "version": 1 })))
+                .collect::<serde_json::Map<_, _>>(),
             )
     }
 
@@ -116,6 +124,11 @@ impl AgentCaps {
     /// The Host can persist an attached session's name locally.
     pub fn host_rename(&self) -> bool {
         self.host_session() && self.host_extension(HOST_RENAME)
+    }
+
+    /// The Host can write what was said, for another agent to read.
+    pub fn host_handoff(&self) -> bool {
+        self.host_session() && self.host_extension(HOST_HANDOFF)
     }
 
     pub fn resume_session(&self) -> bool {

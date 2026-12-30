@@ -17,7 +17,6 @@ import (
 
 	"github.com/yama-lei/sub2agent/internal/config"
 	"github.com/yama-lei/sub2agent/internal/crypto"
-	"github.com/yama-lei/sub2agent/internal/password"
 	"github.com/yama-lei/sub2agent/internal/proto"
 	"github.com/yama-lei/sub2agent/internal/syncpolicy"
 )
@@ -189,8 +188,6 @@ func run(r request, a *answer) (err error) {
 			a.Data, err = box.OpenWith(r.Data, r.Extra)
 		}
 		return err
-	case "derive":
-		a.Data = password.DeriveKey(text, r.Extra)
 	case "sanitize":
 		switch r.Kind {
 		case "imports":

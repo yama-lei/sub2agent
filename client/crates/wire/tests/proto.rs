@@ -1,7 +1,7 @@
 //! The tests of the Go package `internal/proto`.
 
+use sub_wire::Base64;
 use sub_wire::proto::*;
-use sub_wire::{Base64, Secret};
 
 #[test]
 fn envelope_round_trip() {
@@ -161,28 +161,17 @@ fn valid_client_paths() {
     }
 }
 
-/// Debug output ends up in logs: neither the transcript key nor what was
-/// said in the session belongs there.
+/// Debug output ends up in logs: what was said in the session
+/// does not belong there.
 #[test]
-fn debug_output_shows_no_key_and_no_content() {
-    let hello = Payload::Hello(HelloPayload {
-        transcripts: Some(TranscriptHello {
-            key: Secret::new("a2V5LXNlY3JldA=="),
-            ..TranscriptHello::default()
-        }),
-        ..HelloPayload::default()
-    });
+fn debug_output_shows_no_content() {
     let pty = Payload::PtyIn(PtyDataPayload {
         data_b64: Base64::encode("typed-password"),
     });
-    for payload in [hello, pty] {
+    for payload in [pty] {
         let frame = payload.to_envelope(1, 0, "").unwrap();
         for text in [format!("{payload:?}"), format!("{frame:?}")] {
-            for secret in [
-                "a2V5LXNlY3JldA",
-                "typed-password",
-                Base64::encode("typed-password").as_str(),
-            ] {
+            for secret in ["typed-password", Base64::encode("typed-password").as_str()] {
                 assert!(!text.contains(secret), "{text}");
             }
         }

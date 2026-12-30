@@ -6,7 +6,7 @@ The client and the server each use one TOML file. The examples below show common
 
 The client reads `~/.config/sub2agent/config.toml`, or `sub2agent/config.toml` below `XDG_CONFIG_HOME` when that is set. Name another file with `SUB2AGENT_CONFIG`, or with `--config` on commands that support it.
 
-`SUB2AGENT_SERVER` and `SUB2AGENT_TOKEN` override the values in the file. When you change the server address, the client clears the keys of the old identity. Set the server address and API key with `sub acp --login`, then run `sub login` if you want the encrypted archive.
+`SUB2AGENT_SERVER` and `SUB2AGENT_TOKEN` override the values in the file. When you change the server address, the client clears the old key and turns cloud sync off. `sub login` sets the server address and API key from one login string.
 
 ```toml
 server = "https://agent.example.com"
@@ -25,7 +25,7 @@ This example stops cloud agents from running commands on your machine through sh
 | Setting | Purpose |
 | --- | --- |
 | `server` | Server address: an HTTPS origin or a WebSocket session address. |
-| `token` | API key from the team portal. Enter it with `sub acp --login` to keep it out of command lines. |
+| `token` | API key from the team portal. Enter it with `sub login` to keep it out of command lines. |
 | `default_agent` | The agent the picker lists first and the default for new sessions with `-p`. Initially `claude`. |
 | `[policy].shell` | `allow` or `deny`: whether the client accepts shell calls. |
 | `[policy].deny_paths` | More paths the file tools may not access. |
@@ -33,6 +33,7 @@ This example stops cloud agents from running commands on your machine through sh
 | `[tools].profile` | `auto` picks the tool names and argument formats that suit the cloud agent. |
 | `[project]` | `sync_instructions`, `sync_skills` and `sync_safe_settings` control whether project instructions, skills and permitted settings are synced to the server. A skill folder may be a link to another place in the project; links out of the project are skipped. |
 | `[transcript].mirror_local` | Whether to mirror transcripts of supported agents. |
+| `[transcript].sync` | Whether to use cloud sync. `false` by default. Written by `sub login` and `/settings`; the server must have sync on for the key. |
 | `[terminal].predict` | Local echo prediction for PTY: `adaptive`, `always` or `never`. |
 | `[tui].theme` | Full-screen theme: `dark`, `light` or `none`. When unset, the previous theme is used. A non-empty `NO_COLOR` turns colors off. |
 | `[tui].notify` | Terminal notification at the end of a turn: `true` always, `false` never. When left out, only while the terminal is not focused. |
@@ -106,7 +107,7 @@ home = "/home/dev"
 | Setting | Purpose |
 | --- | --- |
 | `listen` | Listen address of the gateway. |
-| `data_dir` | Data folder. Defaults to `~/.local/share/sub2agent`. |
+| `data_dir` | Data folder. Defaults to `~/.local/share/sub2agent`. Its `homes/` holds each user's [agent settings](../guide/agent-settings.md). |
 | `client_dir` | Folder with the binaries from `make clients`. Empty turns downloads off. |
 | `public_url` | The external HTTP(S) origin, used in the portal's install and connection commands and for the MCP endpoint. |
 | `[database].dsn` | Path of the SQLite file. Check it when you change the data folder. |

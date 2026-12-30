@@ -50,8 +50,14 @@ type PrepareInput struct {
 	ResumeID     string
 	Mode         proto.Mode
 	SafeSettings map[string]any // allowlisted project-level behavioral settings
-	ExtraArgs    []string
-	IsRoot       bool
+	// UserSettings are the user's own settings by dotted key, checked by
+	// package userhome. Project settings outrank them.
+	UserSettings map[string]any
+	// PermissionMode is the mode the user has the agent start in: "" as the
+	// harness does by itself, "yolo", or a mode of Claude Code.
+	PermissionMode string
+	ExtraArgs      []string
+	IsRoot         bool
 }
 
 func (in PrepareInput) shadowView() string {

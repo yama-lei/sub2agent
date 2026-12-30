@@ -36,10 +36,10 @@ type PushSession struct {
 
 // Pusher uploads one project's local transcripts.
 type Pusher struct {
-	Server, Token, Key string
-	Cwd                string
-	Home               string // "" the user's home
-	HTTP               *http.Client
+	Server, Token string
+	Cwd           string
+	Home          string // "" the user's home
+	HTTP          *http.Client
 }
 
 // NewPusher sets up `sub sync` for cwd from the client config.
@@ -47,14 +47,14 @@ func NewPusher(cfg config.ClientConfig, cwd string) (*Pusher, error) {
 	if cfg.Token == "" {
 		return nil, fmt.Errorf("no API token: run `sub init` first")
 	}
-	if cfg.Transcript.Key == "" {
-		return nil, fmt.Errorf("no transcript key: run `sub login` first")
+	if !cfg.Transcript.Sync {
+		return nil, fmt.Errorf("cloud sync is off for this login")
 	}
 	abs, err := filepath.Abs(cwd)
 	if err != nil {
 		return nil, err
 	}
-	return &Pusher{Server: cfg.Server, Token: cfg.Token, Key: cfg.Transcript.Key, Cwd: abs}, nil
+	return &Pusher{Server: cfg.Server, Token: cfg.Token, Cwd: abs}, nil
 }
 
 func (p *Pusher) home() string {
@@ -87,7 +87,7 @@ func (p *Pusher) Plan(ctx context.Context) ([]PushSession, error) {
 	}
 	var out proto.TranscriptsPlanResponse
 	err := p.post(ctx, proto.TranscriptsPlanPath, proto.TranscriptsPlanRequest{
-		Key: p.Key, Agent: "claude", Project: tools.ClaudeProjectKey(p.Cwd), Files: files,
+		Agent: "claude", Project: tools.ClaudeProjectKey(p.Cwd), Files: files,
 	}, &out)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (p *Pusher) Push(ctx context.Context, s PushSession, progress func(sent int
 			_ = zw.Close()
 			var out proto.TranscriptsAppendResponse
 			err := p.post(ctx, proto.TranscriptsAppendPath, proto.TranscriptsAppendRequest{
-				Key: p.Key, Agent: "claude", Project: project,
+				Agent: "claude", Project: project,
 				SessionID: n.SessionID, Subpath: n.Subpath, Offset: off,
 				Encoding: "gzip", DataB64: base64.StdEncoding.EncodeToString(zb.Bytes()),
 			}, &out)

@@ -359,7 +359,7 @@ fn empty_config_explains_setup_and_leaves_terminal_alone() {
         "sub-next: ",
         "not set up",
         config.to_str().unwrap(),
-        "sub init --server",
+        "sub login",
     ] {
         assert!(output.contains(want), "{want}: {output:?}");
     }
@@ -381,7 +381,7 @@ fn rejected_key_explains_how_to_fix() {
     let mut sub = rig.sub(&["pty", "fakeagent"]);
     assert_eq!(sub.exit_code(), 1);
     let output = sub.output();
-    for want in ["API key", "sub init --token"] {
+    for want in ["API key", "sub login"] {
         assert!(output.contains(want), "{want}: {output:?}");
     }
     assert!(

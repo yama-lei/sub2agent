@@ -7,7 +7,7 @@ use crate::ToolCall;
 use crate::content::tool_content;
 
 /// Where a tool call is shown, and what is known about it so far.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ToolSlot {
     /// Index into the session's blocks.
     pub index: usize,

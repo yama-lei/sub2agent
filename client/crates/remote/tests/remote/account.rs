@@ -1,16 +1,16 @@
-//! `sub login`, `sub sync` and `sub acp --login` against the real server.
+//! `sub login` and `sub sync` against the real server.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::io;
 
-use sub_remote::account::{Prompts, acp_login, fetch_transcript_key};
+use sub_api::{Api, ApiError};
+use sub_remote::account::login;
 use sub_remote::push::Pusher;
 use sub_wire::Secret;
 use sub_wire::config;
+use sub_wire::login::Login;
 
 use crate::server::{Server, pty};
-use crate::transcripts::{SID_B, claude, machine, read, run, session_file, with_key};
+use crate::transcripts::{SID_B, claude, machine, read, run, session_file, with_sync};
 
 /// Go: TestSubSyncUploadsLocalHistory. `sub sync` uploads a project's local
 /// history the sessions did not; a machine with nothing then resumes the
@@ -22,7 +22,7 @@ async fn sub_sync_uploads_local_history() {
     let Some(server) = Server::start_keepalive(&agents, "8m", "2s") else {
         return;
     };
-    let config = with_key(&server).await;
+    let config = with_sync(&server).await;
     let here = machine(&server, "home1");
     let cwd = here.cwd.display().to_string();
     let pad = "x".repeat(1000);
@@ -65,7 +65,7 @@ async fn sub_sync_skips_a_diverged_file() {
     let Some(server) = Server::start(&[pty("claude", &claude(""))]) else {
         return;
     };
-    let config = with_key(&server).await;
+    let config = with_sync(&server).await;
     let here = machine(&server, "home1");
     let file = session_file(&here, SID_B);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -85,50 +85,52 @@ async fn sub_sync_skips_a_diverged_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn login_with_a_wrong_password_is_refused() {
+async fn sync_needs_the_password_of_the_portal() {
     let Some(server) = Server::start(&[pty("claude", "pass")]) else {
         return;
     };
-    let config = server.config();
-    let wrong = Secret::new("not it");
-    let error = fetch_transcript_key(&server.url, &config.token, &wrong)
+    let mut config = server.config();
+    let api = Api::new(&config).unwrap();
+    let error = api.sync_on(Secret::new("not it")).await.unwrap_err();
+    assert!(matches!(error, ApiError::Refused(_)), "{error}");
+    assert!(!api.me().await.unwrap().sync);
+    let error = Pusher::new(&config, server.dir.path()).err().unwrap();
+    assert_eq!(
+        error,
+        "cloud sync is off for this login: turn it on in /settings first"
+    );
+    config.token = Secret::new("sub_k_nope");
+    let password = Secret::new(server.password.clone());
+    let error = Api::new(&config)
+        .unwrap()
+        .sync_on(password)
         .await
         .unwrap_err();
-    assert_eq!(error, "the server refused the password: wrong password");
-    let error = fetch_transcript_key(&server.url, &Secret::new("sub_k_nope"), &wrong)
-        .await
-        .unwrap_err();
-    assert_eq!(error, "the server refused the API token");
-    let mut pusher_config = config.clone();
-    pusher_config.transcript.key = Secret::default();
-    let error = Pusher::new(&pusher_config, server.dir.path())
-        .err()
-        .unwrap();
-    assert_eq!(error, "no transcript key: run `sub login` first");
+    assert!(matches!(error, ApiError::KeyRefused), "{error}");
 }
 
-/// Signs in with these answers, the server's first, as Go's tests do: one
-/// source answers both prompts.
-async fn sign_in(path: &std::path::Path, lines: &[&str]) -> (Result<(), String>, String) {
-    let queue = RefCell::new(lines.iter().map(|l| l.to_string()).collect::<VecDeque<_>>());
-    let next = |_: &str| {
-        let line = queue.borrow_mut().pop_front();
-        line.ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "EOF"))
-    };
-    let (mut read, mut read_secret) = (next, next);
-    let prompts = Prompts {
-        read: &mut read,
-        read_secret: &mut read_secret,
+async fn sign_in(path: &std::path::Path, pasted: &str) -> (Result<(), String>, String) {
+    let mut read = |_: &str| match pasted {
+        "" => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "EOF")),
+        text => Ok(text.to_string()),
     };
     let mut out = Vec::new();
-    let done = acp_login(path, &mut out, prompts).await;
+    let done = login(path, &mut out, &mut read).await;
     (done, String::from_utf8(out).unwrap())
 }
 
-/// Go: TestACPLoginRejectedKeyKeepsConfig. A key the server refuses is
-/// never saved, and the config that was there stays as it was.
+fn login_string(server: &str, key: &str) -> String {
+    let login = Login {
+        server: server.into(),
+        key: Secret::new(key),
+    };
+    login.to_text().unwrap().expose().into()
+}
+
+/// A login string that is damaged, cancelled or holds a key the server
+/// refuses is never saved, and the config stays as it was.
 #[tokio::test(flavor = "multi_thread")]
-async fn acp_login_rejected_key_keeps_config() {
+async fn a_refused_login_keeps_the_config() {
     let Some(server) = Server::start(&[pty("claude", "pass")]) else {
         return;
     };
@@ -139,26 +141,29 @@ async fn acp_login_rejected_key_keeps_config() {
     })
     .unwrap();
     let before = std::fs::read(&path).unwrap();
-    let (done, _) = sign_in(&path, &["", "sub_k_wrong_key_0123456789"]).await;
-    let error = done.unwrap_err();
-    assert!(
-        error.starts_with("the key was not accepted, nothing was saved: the server refused"),
-        "{error}"
-    );
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-
-    let (done, _) = sign_in(&path, &["", "  "]).await;
-    assert_eq!(done.unwrap_err(), "sign-in cancelled: no API key entered");
-    let (done, _) = sign_in(&path, &[""]).await;
-    assert_eq!(done.unwrap_err(), "sign-in cancelled: EOF");
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let wrong = login_string(&server.url, "sub_k_wrong_key_0123456789");
+    for (pasted, want) in [
+        (
+            wrong.as_str(),
+            "the key was not accepted, nothing was saved: the server refused",
+        ),
+        (&wrong[..wrong.len() - 3], "not a login string"),
+        (&server.key, "not a login string"),
+        ("  ", "sign-in cancelled: no login string entered"),
+        ("", "sign-in cancelled: EOF"),
+    ] {
+        let (done, _) = sign_in(&path, pasted).await;
+        let error = done.unwrap_err();
+        assert!(error.starts_with(want), "{error}");
+        assert!(!error.contains("sub_k_"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 }
 
-/// Go: TestACPLoginSavesVerifiedKey. A verified key is written, and a change
-/// of identity drops the transcript key derived for the old one; the same
-/// identity keeps it.
+/// The login string is all a new machine needs: server, key and whether
+/// this login syncs. Other settings stay.
 #[tokio::test(flavor = "multi_thread")]
-async fn acp_login_saves_verified_key() {
+async fn a_login_string_signs_in_and_brings_the_sync_state() {
     let Some(server) = Server::start(&[pty("claude", "pass")]) else {
         return;
     };
@@ -166,16 +171,18 @@ async fn acp_login_saves_verified_key() {
     config::update_client(&path, |c| {
         c.server = "https://old.example.com".into();
         c.token = Secret::new("sub_k_old");
-        c.transcript.key = Secret::new("b2xkLWtleQ");
+        c.transcript.sync = true;
+        c.default_agent = "codex".into();
     })
     .unwrap();
-    let (done, said) = sign_in(&path, &[&server.url, &server.key]).await;
+    let text = login_string(&server.url, &server.key);
+    let (done, said) = sign_in(&path, &text).await;
     done.unwrap();
     assert_eq!(
         said,
         format!(
-            "Signed in to {} as tester. Saved to {}.\nThe transcript key belonged to the \
-             previous sign-in and was removed: run `sub login` to sync sessions again.\n",
+            "Signed in to {} as tester. Saved to {}.\n\
+             Cloud sync is off (turn it on in /settings).\n",
             server.url,
             path.display()
         )
@@ -183,16 +190,15 @@ async fn acp_login_saves_verified_key() {
     let saved = config::read_client_file(&path).unwrap();
     assert_eq!(saved.server, server.url);
     assert_eq!(saved.token.expose(), server.key);
-    assert!(saved.transcript.key.is_empty());
+    assert_eq!(saved.default_agent, "codex");
+    assert!(!saved.transcript.sync);
     assert_mode_0600(&path);
 
-    // Same server and user: the transcript key stays.
-    let key = with_key(&server).await.transcript.key;
-    config::update_client(&path, |c| c.transcript.key = key.clone()).unwrap();
-    let (done, said) = sign_in(&path, &["", &server.key]).await;
+    with_sync(&server).await;
+    let (done, said) = sign_in(&path, &text).await;
     done.unwrap();
-    assert!(!said.contains("transcript key"), "{said}");
-    assert_eq!(config::read_client_file(&path).unwrap().transcript.key, key);
+    assert!(said.contains("Cloud sync is on"), "{said}");
+    assert!(config::read_client_file(&path).unwrap().transcript.sync);
 }
 
 pub fn assert_mode_0600(path: &std::path::Path) {

@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::Event;
 use super::Transcript;
+use super::added_context;
 use super::short_path;
 use super::text;
 use super::text_content;
@@ -74,7 +75,12 @@ fn joined(parts: &Value, key: Option<&str>) -> String {
 }
 
 fn user_text(item: &Value) -> String {
-    joined(&item["content"], Some("text"))
+    let parts = item["content"].as_array().into_iter().flatten();
+    let parts: Vec<&str> = parts
+        .filter_map(|part| part["text"].as_str())
+        .filter(|text| !added_context(text))
+        .collect();
+    parts.join("\n\n")
 }
 
 fn plan(arguments: &str) -> Option<Value> {

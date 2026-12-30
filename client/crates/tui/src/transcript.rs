@@ -442,10 +442,6 @@ impl Transcript {
         self.group.clone()
     }
 
-    pub fn shows(&self, id: BlockId) -> bool {
-        self.rows.contains(&Some(id))
-    }
-
     /// Lays out block `index`; its rows. The first block of a group stands
     /// for all of it, the others have no rows.
     fn layout(&mut self, index: usize, all: &[Block]) -> usize {

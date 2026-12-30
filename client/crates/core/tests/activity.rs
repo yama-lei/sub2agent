@@ -287,7 +287,7 @@ fn answers_stay_in_the_call_that_asked() {
             ],
         })
     );
-    assert!(matches!(last(&s).activity(), Activity::Ask));
+    assert!(matches!(last(&s).activity(), Activity::Ask(_)));
 }
 
 #[test]

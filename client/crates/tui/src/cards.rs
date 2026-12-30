@@ -9,7 +9,7 @@
 
 use acp_client::schema as acp;
 use ratatui::text::{Line, Span};
-use sub_core::{Activity, Asked, Edited, Group, Outcome, ToolCall, ToolContent};
+use sub_core::{Activity, Asked, Edited, Group, Outcome, Step, StepState, ToolCall, ToolContent};
 use sub_wire::config::TuiLayout;
 
 use crate::blocks::{hang, more, section, styled, unfold, value_text};
@@ -71,7 +71,10 @@ pub fn calls(calls: &[&ToolCall], group: Option<Group>, view: View<'_>) -> Vec<L
     let card = match (group, calls) {
         (Some(Group::Explore), calls) => view.explore(calls),
         (Some(Group::Agents), calls) if calls.len() > 1 => view.agents(calls),
-        (_, [call, ..]) => view.call(call),
+        (_, [call, ..]) => match &call.asked {
+            Some(asked) => return self::asked(asked, view),
+            None => view.call(call),
+        },
         (_, []) => return Vec::new(),
     };
     card.draw(view)
@@ -79,7 +82,12 @@ pub fn calls(calls: &[&ToolCall], group: Option<Group>, view: View<'_>) -> Vec<L
 
 /// The answers to a question that no call shows.
 pub fn asked(asked: &Asked, view: View<'_>) -> Vec<Line<'static>> {
-    view.answers(asked).draw(view)
+    if asked.outcome != Outcome::Answered {
+        return view.unanswered(asked).draw(view);
+    }
+    let rows = asked.answers.iter();
+    rows.flat_map(|row| answer(&row.question, row.answer.as_deref(), view.width))
+        .collect()
 }
 
 impl View<'_> {
@@ -120,16 +128,18 @@ impl View<'_> {
                 };
                 return card;
             }
-            Activity::Ask => match &call.asked {
-                Some(asked) => return self.answers(asked),
-                None => {
-                    let mut card = self.card(call, "Question", &call.title);
-                    if call.finished() && !self.quiet(&card) {
-                        self.text(&call.output(), TEXT_ROWS, &mut card.body);
-                    }
-                    return card;
+            Activity::Ask(questions) => {
+                let subject = match questions.as_slice() {
+                    [question] => question.clone(),
+                    [] => call.title.clone(),
+                    [first, rest @ ..] => format!("{first} (+{})", rest.len()),
+                };
+                let mut card = self.card(call, "Question", &subject);
+                if call.finished() && !self.quiet(&card) {
+                    self.text(&call.output(), TEXT_ROWS, &mut card.body);
                 }
-            },
+                return card;
+            }
             Activity::Plan(plan) => {
                 let mut card = self.card(call, "Plan", "");
                 self.fold(
@@ -584,36 +594,20 @@ impl View<'_> {
         }
     }
 
-    fn answers(self, asked: &Asked) -> Card {
-        let (state, verb) = match asked.outcome {
-            Outcome::Answered => (State::Done, "You answered"),
-            Outcome::Declined => (State::Open, "You skipped the question"),
-            Outcome::Cancelled => (State::Open, "You closed the question"),
+    /// Questions that got no answer at all.
+    fn unanswered(self, asked: &Asked) -> Card {
+        let verb = match asked.outcome {
+            Outcome::Declined => "You skipped the question",
+            _ => "You closed the question",
         };
-        let inner = self.width.saturating_sub(2).max(1);
-        let mut body = Vec::new();
-        for row in &asked.answers {
-            body.extend(styled(sub_render::plain(&row.question, inner), theme::DIM));
-            if asked.outcome == Outcome::Answered {
-                let (text, style) = match &row.answer {
-                    Some(answer) => (answer.as_str(), theme::BOLD),
-                    None => ("(no answer)", theme::DIM),
-                };
-                let text = sub_render::plain(text, inner.saturating_sub(2).max(1));
-                body.extend(hang(
-                    styled(text, style),
-                    Span::styled("→ ", theme::ACCENT),
-                    "  ",
-                ));
-            }
-        }
+        let rows = asked.answers.iter();
         Card {
-            state,
+            state: State::Open,
             verb: verb.to_string(),
             subject: String::new(),
             path: false,
             facts: Vec::new(),
-            body,
+            body: rows.flat_map(|row| self.dim(&row.question)).collect(),
         }
     }
 
@@ -981,13 +975,59 @@ fn span_columns(spans: &[Span<'_>]) -> u16 {
     spans.iter().map(|span| columns(&span.content)).sum()
 }
 
-/// A bar of how much of a checklist is done.
-pub fn progress(done: usize, total: usize) -> Vec<Span<'static>> {
+/// How far a checklist is, with a bar if it fits in `width`.
+pub fn progress(steps: &[Step], width: u16) -> Vec<Span<'static>> {
     const CELLS: usize = 10;
-    let full = (done * CELLS).checked_div(total).unwrap_or(0);
-    vec![
-        Span::styled("━".repeat(full), theme::OK),
-        Span::styled("─".repeat(CELLS - full), theme::RULE),
-        Span::styled(format!(" {done}/{total} done"), theme::DIM),
-    ]
+    let done = steps.iter().filter(|s| s.state == StepState::Done).count();
+    let full = (done * CELLS).checked_div(steps.len()).unwrap_or(0);
+    let count = format!("{done}/{} done", steps.len());
+    let mut spans = vec![Span::styled(count, theme::DIM)];
+    spans.extend(setbacks(steps));
+    let words: usize = spans.iter().map(Span::width).sum();
+    if words + CELLS < usize::from(width) {
+        let bar = [
+            Span::styled("━".repeat(full), theme::OK),
+            Span::styled("─".repeat(CELLS - full), theme::RULE),
+            Span::raw(" "),
+        ];
+        spans.splice(0..0, bar);
+    }
+    spans
+}
+
+/// The steps that did not get done and never will.
+pub fn setbacks(steps: &[Step]) -> Vec<Span<'static>> {
+    let count = |state| steps.iter().filter(|step| step.state == state).count();
+    let mut spans = Vec::new();
+    for (count, what, style) in [
+        (count(StepState::Skipped), "skipped", theme::DIM),
+        (count(StepState::Failed), "failed", theme::ERROR),
+    ] {
+        if count > 0 {
+            spans.push(Span::styled(" · ", theme::DIM));
+            spans.push(Span::styled(format!("{count} {what}"), style));
+        }
+    }
+    spans
+}
+
+/// A question and what was answered, as the conversation and the review of
+/// several questions show it.
+pub fn answer(question: &str, answer: Option<&str>, width: u16) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(2).max(1);
+    let mut lines = hang(
+        sub_render::plain(question, room),
+        Span::styled("? ", theme::WARN),
+        "  ",
+    );
+    let (text, style) = match answer {
+        Some(answer) => (answer, theme::ASK.patch(theme::BOLD)),
+        None => ("(no answer)", theme::DIM),
+    };
+    lines.extend(hang(
+        styled(sub_render::plain(text, room), style),
+        Span::styled("> ", style),
+        "  ",
+    ));
+    lines
 }

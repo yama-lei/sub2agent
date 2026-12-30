@@ -23,10 +23,18 @@ use crate::settings::Settings;
 /// A request to the server or the agent, run outside the interface.
 pub type Work = Pin<Box<dyn Future<Output = Reply> + Send>>;
 
+/// A key the server knows, and where.
+pub struct SignIn {
+    pub server: String,
+    pub token: Secret,
+    pub sync: bool,
+}
+
 pub enum Reply {
     /// API credentials are written only by the page that requested verification.
-    Verified(Result<Secret, ApiError>),
-    TranscriptKey(Result<Secret, ApiError>),
+    Verified(Result<SignIn, ApiError>),
+    /// Whether cloud sync is on now.
+    Sync(Result<bool, ApiError>),
     Me(Result<MeResponse, ApiError>),
     /// Of so many days.
     Usage(u32, Result<UsageResponse, ApiError>),
@@ -54,6 +62,9 @@ pub enum Action {
     Agent(usize, Option<bool>),
     /// Set the server and key, then come back to the list of agents.
     Connect,
+    /// Preview the handoff to the agent at this place, with the project's
+    /// earlier conversations or without.
+    Review(usize, bool),
     /// Frozen preview, only produced by an explicit confirmation.
     Handoff(usize, String),
     /// What the exit dialog chose.
@@ -171,6 +182,7 @@ impl Page {
             {
                 reader.confirm();
             }
+            Kind::Reader(reader) if key.code == KeyCode::Tab => reader.switch(),
             Kind::Account(_) | Kind::Reader(_) if !matches!(key.modifiers, KeyModifiers::NONE) => {}
             Kind::Account(_) | Kind::Reader(_) => match key.code {
                 KeyCode::Up => self.wheel(-1),

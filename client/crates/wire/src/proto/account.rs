@@ -3,8 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::empty;
+use crate::Secret;
 
 pub const ME_PATH: &str = "/v1/me";
+/// Cloud sync of the key that authenticates the request: `POST`
+/// [`SyncRequest`] turns it on, `DELETE` off. Both answer [`SyncResponse`].
+pub const SYNC_PATH: &str = "/v1/sync";
 pub const USAGE_PATH: &str = "/v1/usage";
 /// The limit of `GET /v1/usage?days=N`.
 pub const USAGE_MAX_DAYS: u32 = 90;
@@ -17,12 +21,28 @@ pub struct MeResponse {
     #[serde(skip_serializing_if = "empty")]
     pub email: String,
     pub admin: bool,
+    /// This key opens the user's transcript archive.
+    #[serde(skip_serializing_if = "empty")]
+    pub sync: bool,
     /// 0 means no limit.
     pub daily_budget_usd: f64,
     pub spent_today_usd: f64,
     /// When today began (UTC, unix seconds): budgets reset then.
     pub day_start: i64,
     pub agents: Vec<AgentStatus>,
+}
+
+/// Proves with the portal password that the key may open the archive.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncRequest {
+    pub password: Secret,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncResponse {
+    pub sync: bool,
 }
 
 /// Whether the key may run an agent, and whether an account is ready for it.

@@ -414,6 +414,7 @@ impl Client {
                 "com.subagent/background": { "version": 1 },
                 "com.subagent/stop": { "version": 1 },
                 "com.subagent/rename": { "version": 1 },
+                "com.subagent/handoff": { "version": 1 },
             })
         } else {
             json!({})

@@ -15,6 +15,7 @@ type Principal struct {
 	AllowedAgents []string
 	DailyBudget   float64
 	Admin         bool // may use the admin portal
+	Sync          bool // this key opens the transcript archive (EnableSync)
 }
 
 // LeaseRequest asks the ControlPlane for an upstream account bound to an agent.

@@ -266,7 +266,7 @@
                   }
                 },
                 {
-                  "text": "\n\nFixed. `expiresAt` holds seconds, but it was compared with milliseconds, so every token looked expired. Both login tests pass now.\n\nThat was the demo: a script, not a model. No file was read or changed and no command ran.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub acp --login`"
+                  "text": "\n\nFixed. `expiresAt` holds seconds, but it was compared with milliseconds, so every token looked expired. Both login tests pass now.\n\nThat was the demo: a script, not a model. No file was read or changed and no command ran.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub login`"
                 }
               ],
               "reject_once": [
@@ -278,7 +278,7 @@
                   }
                 },
                 {
-                  "text": "\n\nOK, the file stays as it is. An agent only gets what you allow.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub acp --login`"
+                  "text": "\n\nOK, the file stays as it is. An agent only gets what you allow.\n\n**Your turn, with a real agent:**\n\n- `sub doctor` says what this machine is ready for\n- a local agent: install one, then `sub --agent local:codex`\n- a team server: `sub login`"
                 }
               ],
               "cancelled": [

@@ -206,3 +206,43 @@ fn parent_components_in_cwd_do_not_hide_the_existing_workspace() {
     .unwrap();
     assert_eq!(&next["session_id"], id);
 }
+
+#[test]
+fn a_session_of_the_agents_own_program_opens_by_name_but_never_with_continue() {
+    let project = Project::new();
+    let config = project.0.path().join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    let (_, entry) = text.split_once("[[local.agents]]").unwrap();
+    let entry = entry.replace("\"mock\"", "\"claude\"");
+    std::fs::write(&config, format!("{text}[[local.agents]]{entry}")).unwrap();
+
+    let cwd = project.0.path().canonicalize().unwrap();
+    let key = cwd.to_str().unwrap();
+    let key = key.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let native = "0b9c4f7e-1d2a-4c55-9a8e-3f1e2d3c4b5a";
+    let dir = project.0.path().join(".claude/projects").join(key);
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = json!({"type": "user", "cwd": cwd, "message": {"content": "from the terminal"}});
+    std::fs::write(dir.join(format!("{native}.jsonl")), format!("{line}\n")).unwrap();
+    let state = project.0.path().join("mock/sessions");
+    std::fs::create_dir_all(&state).unwrap();
+    let record = json!({"session_id": native, "cwd": cwd, "history": []});
+    std::fs::write(state.join(format!("{native}.json")), record.to_string()).unwrap();
+
+    let rows = || -> Value { serde_json::from_str(&project.ok(&["sessions", "--json"])).unwrap() };
+    let listed = rows();
+    assert_eq!(listed[0]["title"], "from the terminal", "{listed}");
+    assert_eq!(listed[0]["agent"], "local:claude");
+    assert_eq!(listed[0]["native"], true);
+    let id = listed[0]["session_id"].as_str().unwrap();
+    let out = project.run(&["-c", "-p", "no"]);
+    assert!(!out.status.success(), "{out:?}");
+    let out = project.ok(&["-r", "from the terminal", "-p", "again"]);
+    assert!(out.contains("reply to again"), "{out}");
+    let listed = rows();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["session_id"], id);
+    assert_eq!(listed[0]["native"], false);
+    // It is a conversation of this program now.
+    assert!(project.ok(&["-c", "-p", "more"]).contains("reply to more"));
+}

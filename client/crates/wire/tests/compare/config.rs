@@ -68,7 +68,7 @@ run_local_hooks = false
 [transcript]
 mirror_local = false
 rewrite_tool_names = false
-key = "a2V5"
+sync = true
 
 [terminal]
 predict = "never"
@@ -224,7 +224,7 @@ fn random_files_load_the_same() {
         ),
         (
             "[transcript]",
-            &["mirror_local", "rewrite_tool_names", "key"],
+            &["mirror_local", "rewrite_tool_names", "sync"],
         ),
         ("[terminal]", &["predict"]),
         (

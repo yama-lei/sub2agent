@@ -6,7 +6,7 @@
 
 默认读取 `~/.config/sub2agent/config.toml`，设置 `XDG_CONFIG_HOME` 时读取其下的 `sub2agent/config.toml`。可以使用 `SUB2AGENT_CONFIG` 指定文件，支持 `--config` 的命令也可以单独指定路径。
 
-`SUB2AGENT_SERVER` 和 `SUB2AGENT_TOKEN` 会覆盖文件内对应的值。更换服务地址时，客户端会清除旧身份的密钥。先用 `sub acp --login` 配置服务地址和 API key。如需加密归档，再运行 `sub login`。
+`SUB2AGENT_SERVER` 和 `SUB2AGENT_TOKEN` 会覆盖文件内对应的值。更换服务地址时，客户端会清除旧身份的密钥并关闭云同步。用 `sub login` 粘贴登录串即可同时配置服务地址和 API key。
 
 ```toml
 server = "https://agent.example.com"
@@ -25,7 +25,7 @@ predict = "adaptive"
 | 设置 | 用途 |
 | --- | --- |
 | `server` | 服务地址。可用 HTTPS 源地址或 WebSocket 会话地址。 |
-| `token` | 团队门户签发的 API key。可用 `sub acp --login` 输入，避免出现在命令行参数中。 |
+| `token` | 团队门户签发的 API key。可用 `sub login` 输入，避免出现在命令行参数中。 |
 | `default_agent` | 选择器优先列出的 Agent，也是 `-p` 发起新会话时的默认 Agent。初始值为 `claude`。 |
 | `[policy].shell` | `allow` 或 `deny`。决定客户端是否接受 Shell 调用。 |
 | `[policy].deny_paths` | 额外禁止文件工具访问的路径。 |
@@ -33,6 +33,7 @@ predict = "adaptive"
 | `[tools].profile` | 用 `auto` 自动选择适合云端 Agent 的工具名称和参数格式。 |
 | `[project]` | `sync_instructions`、`sync_skills` 和 `sync_safe_settings` 控制项目说明、技能和允许的设置是否同步到服务器。技能目录可以是指向项目内其他位置的链接，指向项目外的链接会被跳过。 |
 | `[transcript].mirror_local` | 是否镜像支持的 Agent 的会话记录。 |
+| `[transcript].sync` | 是否使用云同步，默认 `false`。由 `sub login` 和 `/settings` 写入，需要服务端为该密钥开启同步。 |
 | `[terminal].predict` | PTY 本地回显预测。可选 `adaptive`、`always`、`never`。 |
 | `[tui].theme` | 全屏界面的主题，可选 `dark`、`light` 或 `none`。未设置时沿用之前的主题。设置非空 `NO_COLOR` 会关闭颜色。 |
 | `[tui].notify` | 当前轮结束时是否发出终端通知。设置为 `true` 时开启，`false` 时关闭。省略时只在终端失去焦点时通知。 |
@@ -106,7 +107,7 @@ home = "/home/dev"
 | 设置 | 用途 |
 | --- | --- |
 | `listen` | 网关监听地址。 |
-| `data_dir` | 服务数据目录。默认位于 `~/.local/share/sub2agent`。 |
+| `data_dir` | 服务数据目录。默认位于 `~/.local/share/sub2agent`。其中的 `homes/` 保存各用户的 [Agent 设置](../guide/agent-settings.md)。 |
 | `client_dir` | `make clients` 生成的二进制目录。留空会关闭服务端下载。 |
 | `public_url` | 外部 HTTP(S) 源地址，用于门户生成的安装和连接命令，以及 MCP 入口。 |
 | `[database].dsn` | SQLite 文件路径。调整数据目录时一起检查该项。 |

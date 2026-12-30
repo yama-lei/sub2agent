@@ -44,11 +44,11 @@ Install the agent, sign in the way it asks you to, and make sure your terminal f
 ### Cloud
 
 1. Open the server address your admin gave you and sign in with your username or email and portal password. If the password is temporary, set your own first.
-2. Open **API keys** and choose **+ New key**. The one-line install command under **Use key** also configures that key in the client. Keep any command that contains a key private.
-3. If the client is installed but not connected yet, run the command below and enter the HTTPS server address and API key. Once they are verified, the client saves them to its `config.toml`.
+2. Open **API keys**, choose **+ New key** and copy the **login string** it shows. It starts with `sublogin_` and holds the server address and the key, so keep it as private as a password. To sync conversations between machines, tick the sync option when you make the key and enter your portal password. It is off by default.
+3. Run the command below and paste the login string. Once it is verified, the client saves it to its `config.toml`.
 
 ```sh
-sub acp --login
+sub login
 ```
 
 Your admin [deploys cloud agents on the server](./self-host.md). You only install the client. The full-screen interface needs a server driver that supports ACP, access for your user, and an available account for that agent.
@@ -90,14 +90,14 @@ Permission to run in the background covers the current turn only. If messages ar
 
 When the current turn and queued work are finished, enter `/handoff` and choose the target agent. Check the target, where it runs and the handoff text, then press **Ctrl+Y** to confirm or **Esc** to cancel. After confirming, enter the next message in the new session, for example "Add a test based on the analysis above". The handoff text is sent with that message, and the original session is kept.
 
-A handoff contains excerpts of the conversation. Tool output, approvals and running processes do not move. The client filters common secrets, but check the preview for private content yourself. To return to an existing session, use **Alt+S** instead.
+The Local Host also writes the visible conversation in full to a private folder on your machine, together with up to 50 earlier conversations of the same project, and the handoff text names that folder. The new agent can look things up there with its own file tools. In the preview, **Tab** leaves the earlier conversations out. Folders are under `~/.local/state/sub2agent/handoff` (or `$XDG_STATE_HOME`), and a later handoff removes those older than 14 days. `deny_paths` applies to them. Cancelling a preview does not delete its folder.
+
+These files keep messages, code blocks included, and one line per tool call. Tool output, reasoning and lines that look like secrets are left out. Earlier conversations come from sessions open in the Local Host and from the local records of Claude Code, Codex, pi and omp. Closed Antigravity and opencode sessions, and sessions that exist only in the cloud, are not included.
+
+The handoff text itself contains excerpts of the conversation. Tool output, approvals and running processes do not move. The client filters common secrets, but check the preview for private content yourself. To return to an existing session, use **Alt+S** instead.
 
 ## Turn on session sync {#enabling-transcript-sync}
 
-Claude, Codex, pi and omp can mirror their transcripts to your machine. To use the server's encrypted archive, set up your API key first, then run this command and enter your portal password.
+Claude, Codex, pi and omp can mirror their transcripts to your machine. Cloud sync also keeps an encrypted archive on the server, so you can continue a conversation on another machine. It is off by default. Tick it when you make a key, or turn it on later: run `/settings` in the full-screen client, press Enter on **cloud sync** and type your portal password. Press `x` to turn it off.
 
-```sh
-sub login
-```
-
-After changing your portal password, run `sub login` again on each device that syncs. The archive restores history; running tasks still belong to their original Local Host. See [How it works](./architecture.md) and the [CLI reference](../reference/cli.md).
+The login string of a syncing key is shown only once, when the key is made. For another machine, make another key. Changing your portal password does not interrupt devices that already sync. The archive restores history; running tasks still belong to their original Local Host. See [How it works](./architecture.md) and the [CLI reference](../reference/cli.md).

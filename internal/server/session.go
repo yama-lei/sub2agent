@@ -31,6 +31,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/sandbox"
 	"github.com/yama-lei/sub2agent/internal/shim"
 	"github.com/yama-lei/sub2agent/internal/usage"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 const maxStageBytes = 25 << 20
@@ -39,6 +40,7 @@ const maxStageBytes = 25 << 20
 type Gateway struct {
 	cfg      config.ServerConfig
 	cp       controlplane.Provider
+	homes    *userhome.Store // nil without a data_dir
 	selfExe  string
 	upgrader websocket.Upgrader
 
@@ -119,8 +121,15 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 	if err != nil {
 		return nil, err
 	}
+	var homes *userhome.Store
+	if cfg.DataDir != "" {
+		if homes, err = userhome.Open(cfg.DataDir); err != nil {
+			return nil, fmt.Errorf("user homes: %w", err)
+		}
+	}
 	exe, _ := os.Executable()
 	return &Gateway{
+		homes:      homes,
 		cfg:        cfg,
 		cp:         cp,
 		quotaEvery: quotaEvery,
@@ -137,7 +146,7 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 }
 
 // Handler returns the HTTP handler serving /healthz, /v1/session and the
-// key-authenticated account reads (/v1/transcript-key, /v1/me, /v1/usage).
+// key-authenticated account reads (/v1/sync, /v1/me, /v1/usage).
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +161,8 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		g.Machines(w, r)
 	})
-	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
+	mux.HandleFunc("POST "+proto.SyncPath, g.handleSync)
+	mux.HandleFunc("DELETE "+proto.SyncPath, g.handleSync)
 	mux.HandleFunc("POST "+proto.TranscriptsPlanPath, g.handleTranscriptsPlan)
 	mux.HandleFunc("POST "+proto.TranscriptsAppendPath, g.handleTranscriptsAppend)
 	mux.HandleFunc("GET "+proto.MePath, g.handleMe)
@@ -196,14 +206,13 @@ func (g *Gateway) Close() {
 }
 
 func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	token = strings.TrimSpace(token)
+	token := bearer(r)
 	principal, err := g.cp.Authenticate(r.Context(), token)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	g.serveSession(w, r, principal)
+	g.serveSession(w, r, principal, token)
 }
 
 // SessionHandler serves /v1/session for a caller the server has already
@@ -212,7 +221,8 @@ func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
 // may no longer run sessions. Only the named agent can be started. The CLI's
 // history is kept in historyDir from one session to the next, and a session
 // ends as soon as its connection does: the workspace starts another one.
-func (g *Gateway) SessionHandler(agent, historyDir string, principal func(context.Context) (*controlplane.Principal, error)) http.Handler {
+// With ask, sessions ignore a starting mode of the user that asks less.
+func (g *Gateway) SessionHandler(agent, historyDir string, ask bool, principal func(context.Context) (*controlplane.Principal, error)) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		p, err := principal(r.Context())
@@ -223,12 +233,18 @@ func (g *Gateway) SessionHandler(agent, historyDir string, principal func(contex
 		scoped := *p
 		scoped.AllowedAgents = []string{agent}
 		g.claimHistory(historyDir)
-		g.serveSession(w, r.WithContext(withHistory(r.Context(), historyDir)), &scoped)
+		ctx := withHistory(r.Context(), historyDir)
+		if ask {
+			ctx = withAsking(ctx)
+		}
+		g.serveSession(w, r.WithContext(ctx), &scoped, "")
 	})
 	return mux
 }
 
-func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal *controlplane.Principal) {
+// serveSession runs one connection for principal. token is the login key that
+// identified it, which opens the transcript archive; "" for a caller without one.
+func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal *controlplane.Principal, token string) {
 	conn, err := g.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -347,7 +363,7 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 
 	dev := leaseDevice(lease)
 	view := g.sandboxView(dev, accountHome, shadowDir, stageDir, hello.Cwd)
-	ts := g.openTranscripts(r.Context(), principal.UserID, &hello, view.Path(shadowDir), view.Path(accountHome))
+	ts := g.openTranscripts(r.Context(), principal, token, &hello, view.Path(shadowDir), view.Path(accountHome))
 	wp := proto.WelcomePayload{
 		SessionID:    sessID,
 		Agent:        hello.Agent,
@@ -462,7 +478,7 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 		writeErrAndClose(conn, errCodeBadRequest, setupErr.Error())
 		return
 	}
-	sess, err := g.startSession(historyFrom(r.Context()), sessID, principal.UserID, hello, lease, view, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, ts, provider)
+	sess, err := g.startSession(historyFrom(r.Context()), mustAsk(r.Context()), sessID, principal.UserID, hello, lease, view, sessRoot, shadowDir, accountHome, stageDir, syncBundle, initialTools, ts, provider)
 	if err != nil {
 		_ = g.cp.ReleaseLease(context.Background(), lease.LeaseID, controlplane.ReleaseError)
 		os.RemoveAll(sessRoot)
@@ -502,6 +518,7 @@ func writeErrAndClose(conn *websocket.Conn, code, msg string) {
 
 // Session owns one running sandboxed CLI PTY and its Reverse-MCP bridge.
 type Session struct {
+	user        *userhome.Profile // the user's own settings and skills
 	id          string
 	userID      string
 	agent       string
@@ -565,7 +582,7 @@ type Session struct {
 }
 
 func (g *Gateway) startSession(
-	keep, id, userID string,
+	keep string, ask bool, id, userID string,
 	hello proto.HelloPayload,
 	lease *controlplane.AccountLease,
 	view sandbox.View,
@@ -607,6 +624,14 @@ func (g *Gateway) startSession(
 
 	if hello.Mode == proto.ModeACP && drivers.IsNativeACP(hello.Agent) {
 		s.native = &nativeControl{pending: map[string]shim.Call{}}
+	}
+	var err error
+	if s.user, err = g.userProfile(userID, hello); err != nil {
+		cancel()
+		return nil, err
+	}
+	if ask {
+		s.user.AlwaysAsk(hello.Agent)
 	}
 	seedDir := lease.ConfigDir
 	if s.native != nil {
@@ -651,6 +676,7 @@ func (g *Gateway) startSession(
 	ts.meter = s.meter
 	ts.mu.Unlock()
 
+	initialTools = s.user.Offer(initialTools)
 	br, err := shim.NewBridge(initialTools, s.onMCPCall, s.onMCPDrop, s.onClipReq)
 	if err != nil {
 		cancel()
@@ -658,7 +684,7 @@ func (g *Gateway) startSession(
 	}
 	s.bridge = br
 
-	shimBinDir, err := sandbox.PrepareShadow(shadowDir, view.Path(shadowDir), hello.Cwd, hello.Agent, g.selfExe, br.ClipFile(), syncBundle)
+	shimBinDir, err := sandbox.PrepareShadow(shadowDir, view.Path(shadowDir), hello.Cwd, hello.Agent, g.selfExe, br.ClipFile(), syncBundle, s.user)
 	if err != nil {
 		br.Close()
 		cancel()
@@ -706,16 +732,18 @@ func (g *Gateway) startSession(
 		resumeID = ""
 	}
 	spec, err := drv.Prepare(drivers.PrepareInput{
-		ShadowDir:    shadowDir,
-		ShadowView:   view.Path(shadowDir),
-		AccountHome:  accountHome,
-		MCPCommand:   append([]string{g.selfExe}, br.MCPArgs()...),
-		RemoteTools:  mcpToolNames(initialTools),
-		Model:        hello.Model,
-		ResumeID:     resumeID,
-		Mode:         hello.Mode,
-		SafeSettings: safeSettings,
-		IsRoot:       os.Geteuid() == 0,
+		ShadowDir:      shadowDir,
+		ShadowView:     view.Path(shadowDir),
+		AccountHome:    accountHome,
+		MCPCommand:     append([]string{g.selfExe}, br.MCPArgs()...),
+		RemoteTools:    mcpToolNames(initialTools),
+		Model:          hello.Model,
+		ResumeID:       resumeID,
+		Mode:           hello.Mode,
+		SafeSettings:   safeSettings,
+		UserSettings:   s.user.Settings,
+		PermissionMode: s.user.Mode,
+		IsRoot:         os.Geteuid() == 0,
 	})
 	if err != nil {
 		proxyCleanup()
@@ -918,8 +946,40 @@ func (s *Session) tailTranscriptsLoop() {
 	}
 }
 
+// userProfile reads the user's home for one session.
+func (g *Gateway) userProfile(userID string, hello proto.HelloPayload) (*userhome.Profile, error) {
+	if g.homes == nil {
+		return &userhome.Profile{}, nil
+	}
+	home, err := g.homes.For(userID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := home.Load(hello.Agent)
+	if err != nil {
+		return nil, fmt.Errorf("your agent settings: %w", err)
+	}
+	for _, n := range p.Notes {
+		log.Printf("session of %s: user settings for %s: %s", userID, hello.Agent, n)
+	}
+	return p, nil
+}
+
+// Homes returns the users' homes, or nil without a data_dir.
+func (g *Gateway) Homes() *userhome.Store { return g.homes }
+
 func (s *Session) onMCPCall(c shim.Call) {
-	if s.native != nil && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
+	if c.Name == userhome.SkillTool {
+		text, err := s.user.ReadSkill(c.Arguments)
+		if err != nil {
+			_ = s.bridge.Answer(mcpFailure(c.ID, err.Error()))
+			return
+		}
+		content, _ := json.Marshal([]map[string]string{{"type": "text", "text": text}})
+		_ = s.bridge.Answer(shim.Result{ID: c.ID, Content: content})
+		return
+	}
+	if s.native != nil && !s.user.YOLO() && !slices.Contains(drivers.RemoteReadOnlyTools, c.Name) && !slices.Contains([]string{"read", "find", "grep", "ls"}, c.Name) {
 		s.askNative(c)
 		return
 	}
@@ -1240,7 +1300,7 @@ func (s *Session) handleClientFrame(env proto.Envelope) {
 			Tools []proto.MCPToolDef `json:"tools"`
 		}
 		if json.Unmarshal(env.Payload, &p) == nil {
-			_ = s.bridge.UpdateTools(p.Tools)
+			_ = s.bridge.UpdateTools(s.user.Offer(p.Tools))
 		}
 
 	case proto.FrameMCPResult:

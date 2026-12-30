@@ -75,9 +75,9 @@ enum Command {
     Run(Run),
     /// Serve ACP on stdio for an editor: a cloud agent, or local:<agent> through the Local Host
     Acp(cloud::AcpArgs),
-    /// Point the client at a server with a key
+    /// Set server and key without a prompt, for scripts: `login` is for people
     Init(cloud::InitArgs),
-    /// Portal password to transcript key: sync sessions with the server, encrypted
+    /// Sign in with the login string from the portal
     Login(cloud::LoginArgs),
     /// Print the account, its usage and quota as JSON, for other programs
     Account(account::AccountArgs),

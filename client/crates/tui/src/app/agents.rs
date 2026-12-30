@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use acp_client::AgentCommand;
+use serde_json::json;
 use sub_core::{NoticeLevel, Phase};
 use sub_wire::proto::MeResponse;
 
@@ -39,6 +40,8 @@ pub struct AgentChoice {
 /// The command that runs a server's agent, by its name.
 pub type CloudCommand = Arc<dyn Fn(&str) -> AgentCommand + Send + Sync>;
 
+const HANDOFF: &str = "_com.subagent/session/handoff";
+
 /// What `/agent` offers.
 #[derive(Default)]
 pub struct Agents {
@@ -50,6 +53,8 @@ pub struct Agents {
     demo: Option<AgentCommand>,
     /// The settings were opened from the first list, which comes back.
     pub(super) connecting: bool,
+    /// Counts the handoffs prepared, so that only the last one is shown.
+    reviews: u64,
     cloud: Option<CloudCommand>,
     pub(super) relay: Option<AgentCommand>,
     /// config.toml names a server and an API key.
@@ -155,7 +160,7 @@ impl Agents {
     fn list(&self) -> (Vec<AgentChoice>, Option<String>) {
         let mut all = Vec::new();
         let note = match (&self.found, self.cloud.is_some() && self.server) {
-            (_, false) => Some("Local agents only · sub init to connect".to_string()),
+            (_, false) => Some("Local agents only · sub login to connect".to_string()),
             (None, true) => Some(LOOKING.to_string()),
             (Some(Ok(cloud)), true) => {
                 all.extend(cloud.iter().cloned());
@@ -489,31 +494,106 @@ impl App {
             if !self.can_handoff(now) {
                 return;
             }
-            let text = self.handover_text();
-            if text.is_empty() {
-                self.page = None;
-                return self.warn("No shareable messages. Use /agent to start fresh", now);
-            }
-            let place = if choice.cloud { "cloud" } else { "local" };
-            let id = choice.id.strip_prefix("local:").unwrap_or(&choice.id);
-            let name = one_line(&choice.name);
-            let mut title = format!("Handoff preview · {place} · {name}");
-            if !name.eq_ignore_ascii_case(id) {
-                title.push_str(&format!(" ({id})"));
-            }
-            let preview = text.clone();
-            let reader = Reader::new(
-                title,
-                Box::new(move |width| sub_render::plain(&preview, width)),
-            )
-            .preview(format!("{place}:{id}"), Action::Handoff(at, text));
-            self.hint = None;
-            self.show_page(|id| Page::reader(id, reader));
-            return;
+            return self.review_handoff(at, true, now);
         }
         self.page = None;
         self.handover = None;
         self.switch_agent(choice, now);
+    }
+
+    /// Shows what the next agent will be told. The Host first writes what
+    /// was said for it to look things up in: here, and with `project` in
+    /// this folder's other conversations.
+    pub fn review_handoff(&mut self, at: usize, project: bool, now: Instant) {
+        self.page = None;
+        let Some(choice) = self.agents.shown.get(at).cloned() else {
+            return;
+        };
+        if !self.can_handoff(now) {
+            return;
+        }
+        if self.handover_text().is_empty() {
+            return self.warn("No shareable messages. Use /agent to start fresh", now);
+        }
+        let host = self
+            .connection
+            .clone()
+            .filter(|connection| connection.caps().host_handoff());
+        let (Some(connection), Some(status)) = (host, self.snapshot()) else {
+            return self.preview_handoff(at, &choice, None, now);
+        };
+        let id = status.session_id.clone();
+        let params = json!({
+            "sessionId": id, "generation": status.generation, "project": project,
+        });
+        self.agents.reviews += 1;
+        let review = self.agents.reviews;
+        self.say("Collecting what was said", theme::DIM, now, HINT_TIME);
+        self.spawn(async move {
+            let answer = connection.ext_request(HANDOFF, params).await;
+            Task::Then(Box::new(move |app, now| {
+                let same = app.agents.reviews == review
+                    && app.agents.shown.get(at).map(|c| &c.command) == Some(&choice.command)
+                    && app.session.as_ref().is_some_and(|s| s.session_id() == &id);
+                // Something else was opened meanwhile.
+                if !same || app.page.is_some() || !app.can_handoff(now) {
+                    return;
+                }
+                let history = answer.map_err(|e| one_line(&e.message)).and_then(|made| {
+                    let path = made["path"].as_str().ok_or("no path in the answer")?;
+                    let count = made["conversations"].as_u64().unwrap_or(1);
+                    Ok((crate::handoff::history(path, count), project))
+                });
+                match history {
+                    Ok(history) => app.preview_handoff(at, &choice, Some(history), now),
+                    Err(why) => {
+                        app.preview_handoff(at, &choice, None, now);
+                        app.warn(format!("Only these excerpts go along: {why}"), now);
+                    }
+                }
+            }))
+        });
+    }
+
+    fn preview_handoff(
+        &mut self,
+        at: usize,
+        choice: &AgentChoice,
+        history: Option<(String, bool)>,
+        now: Instant,
+    ) {
+        let mut text = self.handover_text();
+        if text.is_empty() {
+            return self.warn("No shareable messages. Use /agent to start fresh", now);
+        }
+        let place = if choice.cloud { "cloud" } else { "local" };
+        let id = choice.id.strip_prefix("local:").unwrap_or(&choice.id);
+        let name = one_line(&choice.name);
+        let mut title = format!("Handoff preview · {place} · {name}");
+        if !name.eq_ignore_ascii_case(id) {
+            title.push_str(&format!(" ({id})"));
+        }
+        let mut other = None;
+        if let Some((history, project)) = history {
+            text.push_str(&history);
+            let label = if project {
+                "this conversation only"
+            } else {
+                "add earlier ones"
+            };
+            other = Some((label, Action::Review(at, !project)));
+        }
+        let preview = text.clone();
+        let mut reader = Reader::new(
+            title,
+            Box::new(move |width| sub_render::plain(&preview, width)),
+        )
+        .preview(format!("{place}:{id}"), Action::Handoff(at, text));
+        if let Some((label, action)) = other {
+            reader = reader.or(label, action);
+        }
+        self.hint = None;
+        self.show_page(|id| Page::reader(id, reader));
     }
 
     /// Handoff copies a completed conversation, never a running command or
@@ -551,7 +631,9 @@ impl App {
         if self.screen.area.height < 5 {
             return self.warn("Enlarge the terminal and review the handoff again", now);
         }
-        if self.handover_text() != text {
+        // The excerpts come first, then where the files are.
+        let excerpts = self.handover_text();
+        if excerpts.is_empty() || !text.starts_with(&excerpts) {
             return self.warn("Conversation changed. Run /handoff to review again", now);
         }
         self.handover = Some(text);
@@ -594,7 +676,7 @@ impl App {
 
 /// What to do when no agent can start.
 fn nothing_starts() -> String {
-    "No agent can start here. Run sub init to connect or install a local ACP agent.".to_string()
+    "No agent can start here. Run sub login to connect or install a local ACP agent.".to_string()
 }
 
 #[cfg(test)]

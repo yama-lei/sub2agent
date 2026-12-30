@@ -7,7 +7,7 @@
 use acp_client::schema as acp;
 use serde_json::Value;
 
-use crate::{Block, BlockKind, ToolCall, ToolContent};
+use crate::{Block, BlockKind, Step, StepState, ToolCall, ToolContent};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Activity {
@@ -32,8 +32,8 @@ pub enum Activity {
         /// Markdown.
         result: Option<String>,
     },
-    /// Asks the user; see [`ToolCall::asked`].
-    Ask,
+    /// Asks the user these questions; see [`ToolCall::asked`].
+    Ask(Vec<String>),
     /// A plan (Markdown) that the user approves or sends back.
     Plan(String),
     /// Anything else: show the title, the input and the output.
@@ -141,7 +141,7 @@ impl ToolCall {
                     result,
                 }
             }
-            Sort::Ask => Activity::Ask,
+            Sort::Ask => Activity::Ask(questions(self)),
             Sort::Plan => Activity::Plan(input(&["plan"]).unwrap_or_else(|| self.output())),
             Sort::Other => Activity::Other,
         }
@@ -194,6 +194,9 @@ fn sort(call: &ToolCall) -> Sort {
         "ExitPlanMode" => return Sort::Plan,
         _ => {}
     }
+    if is_named(call, "ask_question") {
+        return Sort::Ask;
+    }
     let diffs = call
         .content
         .iter()
@@ -207,6 +210,43 @@ fn sort(call: &ToolCall) -> Sort {
         acp::ToolKind::Fetch if input(call, &["url"]).is_some() => Sort::WebFetch,
         _ => Sort::Other,
     }
+}
+
+/// Antigravity gives a tool's name only in the title: `Run ask_question`.
+fn is_named(call: &ToolCall, name: &str) -> bool {
+    let title = call.title.strip_prefix("Run ").unwrap_or(&call.title);
+    title == name || call.name.as_deref() == Some(name)
+}
+
+/// This call does nothing but set the checklist, see [`steps`].
+pub(crate) fn sets_steps(call: &ToolCall) -> bool {
+    is_named(call, "update_steps")
+}
+
+/// The checklist of such a call; `None` if any of it is not understood.
+pub(crate) fn steps(call: &ToolCall) -> Option<Vec<Step>> {
+    let steps = call.raw_input.as_ref()?.get("steps")?.as_array()?;
+    let step = |step: &Value| {
+        Some(Step {
+            text: step.get("title")?.as_str()?.to_string(),
+            state: match step.get("status")?.as_str()? {
+                "pending" => StepState::Pending,
+                "in_progress" => StepState::Active,
+                "done" => StepState::Done,
+                "skipped" => StepState::Skipped,
+                "failed" => StepState::Failed,
+                _ => return None,
+            },
+        })
+    };
+    steps.iter().map(step).collect()
+}
+
+fn questions(call: &ToolCall) -> Vec<String> {
+    let input = call.raw_input.as_ref();
+    let list = input.and_then(|input| input.get("questions")?.as_array());
+    let text = |question: &Value| Some(question.get("question")?.as_str()?.to_string());
+    list.into_iter().flatten().filter_map(text).collect()
 }
 
 fn input(call: &ToolCall, keys: &[&str]) -> Option<String> {

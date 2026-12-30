@@ -1,16 +1,9 @@
 package peer
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"strings"
-	"time"
 
 	"github.com/yama-lei/sub2agent/internal/acp"
-	"github.com/yama-lei/sub2agent/internal/config"
 )
 
 // sub2agent's own sign-in over ACP (dev-docs/spec.md §13.7). `sub acp`
@@ -115,101 +108,4 @@ func withLoginMethod(raw []byte, terminal bool) []byte {
 	res["authMethods"], _ = json.Marshal(append(kept, lm))
 	m.Result, _ = json.Marshal(res)
 	return acp.Encode(m)
-}
-
-// LoginOptions parameterizes ACPLogin.
-type LoginOptions struct {
-	ConfigPath string
-	Out        io.Writer
-	// Read prompts and reads one answer; secret answers are not echoed
-	// when Read is backed by a terminal.
-	Read func(prompt string) (string, error)
-	// ReadSecret reads the API key without echo; nil uses Read.
-	ReadSecret func(prompt string) (string, error)
-	// Verify checks a key against a server; nil is FetchMe.
-	Verify func(ctx context.Context, server, token string) (string, error)
-}
-
-func verifyWithMe(ctx context.Context, server, token string) (string, error) {
-	me, err := FetchMe(ctx, server, token)
-	if err != nil {
-		return "", err
-	}
-	return me.User, nil
-}
-
-// ACPLogin is `sub acp --login`, the terminal sign-in an ACP client runs:
-// ask for the server and API key, verify the key with the server, and only
-// then write them. A cancelled or refused sign-in leaves the config as it
-// was. A switch of server or user drops the transcript key, which belongs
-// to the old identity (§7.2).
-func ACPLogin(ctx context.Context, opts LoginOptions) error {
-	if opts.Read == nil {
-		return errors.New("sign-in needs a terminal")
-	}
-	if opts.Out == nil {
-		opts.Out = io.Discard
-	}
-	verify := opts.Verify
-	if verify == nil {
-		verify = verifyWithMe
-	}
-	old, err := config.ReadClientFile(opts.ConfigPath)
-	if err != nil {
-		return err
-	}
-	prompt := "sub2agent server"
-	if old.Server != "" {
-		prompt += " [" + old.Server + "]"
-	}
-	server, err := opts.Read(prompt + ": ")
-	if err != nil {
-		return fmt.Errorf("sign-in cancelled: %w", err)
-	}
-	server = strings.TrimSpace(server)
-	if server == "" {
-		server = old.Server
-	}
-	if _, err := SessionURL(server); err != nil {
-		return err
-	}
-	readSecret := opts.ReadSecret
-	if readSecret == nil {
-		readSecret = opts.Read
-	}
-	token, err := readSecret("API key (sub_k_...): ")
-	if err != nil {
-		return fmt.Errorf("sign-in cancelled: %w", err)
-	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return errors.New("sign-in cancelled: no API key entered")
-	}
-	vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	user, err := verify(vctx, server, token)
-	if errors.Is(err, ErrNoAccountData) {
-		return fmt.Errorf("%s cannot verify API keys (an older sub2agentd); nothing was saved. Use `sub init --server %s --token ...`", server, server)
-	}
-	if err != nil {
-		return fmt.Errorf("the key was not accepted, nothing was saved: %w", err)
-	}
-	oldUser := ""
-	if old.Token != "" && old.Server == server {
-		oldUser, _ = verify(vctx, old.Server, old.Token)
-	}
-	sameIdentity := old.Server == server && oldUser != "" && oldUser == user
-	if err := config.UpdateClient(opts.ConfigPath, func(c *config.ClientConfig) {
-		c.Server, c.Token = server, token
-		if !sameIdentity {
-			c.Transcript.Key = ""
-		}
-	}); err != nil {
-		return err
-	}
-	fmt.Fprintf(opts.Out, "Signed in to %s as %s. Saved to %s.\n", server, user, configName(opts.ConfigPath))
-	if !sameIdentity && old.Transcript.Key != "" {
-		fmt.Fprintln(opts.Out, "The transcript key belonged to the previous sign-in and was removed: run `sub login` to sync sessions again.")
-	}
-	return nil
 }

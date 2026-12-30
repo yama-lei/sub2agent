@@ -151,7 +151,7 @@ fn bare_sub_next_says_what_to_do_when_nothing_can_start() {
     let mut app = setup.start_bare(dir);
     app.see("No agent can start here");
     app.keys("\x1b");
-    app.see("sub init");
+    app.see("sub login");
     app.keys("\x03");
     app.keys("\x03");
     assert!(app.ended(), "sub-next failed");

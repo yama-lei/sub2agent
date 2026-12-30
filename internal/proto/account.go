@@ -16,12 +16,29 @@ type MeResponse struct {
 	User  string `json:"user"`
 	Email string `json:"email,omitempty"`
 	Admin bool   `json:"admin"`
+	// Sync: this key opens the user's transcript archive.
+	Sync bool `json:"sync,omitempty"`
 	// DailyBudgetUSD is the user's daily limit; 0 means none.
 	DailyBudgetUSD float64 `json:"daily_budget_usd"`
 	SpentTodayUSD  float64 `json:"spent_today_usd"`
 	// DayStart is when today began (UTC, unix seconds): budgets reset then.
 	DayStart int64         `json:"day_start"`
 	Agents   []AgentStatus `json:"agents"`
+}
+
+// SyncPath turns cloud sync on for the key that authenticates the request
+// (POST SyncRequest) or off (DELETE); both answer SyncResponse.
+const SyncPath = "/v1/sync"
+
+// SyncRequest proves with the portal password that the key may open the
+// user's transcript archive (dev-docs/spec.md §7.2).
+type SyncRequest struct {
+	Password string `json:"password"`
+}
+
+// SyncResponse is whether the key syncs now.
+type SyncResponse struct {
+	Sync bool `json:"sync"`
 }
 
 // AgentStatus says whether the key may run an agent, and whether the

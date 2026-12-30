@@ -27,6 +27,19 @@ func withHistory(ctx context.Context, dir string) context.Context {
 	return context.WithValue(ctx, keepKey{}, dir)
 }
 
+type askKey struct{}
+
+// withAsking marks a request whose session must ask before each action,
+// whatever starting mode the user set for their agents.
+func withAsking(ctx context.Context) context.Context {
+	return context.WithValue(ctx, askKey{}, true)
+}
+
+func mustAsk(ctx context.Context) bool {
+	ask, _ := ctx.Value(askKey{}).(bool)
+	return ask
+}
+
 func historyFrom(ctx context.Context) string {
 	dir, _ := ctx.Value(keepKey{}).(string)
 	return dir

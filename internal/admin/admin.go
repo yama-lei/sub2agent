@@ -33,6 +33,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/password"
 	"github.com/yama-lei/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 // Store is what the portal keeps its accounts and users in;
@@ -48,10 +49,15 @@ type Store interface {
 	PasswordHash(ctx context.Context, userID string) (string, error)
 	SetPasswordHash(ctx context.Context, userID, hash string, oneTime bool) error
 	// RewrapTranscriptKey keeps the user's transcript archive readable
-	// under a new password; ResetTranscriptKey starts it over when the old
-	// password is not known (dev-docs/spec.md §7.2).
+	// under a new password; ResetTranscriptKey drops the password's copy
+	// of its key when the old password is not known. Login keys that sync
+	// are unaffected by both (dev-docs/spec.md §7.2).
 	RewrapTranscriptKey(ctx context.Context, userID, oldPw, newPw string) error
 	ResetTranscriptKey(ctx context.Context, userID string) error
+	// EnableSync lets a login key open the user's transcript archive; the
+	// key can't be revealed afterwards. DisableSync takes that away.
+	EnableSync(ctx context.Context, userID, keyID, raw, pw string) error
+	DisableSync(ctx context.Context, userID, keyID string) error
 	User(ctx context.Context, id string) (controlplane.UserSummary, error)
 	ListKeys(ctx context.Context, userID string) ([]controlplane.APIKeySummary, error)
 	CreateKey(ctx context.Context, userID, name string) (id, raw string, err error)
@@ -96,6 +102,8 @@ type Server struct {
 	// the portal; MCPOff says why it is nil.
 	MCP    MCP
 	MCPOff string
+	// Homes holds the users' own agent settings; nil turns them off.
+	Homes *userhome.Store
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -130,10 +138,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET "+prefix+"/me", s.guard(anyone, s.me))
 		mux.HandleFunc("POST "+prefix+"/account/password", s.guard(anyone, s.changePassword))
 		mux.HandleFunc("POST "+prefix+"/account/email", s.authed(s.changeEmail))
+		s.homeRoutes(mux, prefix)
 		mux.HandleFunc("GET "+prefix+"/keys", s.authed(s.keys))
 		mux.HandleFunc("POST "+prefix+"/keys", s.authed(s.createKey))
 		mux.HandleFunc("POST "+prefix+"/keys/{id}/reveal", s.authed(s.revealKey))
 		mux.HandleFunc("DELETE "+prefix+"/keys/{id}", s.authed(s.revokeKey))
+		mux.HandleFunc("DELETE "+prefix+"/keys/{id}/sync", s.authed(s.stopSync))
 		mux.HandleFunc("PATCH "+prefix+"/keys/{id}", s.authed(s.renameKey))
 		mux.HandleFunc("GET "+prefix+"/dashboard", s.authed(s.dashboard))
 		mux.HandleFunc("GET "+prefix+"/usage", s.authed(s.usage(false)))
@@ -563,6 +573,7 @@ type keyView struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	Revealable bool       `json:"revealable"`
+	Sync       bool       `json:"sync"`
 }
 
 func (s *Server) keys(w http.ResponseWriter, r *http.Request, userID string) {
@@ -573,14 +584,16 @@ func (s *Server) keys(w http.ResponseWriter, r *http.Request, userID string) {
 	}
 	out := make([]keyView, 0, len(list))
 	for _, k := range list {
-		out = append(out, keyView{k.ID, k.Name, k.Prefix, k.CreatedAt, when(k.LastUsedAt), k.Revealable})
+		out = append(out, keyView{k.ID, k.Name, k.Prefix, k.CreatedAt, when(k.LastUsedAt), k.Revealable, k.Sync})
 	}
 	writeJSON(w, map[string]any{"keys": out})
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request, userID string) {
 	var in struct {
-		Name string `json:"name"`
+		Name     string `json:"name"`
+		Sync     bool   `json:"sync"`
+		Password string `json:"current_password"` // with sync: opens the archive
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -589,13 +602,29 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request, userID string
 		writeErr(w, http.StatusBadRequest, "a key's name is at most 64 characters")
 		return
 	}
+	if in.Sync && !s.checkCurrent(w, r, userID, in.Password) {
+		return
+	}
 	id, raw, err := s.store.CreateKey(r.Context(), userID, in.Name)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if in.Sync {
+		if err := s.store.EnableSync(r.Context(), userID, id, raw, in.Password); err != nil {
+			if rerr := s.store.RevokeKey(r.Context(), userID, id); rerr != nil {
+				log.Printf("portal: user %s: revoking key %s: %v", userID, id, rerr)
+			}
+			if errors.Is(err, controlplane.ErrSyncElsewhere) {
+				writeErr(w, http.StatusConflict, "your password was reset: first enter the new one on a device that already syncs, in sub's Settings under Cloud sync. If you have none left, turn sync off for your other keys here to start over")
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 	log.Printf("portal: user %s made key %s", userID, id)
-	writeJSON(w, map[string]any{"id": id, "api_key": raw})
+	writeJSON(w, map[string]any{"id": id, "api_key": raw, "sync": in.Sync})
 }
 
 func (s *Server) revealKey(w http.ResponseWriter, r *http.Request, userID string) {
@@ -618,12 +647,23 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request, userID string
 	writeJSON(w, map[string]any{})
 }
 
+// stopSync ends a key's access to the user's transcript archive. The key
+// keeps working for sessions.
+func (s *Server) stopSync(w http.ResponseWriter, r *http.Request, userID string) {
+	id := r.PathValue("id")
+	if !keyOK(w, s.store.DisableSync(r.Context(), userID, id)) {
+		return
+	}
+	log.Printf("portal: user %s turned cloud sync off for key %s", userID, id)
+	writeJSON(w, map[string]any{})
+}
+
 func keyOK(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, controlplane.ErrKeyNotFound):
 		writeErr(w, http.StatusNotFound, "no such key")
 	case errors.Is(err, controlplane.ErrKeyNotStored):
-		writeErr(w, http.StatusConflict, "this key was made before keys were kept, so it can't be shown again; make a new one")
+		writeErr(w, http.StatusConflict, "this server doesn't keep this key, so it can't be shown again; make a new one")
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	default:

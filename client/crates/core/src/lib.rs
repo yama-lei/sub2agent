@@ -19,14 +19,16 @@ mod ask;
 mod content;
 mod message;
 mod session;
+mod steps;
 mod tools;
 
 use acp_client::{PendingRequestId, schema as acp};
 
 pub use activity::{Activity, Edited, Group, Run, Web};
-pub use ask::{Answered, Asked, Outcome, custom_field, place};
+pub use ask::{Answered, Asked, Outcome, announces, is_own_words, own_words, place};
 pub use message::{Message, Queued, Shell, ShellState};
 pub use session::Session;
+pub use steps::{Step, StepState};
 
 /// Stable for the life of the session; the UI keys its layout cache on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,7 +56,8 @@ pub enum BlockKind {
     },
     Tool(Box<ToolCall>),
     Shell(Box<Shell>),
-    Plan(Vec<acp::PlanEntry>),
+    /// The checklist of one turn.
+    Plan(Vec<Step>),
     /// A question the user answered that belongs to no shown call.
     Asked(Asked),
     Notice {

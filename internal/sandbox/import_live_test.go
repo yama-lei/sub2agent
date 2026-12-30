@@ -85,7 +85,7 @@ func runClaudeAgainstMock(t *testing.T, mkBundle func(sessRoot string) *proto.Sy
 		t.Fatal(err)
 	}
 	bundle := mkBundle(root)
-	if _, err := PrepareShadow(shadow, shadow, "/home/tenant/project", "claude", "/bin/true", filepath.Join(root, "clip"), bundle); err != nil {
+	if _, err := PrepareShadow(shadow, shadow, "/home/tenant/project", "claude", "/bin/true", filepath.Join(root, "clip"), bundle, nil); err != nil {
 		t.Fatalf("prepare shadow: %v", err)
 	}
 	var safe map[string]any

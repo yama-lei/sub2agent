@@ -13,7 +13,7 @@ import (
 const manifestSessions = 500
 
 // transcriptHello tells the server how this machine names things, so it
-// can turn sandbox paths into ours, and, with a transcript key, which of
+// can turn sandbox paths into ours, and, with cloud sync, which of
 // this project's sessions we have.
 func transcriptHello(cfg config.ClientConfig, agent, cwd string) *proto.TranscriptHello {
 	home, err := os.UserHomeDir()
@@ -21,8 +21,8 @@ func transcriptHello(cfg config.ClientConfig, agent, cwd string) *proto.Transcri
 		return nil
 	}
 	th := &proto.TranscriptHello{Home: home, RewriteToolNames: cfg.Transcript.RewriteToolNames}
-	if cfg.Transcript.Key != "" && agent == "claude" {
-		th.Key = cfg.Transcript.Key
+	if cfg.Transcript.Sync && agent == "claude" {
+		th.Sync = true
 		th.Project = tools.ClaudeProjectKey(cwd)
 		th.Files = tools.LocalTranscripts(home, agent, cwd, manifestSessions)
 	}
@@ -37,9 +37,6 @@ func answerTranscriptNeeds(w *proto.TranscriptWelcome, mirror *tools.TranscriptM
 	send func(proto.TranscriptUploadPayload) error, notice func(string, ...any)) {
 	if w == nil {
 		return
-	}
-	if w.Status == proto.TranscriptsKeyStale {
-		notice("transcript key is out of date (password changed?): run `sub login` to sync transcripts again")
 	}
 	mirror.Gzip = w.Gzip
 	for _, need := range w.Need {

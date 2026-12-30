@@ -294,22 +294,48 @@ fn the_prompt_stays_on_top_and_new_messages_are_counted() {
 }
 
 #[test]
-fn ctrl_t_shows_the_checklist() {
+fn the_checklist_shows_while_the_agent_works_and_ctrl_t_hides_it() {
     let mut app = App::mock(json!({"turns": [{"match": "", "steps": [
         {"update": {"sessionUpdate": "plan", "entries": [
-            {"content": "write the tests", "priority": "high", "status": "in_progress"}]}},
-        {"text": "on it"}
+            {"content": "read the code", "priority": "high", "status": "completed"},
+            {"content": "write the tests", "priority": "high", "status": "in_progress"},
+            {"content": "fix it", "priority": "high", "status": "pending"}]}},
+        {"text": "on it"},
+        {"sleep_ms": 60000}
     ]}]}));
     app.send("plan");
-    app.see("on it");
+    app.see("1/3 steps · Working…");
+    app.see("└ ✓ read the code");
+    app.see("  ● write the tests");
+    app.see("  ○ fix it");
     app.keys(CTRL_T);
-    app.until("two checklists", |s| {
-        s.contents().matches("write the tests").count() == 2
-    });
+    app.gone("write the tests");
+    app.see("1/3 steps · Working…");
     app.keys(CTRL_T);
-    app.until("one checklist", |s| {
-        s.contents().matches("write the tests").count() == 1
-    });
+    app.see("● write the tests");
+    app.keys(ESC);
+    app.gone("Working…");
+    app.gone("write the tests");
+    // The last one can still be looked at.
+    app.keys(CTRL_T);
+    app.see("● write the tests");
+    app.keys(CTRL_T);
+    app.gone("write the tests");
+}
+
+#[test]
+fn the_checklist_goes_away_when_every_step_is_over() {
+    let plan = |status: &str| {
+        json!({"update": {"sessionUpdate": "plan", "entries": [
+            {"content": "write the tests", "priority": "high", "status": status}]}})
+    };
+    let mut app = App::mock(json!({"turns": [{"match": "", "steps": [
+        plan("in_progress"), {"sleep_ms": 1000}, plan("completed"), {"sleep_ms": 60000}
+    ]}]}));
+    app.send("plan");
+    app.see("└ ● write the tests");
+    app.see("1/1 steps · Working…");
+    app.gone("write the tests");
 }
 
 #[test]
@@ -411,7 +437,9 @@ fn long_pinned_checklist_keeps_the_active_step_in_view() {
     app.gone("Working");
     app.gone("step 2.");
     app.keys(CTRL_T);
-    app.see("step 2.");
+    app.see("● step 2.");
+    app.see("… 1 earlier");
+    app.see("more");
     app.see("2/18 done");
     app.keys(CTRL_T);
     app.gone("step 2.");

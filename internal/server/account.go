@@ -30,7 +30,7 @@ type AccountReader interface {
 // and the reader, or writes the error and returns ok=false.
 func (g *Gateway) accountRequest(w http.ResponseWriter, r *http.Request) (*controlplane.Principal, AccountReader, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	token := bearer(r)
 	principal, err := g.cp.Authenticate(r.Context(), token)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -42,6 +42,11 @@ func (g *Gateway) accountRequest(w http.ResponseWriter, r *http.Request) (*contr
 		return nil, nil, false
 	}
 	return principal, rd, true
+}
+
+// bearer is the key a request carries.
+func bearer(r *http.Request) string {
+	return strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -84,7 +89,7 @@ func (g *Gateway) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := proto.MeResponse{
-		User: name, Email: email, Admin: p.Admin,
+		User: name, Email: email, Admin: p.Admin, Sync: p.Sync,
 		DailyBudgetUSD: p.DailyBudget, SpentTodayUSD: spent, DayStart: day.Unix(),
 		Agents: []proto.AgentStatus{},
 	}

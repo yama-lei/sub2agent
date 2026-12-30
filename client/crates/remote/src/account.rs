@@ -1,33 +1,28 @@
-//! The account calls of the command line, as the Go client makes them: the
-//! transcript key for the portal password (`sub login`), who an API key
-//! belongs to, and the terminal sign-in of `sub acp --login`. Asking the
-//! person is the caller's: prompts come in as functions.
+//! The account calls of the command line: who an API key belongs to, and
+//! `sub login`, the sign-in with the portal's login string. Asking the
+//! person is the caller's: the prompt comes in as a function.
 
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use reqwest::{Method, StatusCode, redirect};
-use serde::Deserialize;
 use sub_wire::Secret;
 use sub_wire::config;
+use sub_wire::login::Login;
 use sub_wire::proto::MeResponse;
-use tokio::time::Instant;
 use url::{Host, Url};
 
 use crate::address::session_url;
 use crate::error::plain;
 
 const SESSION_PATH: &str = "/v1/session";
-const TRANSCRIPT_KEY_PATH: &str = "/v1/transcript-key";
 const ME_PATH: &str = "/v1/me";
 
-pub(crate) const NO_TOKEN: &str = "no API token: run `sub init` first";
+pub(crate) const NO_TOKEN: &str = "no API token: run `sub login` first";
 
 /// The https address of `path` beside the session endpoint, for requests
-/// that carry the password or the transcript key: plain http only to this
+/// that carry a key nobody verified yet: plain http only to this
 /// machine.
 pub fn secret_url(server: &str, path: &str) -> Result<Url, String> {
     let mut url = session_url(server).map_err(|e| e.to_string())?;
@@ -146,60 +141,6 @@ fn connect_error(error: reqwest::Error) -> String {
     format!("no connection to the server: {text}")
 }
 
-/// Asks the server for the transcript key the portal password derives. The
-/// key, not the password, is what `sub login` saves.
-pub async fn fetch_transcript_key(
-    server: &str,
-    token: &Secret,
-    password: &Secret,
-) -> Result<Secret, String> {
-    if token.is_empty() {
-        return Err(NO_TOKEN.into());
-    }
-    let url = secret_url(server, TRANSCRIPT_KEY_PATH)?;
-    let body = serde_json::to_vec(&serde_json::json!({ "password": password.expose() }))
-        .map_err(|e| e.to_string())?;
-    let answer = call(
-        Method::POST,
-        url,
-        token,
-        Some(body),
-        Duration::from_secs(60),
-        64 << 10,
-    )
-    .await?;
-    match answer.status {
-        StatusCode::OK => {}
-        StatusCode::UNAUTHORIZED => return Err("the server refused the API token".into()),
-        StatusCode::FORBIDDEN => {
-            return Err(format!(
-                "the server refused the password: {}",
-                answer.text()
-            ));
-        }
-        StatusCode::NOT_FOUND => return Err("this server does not keep transcripts".into()),
-        _ => {
-            return Err(format!(
-                "transcript key: {}: {}",
-                answer.status_line(),
-                answer.text()
-            ));
-        }
-    }
-    #[derive(Deserialize)]
-    struct Key {
-        #[serde(default)]
-        key: Secret,
-    }
-    // The parser's message could quote the key.
-    let key: Key = sub_wire::json::from_slice(&answer.body)
-        .map_err(|_| "transcript key: the server's answer is not JSON".to_string())?;
-    match STANDARD.decode(key.key.expose()) {
-        Ok(bytes) if bytes.len() == 32 => Ok(key.key),
-        _ => Err("transcript key: the server sent no valid key".into()),
-    }
-}
-
 /// Why the account could not be read.
 #[derive(Debug, PartialEq)]
 pub enum AccountError {
@@ -253,13 +194,6 @@ pub async fn fetch_me(server: &str, token: &Secret) -> Result<MeResponse, Accoun
     }
 }
 
-/// How `acp_login` asks: one answer per prompt; `read_secret` does not
-/// echo on a terminal.
-pub struct Prompts<'a> {
-    pub read: &'a mut dyn FnMut(&str) -> io::Result<String>,
-    pub read_secret: &'a mut dyn FnMut(&str) -> io::Result<String>,
-}
-
 fn config_name(path: &Path) -> String {
     if path.as_os_str().is_empty() {
         return "your config file".into();
@@ -267,45 +201,25 @@ fn config_name(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// `sub acp --login`, the terminal sign-in an ACP client runs: asks for the
-/// server and API key, verifies the key with the server, and only then
-/// writes them. A cancelled or refused sign-in leaves the config as it was.
-/// A switch of server or user drops the transcript key, which belongs to
-/// the old identity.
-pub async fn acp_login(
+/// `sub login`: asks for the login string of the portal, verifies its key
+/// with its server, and only then writes both. A cancelled or refused
+/// sign-in leaves the config as it was. `read_secret` does not echo on a
+/// terminal.
+pub async fn login(
     config_path: &Path,
     out: &mut dyn Write,
-    prompts: Prompts<'_>,
+    read_secret: &mut dyn FnMut(&str) -> io::Result<String>,
 ) -> Result<(), String> {
     let old = config::read_client_file(config_path).map_err(|e| e.to_string())?;
-    let mut prompt = "sub2agent server".to_string();
-    if !old.server.is_empty() {
-        prompt += &format!(" [{}]", old.server);
-    }
-    let server = (prompts.read)(&(prompt + ": ")).map_err(|e| format!("sign-in cancelled: {e}"))?;
-    let mut server = server.trim().to_string();
-    if server.is_empty() {
-        server = old.server.clone();
-    }
-    secret_url(&server, ME_PATH)?;
-    let token = (prompts.read_secret)("API key (sub_k_...): ")
+    let pasted = read_secret("Login string from the portal (sublogin_...): ")
         .map_err(|e| format!("sign-in cancelled: {e}"))?;
-    let token = Secret::new(token.trim());
-    if token.is_empty() {
-        return Err("sign-in cancelled: no API key entered".into());
+    if pasted.trim().is_empty() {
+        return Err("sign-in cancelled: no login string entered".into());
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let verify = |server: String, token: Secret| async move {
-        let me = tokio::time::timeout_at(deadline, async { fetch_me(&server, &token).await });
-        match me.await {
-            Ok(me) => me.map(|me| me.user),
-            Err(_) => Err(AccountError::Failed(
-                "the server did not answer in time".into(),
-            )),
-        }
-    };
-    let user = match verify(server.clone(), token.clone()).await {
-        Ok(user) => user,
+    let Login { server, key } = Login::parse(&pasted).map_err(|e| e.to_string())?;
+    secret_url(&server, ME_PATH)?;
+    let me = match fetch_me(&server, &key).await {
+        Ok(me) => me,
         Err(AccountError::NoAccountData) => {
             return Err(format!(
                 "{server} cannot verify API keys. Check the server address and version. Nothing was saved."
@@ -313,87 +227,76 @@ pub async fn acp_login(
         }
         Err(e) => return Err(format!("the key was not accepted, nothing was saved: {e}")),
     };
-    let mut old_user = String::new();
-    if !old.token.is_empty() && old.server == server {
-        old_user = verify(old.server.clone(), old.token.clone())
-            .await
-            .unwrap_or_default();
-    }
-    let same_identity = old.server == server && !old_user.is_empty() && old_user == user;
+    // Verification may take seconds. Keep edits to other settings, but
+    // never undo another sign-in.
     let mut current = config::read_client_file(config_path).map_err(|e| e.to_string())?;
     if current.server != old.server || current.token != old.token {
-        return Err("The sign-in changed during verification. Retry to switch accounts.".into());
+        return Err("the sign-in changed during verification: retry to switch accounts".into());
     }
     current.server = server.clone();
-    current.token = token;
-    if !same_identity {
-        current.transcript.key = Secret::default();
-    }
+    current.token = key;
+    current.transcript.sync = me.sync;
     config::write_client(config_path, &current).map_err(|e| e.to_string())?;
-    let mut said = writeln!(
+    let sync = if me.sync {
+        "on: the server keeps this machine's sessions, encrypted"
+    } else {
+        "off (turn it on in /settings)"
+    };
+    writeln!(
         out,
-        "Signed in to {server} as {}. Saved to {}.",
-        plain(&user),
+        "Signed in to {server} as {}. Saved to {}.\nCloud sync is {sync}.",
+        plain(&me.user),
         config_name(config_path)
-    );
-    if !same_identity && !old.transcript.key.is_empty() {
-        said = said.and(writeln!(
-            out,
-            "The transcript key belonged to the previous sign-in and was removed: \
-             run `sub login` to sync sessions again."
-        ));
-    }
-    said.map_err(|e| e.to_string())
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Go: TestLoginRefusesPlaintextRemoteServer. `sub login` sends the
-    /// portal password: never over plain ws:// to another host.
+    /// `sub login` sends a key: never over plain ws:// to another host.
     #[test]
     fn login_refuses_plaintext_remote_server() {
         for (server, want) in [
-            (
-                "wss://gw.example.com",
-                "https://gw.example.com/v1/transcript-key",
-            ),
+            ("wss://gw.example.com", "https://gw.example.com/v1/me"),
             (
                 "wss://gw.example.com/prefix/v1/session",
-                "https://gw.example.com/prefix/v1/transcript-key",
+                "https://gw.example.com/prefix/v1/me",
             ),
-            (
-                "ws://127.0.0.1:8080",
-                "http://127.0.0.1:8080/v1/transcript-key",
-            ),
+            ("ws://127.0.0.1:8080", "http://127.0.0.1:8080/v1/me"),
             (
                 "ws://localhost:8080/v1/session",
-                "http://localhost:8080/v1/transcript-key",
+                "http://localhost:8080/v1/me",
             ),
             ("ws://gw.example.com", ""),
             ("ws://10.0.0.2:8080", ""),
             ("http://localhost.evil.com", ""),
         ] {
-            let got = secret_url(server, TRANSCRIPT_KEY_PATH);
+            let got = secret_url(server, ME_PATH);
             match (want, got) {
                 ("", Err(e)) => assert!(e.contains("not TLS"), "{server}: {e}"),
-                ("", Ok(url)) => panic!("{server}: sent the password to {url}"),
+                ("", Ok(url)) => panic!("{server}: sent the key to {url}"),
                 (want, got) => assert_eq!(got.unwrap().as_str(), want, "{server}"),
             }
         }
     }
 
     #[tokio::test]
-    async fn terminal_login_does_not_request_a_secret_for_an_insecure_remote_host() {
+    async fn login_does_not_send_the_key_to_an_insecure_remote_host() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let prompts = Prompts {
-            read: &mut |_| Ok("http://example.invalid".into()),
-            read_secret: &mut |_| panic!("requested a token for a plaintext remote address"),
+        let login = Login {
+            server: "http://example.invalid".into(),
+            key: Secret::new("sub_k_secret"),
         };
-        let result = acp_login(&path, &mut Vec::new(), prompts).await;
-        assert!(result.unwrap_err().contains("not TLS"));
+        let text = login.to_text().unwrap();
+        let mut read = |_: &str| Ok(text.expose().to_string());
+        let error = super::login(&path, &mut Vec::new(), &mut read)
+            .await
+            .unwrap_err();
+        assert!(error.contains("not TLS"), "{error}");
+        assert!(!error.contains("sub_k_secret"), "{error}");
         assert!(!path.exists());
     }
 

@@ -21,6 +21,9 @@ struct Preview {
     action: Action,
     painted: bool,
     confirmed: bool,
+    /// What Tab shows instead, and its name.
+    other: Option<(&'static str, Action)>,
+    switched: bool,
 }
 
 impl Reader {
@@ -43,8 +46,24 @@ impl Reader {
             action,
             painted: false,
             confirmed: false,
+            other: None,
+            switched: false,
         });
         self
+    }
+
+    /// Another preview, which Tab asks for.
+    pub fn or(mut self, name: &'static str, action: Action) -> Self {
+        if let Some(preview) = &mut self.preview {
+            preview.other = Some((name, action));
+        }
+        self
+    }
+
+    pub fn switch(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            preview.switched = preview.other.is_some();
+        }
     }
 
     pub fn confirm(&mut self) {
@@ -54,6 +73,11 @@ impl Reader {
     }
 
     pub fn take(&mut self) -> Option<Action> {
+        if let Some(preview) = &mut self.preview
+            && std::mem::take(&mut preview.switched)
+        {
+            return preview.other.take().map(|(_, action)| action);
+        }
         self.preview
             .take_if(|preview| preview.confirmed)
             .map(|preview| preview.action)
@@ -70,12 +94,14 @@ impl Reader {
             let keys = " Ctrl+Y confirm · Esc cancel";
             preview.painted = title.width().max(keys.chars().count()) <= usize::from(width);
             if preview.painted {
+                let other = preview.other.as_ref();
+                let other = other.map_or(String::new(), |(name, _)| format!(" · Tab {name}"));
                 vec![
                     Line::styled(
                         " Review for private text. Notes go with your next message.",
                         theme::WARN,
                     ),
-                    Line::styled(format!("{keys} · ↑↓ scroll"), theme::BOLD),
+                    Line::styled(format!("{keys}{other} · ↑↓ scroll"), theme::BOLD),
                 ]
             } else {
                 vec![

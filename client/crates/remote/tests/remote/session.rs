@@ -334,7 +334,7 @@ async fn empty_config_explains_setup_instead_of_dialing() {
     config.token = Secret::new(" ");
     let error = connect(&config, server.options("fakeagent")).await;
     let error = error.err().unwrap().to_string();
-    for want in ["not set up yet", "client.toml", "sub init --server"] {
+    for want in ["not set up yet", "client.toml", "sub login"] {
         assert!(error.contains(want), "{error}");
     }
     assert_eq!(relay.connections.load(Ordering::SeqCst), 0);

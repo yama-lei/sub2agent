@@ -19,8 +19,8 @@ use crate::session::Options;
 const LISTED_SESSIONS: usize = 500;
 
 /// How this machine names things, so the server can turn sandbox paths into
-/// ours, and, with a transcript key, which of the project's sessions are
-/// here; without one, only the session being resumed. Reads the transcript
+/// ours, and, with cloud sync on, which of the project's sessions are
+/// here; without it, only the session being resumed. Reads the transcript
 /// folder: blocks.
 pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<TranscriptHello> {
     let home = options.home.as_deref()?;
@@ -29,9 +29,9 @@ pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<Transcri
         rewrite_tool_names: config.transcript.rewrite_tool_names,
         ..TranscriptHello::default()
     };
-    let synced = !config.transcript.key.is_empty();
+    let synced = config.transcript.sync;
     if (synced || !options.resume_id.is_empty()) && keeps_files(&options.agent) {
-        hello.key = config.transcript.key.clone();
+        hello.sync = synced;
         hello.resume_local = true;
         hello.project = project_key(&options.agent, &options.cwd);
         let limit = if synced { LISTED_SESSIONS } else { usize::MAX };
@@ -59,6 +59,8 @@ pub(crate) struct Mirror {
     /// None without a home folder: there is no place for transcripts.
     files: Option<Arc<TranscriptMirror>>,
     write: bool,
+    /// The hello asked for the archive.
+    sync: bool,
     workspace: Option<(PathBuf, String)>,
 }
 
@@ -72,6 +74,7 @@ impl Mirror {
         Mirror {
             files,
             write: config.transcript.mirror_local,
+            sync: config.transcript.sync && keeps_files(&options.agent),
             workspace: (options.agent != "claude")
                 .then(|| (options.cwd.clone(), options.agent.clone())),
         }
@@ -102,9 +105,9 @@ impl Mirror {
     /// asks again. Returns what the user should know.
     pub async fn answer(&self, welcome: TranscriptWelcome, link: &Arc<Link>) -> Option<String> {
         // The session being resumed goes up all the same.
-        let stale = (welcome.status == TranscriptStatus::KeyStale).then(|| {
-            "transcript key is out of date (password changed?): \
-             run `sub login` to sync transcripts again"
+        let off = (self.sync && welcome.status != TranscriptStatus::On).then(|| {
+            "cloud sync is off for this login on the server: \
+             turn it on again under cloud sync in /settings"
                 .to_string()
         });
         let files = self.files.clone()?;
@@ -123,7 +126,7 @@ impl Mirror {
         if !welcome.later.is_empty() {
             tokio::spawn(upload(files, welcome.later, link.clone()));
         }
-        stale
+        off
     }
 }
 

@@ -71,9 +71,9 @@ type ProjectConfig struct {
 type TranscriptConfig struct {
 	MirrorLocal      bool `toml:"mirror_local"`
 	RewriteToolNames bool `toml:"rewrite_tool_names"`
-	// Key is the transcript key `sub login` derives from the portal
-	// password (base64); empty: no cloud sync (dev-docs/spec.md §7.2).
-	Key string `toml:"key,omitempty"`
+	// Sync: the login key opens the user's cloud archive, so sessions sync
+	// with it (dev-docs/spec.md §7.2).
+	Sync bool `toml:"sync"`
 }
 
 // ServerTranscriptConfig tunes transcript cloud sync (dev-docs/spec.md §7).
