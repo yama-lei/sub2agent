@@ -43,7 +43,7 @@ func TestRealClaudeReportsTheAccountsMachine(t *testing.T) {
 	if err := SeedAccountHome(home, v.Path(work), "", "claude", nil, nil, testDevice); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PrepareShadow(work, v.Path(work), "/home/alice/my-app", "claude", "/bin/true", filepath.Join(root, "clip"), nil); err != nil {
+	if _, err := PrepareShadow(work, v.Path(work), "/home/alice/my-app", "claude", "/bin/true", filepath.Join(root, "clip"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	spec, err := (&drivers.ClaudeDriver{Binary: claudeBin}).Prepare(drivers.PrepareInput{

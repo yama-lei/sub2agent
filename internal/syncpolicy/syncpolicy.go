@@ -57,9 +57,9 @@ func SkillRoots() []string {
 	return out
 }
 
-// cleanRel returns rel as a clean slash path that stays inside its root, or
+// CleanRel returns rel as a clean slash path that stays inside its root, or
 // false for absolute paths, traversal, backslashes, NUL or empty segments.
-func cleanRel(rel string) (string, bool) {
+func CleanRel(rel string) (string, bool) {
 	if rel == "" || len(rel) > 512 || strings.ContainsAny(rel, "\\\x00") || !utf8.ValidString(rel) {
 		return "", false
 	}
@@ -86,7 +86,7 @@ func cleanRel(rel string) (string, bool) {
 // ExtraFileAllowed reports whether a synced workflow file may be written to
 // rel inside the shadow, returning the cleaned path.
 func ExtraFileAllowed(rel string) (string, bool) {
-	c, ok := cleanRel(rel)
+	c, ok := CleanRel(rel)
 	if !ok || strings.Count(c, "/") > 8 {
 		return "", false
 	}
@@ -101,7 +101,7 @@ func ExtraFileAllowed(rel string) (string, bool) {
 // SkillDirAllowed reports whether dir names one skill directly under a known
 // skill root (e.g. ".claude/skills/review"), returning the cleaned path.
 func SkillDirAllowed(dir string) (string, bool) {
-	c, ok := cleanRel(dir)
+	c, ok := CleanRel(dir)
 	if !ok {
 		return "", false
 	}

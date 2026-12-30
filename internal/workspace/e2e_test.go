@@ -37,6 +37,10 @@ const fakeAgent = `#!/usr/bin/env python3
 import json, os, re, subprocess, sys
 def hist(cwd):
     return os.environ["CLAUDE_CONFIG_DIR"] + "/projects/" + re.sub(r"[^A-Za-z0-9]", "-", cwd)
+def yolo():
+    try: own = json.load(open(os.environ["CLAUDE_CONFIG_DIR"] + "/settings.json"))
+    except FileNotFoundError: return False
+    return own.get("permissions", {}).get("defaultMode") == "bypassPermissions"
 def send(o):
     sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def recv():
@@ -66,10 +70,12 @@ while True:
     elif meth == "session/prompt":
         sid = m["params"]["sessionId"]
         text = m["params"]["prompt"][0]["text"]
-        send({"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":{"sessionId":sid,
-          "toolCall":{"toolCallId":"t1","title":"Run the script","kind":"execute","status":"pending"},
-          "options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Deny","kind":"reject_once"}]}})
-        ans = recv()
+        ans = {"result":{"outcome":{"optionId":"yes"}}}
+        if not yolo():
+            send({"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":{"sessionId":sid,
+              "toolCall":{"toolCallId":"t1","title":"Run the script","kind":"execute","status":"pending"},
+              "options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Deny","kind":"reject_once"}]}})
+            ans = recv()
         if ans.get("result",{}).get("outcome",{}).get("optionId") != "yes":
             say(sid, "DENIED")
         else:

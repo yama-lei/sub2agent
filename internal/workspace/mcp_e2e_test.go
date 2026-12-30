@@ -185,4 +185,21 @@ func (p *portal) externalAgent(ctx context.Context, tmp, listen, client, wsID st
 	}
 	call("stop_turn", map[string]any{"session_id": made.ID}, nil)
 	p.must("DELETE", "/api/workspaces/"+made.ID, nil, nil)
+
+	// The user's YOLO setting is for the user's own sessions. The consent page
+	// says that one an external agent starts always asks.
+	p.must("PUT", "/api/home/file", map[string]string{"path": ".claude/settings.json",
+		"content": `{"permissions": {"defaultMode": "bypassPermissions"}}`}, nil)
+	p.must("POST", "/api/workspaces", map[string]any{"agent": "claude", "prompt": "echo own"}, &made)
+	if r = follow(made.ID, 0); len(r.Questions) != 0 {
+		t.Errorf("the user's own session asked in YOLO: %+v", r)
+	}
+	p.must("DELETE", "/api/workspaces/"+made.ID, nil, nil)
+	call("start_session", map[string]any{"agent": "claude", "prompt": "echo hi"}, &made)
+	if r = follow(made.ID, 0); len(r.Questions) != 1 {
+		t.Errorf("an external agent's session did not ask because of the user's YOLO: %+v", r)
+	}
+	call("stop_turn", map[string]any{"session_id": made.ID}, nil)
+	p.must("DELETE", "/api/workspaces/"+made.ID, nil, nil)
+	p.must("DELETE", "/api/home/file?path=.claude/settings.json", nil, nil)
 }

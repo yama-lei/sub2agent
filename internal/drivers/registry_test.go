@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -216,7 +217,7 @@ func TestClaudeDriverSettingsCannotEnableHooks(t *testing.T) {
 		"autoMemoryEnabled":          false,
 	}
 	for k, v := range want {
-		if got[k] != v {
+		if !reflect.DeepEqual(got[k], v) {
 			t.Errorf("--settings %s = %v, want %v", k, got[k], v)
 		}
 	}
@@ -464,5 +465,87 @@ func TestAgyACPLockdownLandsInTheAccountHome(t *testing.T) {
 	}
 	if _, err := d.Prepare(in); err == nil {
 		t.Error("unreadable settings were accepted")
+	}
+}
+
+func TestUserSettingsReachClaude(t *testing.T) {
+	for _, mode := range []proto.Mode{proto.ModePTY, proto.ModeACP} {
+		root := t.TempDir()
+		bin := filepath.Join(root, "claude")
+		if err := os.MkdirAll(filepath.Join(root, "shadow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := (&ClaudeDriver{Binary: bin}).Prepare(PrepareInput{
+			Mode: mode, ShadowDir: filepath.Join(root, "shadow"), AccountHome: filepath.Join(root, "home"), MCPCommand: []string{"shim"},
+			UserSettings: map[string]any{"autoCompactEnabled": false, "effortLevel": "low", "disableAllHooks": false},
+			SafeSettings: map[string]any{"effortLevel": "high"}, PermissionMode: "plan",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var settings map[string]any
+		raw, _ := os.ReadFile(filepath.Join(root, "home", ".claude", "sub2agent-settings.json"))
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			t.Fatal(err)
+		}
+		if settings["autoCompactEnabled"] != false || settings["effortLevel"] != "high" || settings["disableAllHooks"] != true {
+			t.Errorf("settings = %s", raw)
+		}
+		own, _ := os.ReadFile(filepath.Join(root, "home", ".claude", "settings.json"))
+		if !strings.Contains(string(own), "plan") {
+			t.Errorf("the ACP adapter reads no plan mode: %q", own)
+		}
+		if launch, _ := json.Marshal(spec); strings.Contains(string(launch), "mcp__remote__Edit") {
+			t.Errorf("allowed tools: %s", launch)
+		}
+	}
+}
+
+// The harness starts as it comes unless the user chose a mode, and no mode
+// opens what is closed on the server.
+func TestStartingModeReachesTheHarness(t *testing.T) {
+	const locked = "Bash,PowerShell,Read,Edit,Write"
+	for _, tc := range []struct {
+		drv      Driver
+		mode     string
+		has, not []string
+	}{
+		{&ClaudeDriver{Binary: "claude"}, "", []string{locked}, []string{"--permission-mode", "--dangerously", "defaultMode"}},
+		{&ClaudeDriver{Binary: "claude"}, "plan", []string{locked, "--permission-mode plan", `{"permissions":{"defaultMode":"plan"}}`}, []string{"--dangerously", "skipDangerous"}},
+		{&ClaudeDriver{Binary: "claude"}, "yolo", []string{locked, "--dangerously-skip-permissions", `"defaultMode":"bypassPermissions"`, `"skipDangerousModePermissionPrompt":true`}, []string{"--permission-mode"}},
+		{&CodexDriver{Binary: "codex"}, "", []string{`approval_mode="writes"`, "--sandbox read-only", codexApprovalPolicy}, []string{`"approve"`}},
+		{&CodexDriver{Binary: "codex"}, "yolo", []string{`approval_mode="approve"`, "--sandbox read-only", codexApprovalPolicy}, []string{`"writes"`, "--yolo"}},
+		{&AgyDriver{Binary: "agy"}, "", []string{"command(*)", "mcp(remote/read_file)"}, []string{"always-proceed"}},
+		{&AgyDriver{Binary: "agy"}, "yolo", []string{"command(*)", "read_file(*)", "write_file(*)", `"toolPermission": "always-proceed"`, `"artifactReviewPolicy": "always-proceed"`}, nil},
+	} {
+		root := t.TempDir()
+		shadow, home := filepath.Join(root, "shadow"), filepath.Join(root, "home")
+		if err := os.MkdirAll(shadow, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		spec, err := tc.drv.Prepare(PrepareInput{Mode: proto.ModePTY, ShadowDir: shadow, AccountHome: home, MCPCommand: []string{"shim"}, PermissionMode: tc.mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(spec.Args, " ")
+		for _, f := range []string{".claude/settings.json", ".claude/sub2agent-settings.json"} {
+			b, _ := os.ReadFile(filepath.Join(home, f))
+			got += "\n" + string(b)
+		}
+		b, _ := os.ReadFile(filepath.Join(shadow, ".agents/sub2agent-settings.json"))
+		got += "\n" + string(b)
+		for _, w := range tc.has {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s %q: no %s in\n%s", tc.drv.Name(), tc.mode, w, got)
+			}
+		}
+		for _, w := range tc.not {
+			if strings.Contains(got, w) {
+				t.Errorf("%s %q: %s in\n%s", tc.drv.Name(), tc.mode, w, got)
+			}
+		}
 	}
 }

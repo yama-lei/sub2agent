@@ -36,7 +36,7 @@ func claudeImport(s string) (string, bool) {
 func prepare(t *testing.T, cwd string, b *proto.SyncBundlePayload) string {
 	t.Helper()
 	shadow := filepath.Join(t.TempDir(), "workspace")
-	if _, err := PrepareShadow(shadow, shadow, cwd, "claude", "", "", b); err != nil {
+	if _, err := PrepareShadow(shadow, shadow, cwd, "claude", "", "", b, nil); err != nil {
 		t.Fatalf("PrepareShadow: %v", err)
 	}
 	return shadow
@@ -142,7 +142,7 @@ func TestShadowWriteDoesNotFollowSymlinks(t *testing.T) {
 			}
 			_, err := PrepareShadow(shadow, shadow, "/home/tenant/project", "claude", "", "", &proto.SyncBundlePayload{
 				ExtraFiles: []proto.SyncFile{{RelPath: tc.rel, Content: "PLANTED"}},
-			})
+			}, nil)
 			if err == nil {
 				t.Error("PrepareShadow wrote through a symlink without an error")
 			}
@@ -367,7 +367,7 @@ func TestSkillsAreListedForPiAndOmp(t *testing.T) {
 	}}
 	for _, agent := range []string{"pi", "omp", "claude", "codex"} {
 		shadow := t.TempDir()
-		if _, err := PrepareShadow(shadow, shadow, "/work/p", agent, "", "", bundle); err != nil {
+		if _, err := PrepareShadow(shadow, shadow, "/work/p", agent, "", "", bundle, nil); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(filepath.Join(shadow, "AGENTS.md"))

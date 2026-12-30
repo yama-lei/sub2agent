@@ -33,6 +33,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/password"
 	"github.com/yama-lei/sub2agent/internal/signin"
+	"github.com/yama-lei/sub2agent/internal/userhome"
 )
 
 // Store is what the portal keeps its accounts and users in;
@@ -101,6 +102,8 @@ type Server struct {
 	// the portal; MCPOff says why it is nil.
 	MCP    MCP
 	MCPOff string
+	// Homes holds the users' own agent settings; nil turns them off.
+	Homes *userhome.Store
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -135,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET "+prefix+"/me", s.guard(anyone, s.me))
 		mux.HandleFunc("POST "+prefix+"/account/password", s.guard(anyone, s.changePassword))
 		mux.HandleFunc("POST "+prefix+"/account/email", s.authed(s.changeEmail))
+		s.homeRoutes(mux, prefix)
 		mux.HandleFunc("GET "+prefix+"/keys", s.authed(s.keys))
 		mux.HandleFunc("POST "+prefix+"/keys", s.authed(s.createKey))
 		mux.HandleFunc("POST "+prefix+"/keys/{id}/reveal", s.authed(s.revealKey))

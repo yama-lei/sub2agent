@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,12 +34,20 @@ const (
 // (dev-docs/spec.md §8.1).
 var RemoteReadOnlyTools = []string{"Read", "Glob", "Grep", "BashOutput", "read_file", "grep_files", "list_dir"}
 
+// unasked are the tools every harness runs without asking: those, and the one
+// the server itself answers (userhome.SkillTool), never the client.
+var unasked = append(slices.Clone(RemoteReadOnlyTools), "skill_file")
+
+// yolo is the PermissionMode that asks nothing. What the harness may do on
+// the server stays as closed as in any other mode.
+const yolo = "yolo"
+
 // claudeAllowedTools lets Claude Code run the read-only remote tools without
 // asking.
 func claudeAllowedTools() []string {
-	out := make([]string, len(RemoteReadOnlyTools))
-	for i, n := range RemoteReadOnlyTools {
-		out[i] = "mcp__remote__" + n
+	var out []string
+	for _, n := range unasked {
+		out = append(out, "mcp__remote__"+n)
 	}
 	return out
 }
@@ -102,18 +111,40 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		}
 	}
 	settings := map[string]any{}
+	for k, v := range in.UserSettings {
+		settings[k] = v
+	}
 	for k, v := range syncpolicy.FilterSafeSettings("claude", in.SafeSettings) {
 		settings[k] = v
 	}
 	for k, v := range claudeServerSettings {
 		settings[k] = v
 	}
-	sb, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return nil, err
-	}
 	cfgDir := filepath.Join(in.AccountHome, ".claude")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return nil, err
+	}
+	mode := in.PermissionMode
+	if mode == yolo {
+		mode = "bypassPermissions"
+	}
+	if mode != "" {
+		// claude-agent-acp takes the starting mode from settings files only,
+		// and the terminal reads there that its warning was accepted.
+		own := map[string]any{"permissions": map[string]any{"defaultMode": mode}}
+		if in.PermissionMode == yolo {
+			own["skipDangerousModePermissionPrompt"] = true
+		}
+		b, err := json.Marshal(own)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"), b, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	sb, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
 		return nil, err
 	}
 	settingsPath := filepath.Join(cfgDir, "sub2agent-settings.json")
@@ -129,6 +160,13 @@ func (d *ClaudeDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		"--disallowedTools", claudeDisallowedTools,
 		"--allowedTools", strings.Join(claudeAllowedTools(), ","),
 		"--no-chrome",
+	}
+	switch mode {
+	case "":
+	case "bypassPermissions":
+		args = append(args, "--dangerously-skip-permissions")
+	default:
+		args = append(args, "--permission-mode", mode)
 	}
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
@@ -208,7 +246,7 @@ func (d *ClaudeDriver) prepareACP(in PrepareInput, claudeBin string, env map[str
 		"tools":                           strings.Split(claudeHarnessTools, ","),
 		"disallowedTools":                 strings.Split(claudeDisallowedTools, ","),
 		"allowedTools":                    claudeAllowedTools(),
-		"allowDangerouslySkipPermissions": false,
+		"allowDangerouslySkipPermissions": in.PermissionMode == yolo,
 		"settings":                        settings,
 		"settingSources":                  []string{"user", "project", "local"},
 		"strictMcpConfig":                 true,
@@ -269,12 +307,23 @@ func (d *CodexDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	for _, f := range codexDisabledFeatures {
 		args = append(args, "--disable", f)
 	}
+	// --yolo itself would also open codex's own sandbox on this server.
+	approval := "writes"
+	if in.PermissionMode == yolo {
+		approval = "approve"
+	}
 	args = append(args,
 		"-c", fmt.Sprintf("mcp_servers.remote.command=%s", inlineTOMLString(in.MCPCommand[0])),
 		"-c", fmt.Sprintf("mcp_servers.remote.args=%s", inlineTOMLArray(in.MCPCommand[1:])),
-		"-c", `mcp_servers.remote.default_tools_approval_mode="writes"`,
+		"-c", fmt.Sprintf("mcp_servers.remote.default_tools_approval_mode=%q", approval),
 	)
-	safe := syncpolicy.FilterSafeSettings("codex", in.SafeSettings)
+	safe := map[string]any{}
+	for k, v := range in.UserSettings {
+		safe[k] = v
+	}
+	for k, v := range syncpolicy.FilterSafeSettings("codex", in.SafeSettings) {
+		safe[k] = v
+	}
 	keys := make([]string, 0, len(safe))
 	for k := range safe {
 		keys = append(keys, k)
@@ -345,6 +394,9 @@ func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	if err := os.WriteFile(filepath.Join(piDir, "mcp.json"), b, 0o600); err != nil {
 		return nil, err
 	}
+	if err := piSettings(filepath.Join(in.AccountHome, ".pi", "agent"), in.UserSettings); err != nil {
+		return nil, err
+	}
 	// --approve trusts the shadow's .pi/ for the MCP config written above; the
 	// client cannot sync anything under .pi/ (internal/syncpolicy), and
 	// only the explicitly named builtin MCP extension may load.
@@ -367,6 +419,53 @@ func (d *PiDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 		Env:     map[string]string{"HOME": in.AccountHome, "PI_CODING_AGENT_DIR": filepath.Join(in.AccountHome, ".pi", "agent")},
 		WorkDir: in.ShadowDir,
 	}, nil
+}
+
+// piSettings puts the user's settings over those the account's home has.
+func piSettings(agentDir string, user map[string]any) error {
+	if len(user) == 0 {
+		return nil
+	}
+	file := filepath.Join(agentDir, "settings.json")
+	cfg := map[string]any{}
+	raw, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return fmt.Errorf("pi settings: %w", err)
+		}
+		if cfg == nil { // the file says null
+			cfg = map[string]any{}
+		}
+	}
+	nestSettings(cfg, user)
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(file, b, 0o600)
+}
+
+// nestSettings sets dotted keys of at most two parts in cfg.
+func nestSettings(cfg, dotted map[string]any) {
+	for k, v := range dotted {
+		group, key, nested := strings.Cut(k, ".")
+		if !nested {
+			cfg[k] = v
+			continue
+		}
+		sub, ok := cfg[group].(map[string]any)
+		if !ok {
+			sub = map[string]any{}
+			cfg[group] = sub
+		}
+		sub[key] = v
+	}
 }
 
 // AgyDriver launches genuine agy, interactive or as its own ACP server
@@ -451,6 +550,12 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 			"deny":  []string{"command(*)", "read_file(*)", "write_file(*)"},
 			"allow": agyAllowedTools(),
 		},
+	}
+	if in.PermissionMode == yolo {
+		// Neither MCP and web requests nor a written plan wait for the user.
+		// The deny rules above and the guard hook still hold.
+		settingsCfg["toolPermission"] = "always-proceed"
+		settingsCfg["artifactReviewPolicy"] = "always-proceed"
 	}
 	bin := d.Binary
 	if bin == "" {
@@ -620,9 +725,9 @@ const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|e
 
 // agyAllowedTools lets agy run the read-only remote tools without asking.
 func agyAllowedTools() []string {
-	out := make([]string, len(RemoteReadOnlyTools))
-	for i, n := range RemoteReadOnlyTools {
-		out[i] = "mcp(remote/" + n + ")"
+	var out []string
+	for _, n := range unasked {
+		out = append(out, "mcp(remote/"+n+")")
 	}
 	return out
 }

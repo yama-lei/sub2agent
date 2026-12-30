@@ -96,7 +96,7 @@ func (m *Manager) openBox(ws Workspace, env Environment) (*box, error) {
 	}()
 
 	user := ws.UserID
-	gw := m.gateway.SessionHandler(ws.Agent, filepath.Join(dir, "history"), func(ctx context.Context) (*controlplane.Principal, error) {
+	gw := m.gateway.SessionHandler(ws.Agent, filepath.Join(dir, "history"), ws.Remote, func(ctx context.Context) (*controlplane.Principal, error) {
 		return m.store.PrincipalFor(ctx, user)
 	})
 	if b.gatewayURL, err = b.serve("gw.sock", gatewayAddr, gw); err != nil {

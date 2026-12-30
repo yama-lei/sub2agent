@@ -94,10 +94,11 @@ type Workspace struct {
 	Ready        bool     `json:"ready,omitempty"` // cloned and set up
 	AgentSession string   `json:"agent_session,omitempty"`
 	SeenFeedback []string `json:"seen_feedback,omitempty"` // PR activity already handled
+	Remote       bool     `json:"remote,omitempty"`        // an external agent started it: it always asks
 }
 
 func (w Workspace) view() Workspace {
-	w.UserID, w.Cloned, w.Ready, w.AgentSession, w.SeenFeedback = "", false, false, "", nil
+	w.UserID, w.Cloned, w.Ready, w.AgentSession, w.SeenFeedback, w.Remote = "", false, false, "", nil, false
 	return w
 }
 
@@ -435,7 +436,7 @@ func (m *Manager) Create(ctx context.Context, userID string, p NewParams) (Works
 	now := time.Now().Unix()
 	w := Workspace{ID: id, UserID: userID, Agent: p.Agent, Model: p.Model, EnvironmentID: p.EnvironmentID,
 		PermissionMode: p.PermissionMode, Status: StatusCreating, CreatedAt: now, UpdatedAt: now,
-		Repo: p.Repo, BaseBranch: p.BaseBranch, Title: title(p.Prompt)}
+		Repo: p.Repo, BaseBranch: p.BaseBranch, Title: title(p.Prompt), Remote: strings.HasPrefix(p.source, remoteSource)}
 	suffix, err := crypto.RandomHex(3)
 	if err != nil {
 		return none, err
