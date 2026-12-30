@@ -90,7 +90,11 @@ Permission to run in the background covers the current turn only. If messages ar
 
 When the current turn and queued work are finished, enter `/handoff` and choose the target agent. Check the target, where it runs and the handoff text, then press **Ctrl+Y** to confirm or **Esc** to cancel. After confirming, enter the next message in the new session, for example "Add a test based on the analysis above". The handoff text is sent with that message, and the original session is kept.
 
-A handoff contains excerpts of the conversation. Tool output, approvals and running processes do not move. The client filters common secrets, but check the preview for private content yourself. To return to an existing session, use **Alt+S** instead.
+The Local Host also writes the visible conversation in full to a private folder on your machine, together with up to 50 earlier conversations of the same project, and the handoff text names that folder. The new agent can look things up there with its own file tools. In the preview, **Tab** leaves the earlier conversations out. Folders are under `~/.local/state/sub2agent/handoff` (or `$XDG_STATE_HOME`), and a later handoff removes those older than 14 days. `deny_paths` applies to them. Cancelling a preview does not delete its folder.
+
+These files keep messages, code blocks included, and one line per tool call. Tool output, reasoning and lines that look like secrets are left out. Earlier conversations come from sessions open in the Local Host and from the local records of Claude Code, Codex, pi and omp. Closed Antigravity and opencode sessions, and sessions that exist only in the cloud, are not included.
+
+The handoff text itself contains excerpts of the conversation. Tool output, approvals and running processes do not move. The client filters common secrets, but check the preview for private content yourself. To return to an existing session, use **Alt+S** instead.
 
 ## Turn on session sync {#enabling-transcript-sync}
 

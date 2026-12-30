@@ -23,6 +23,7 @@ pub use auth::is_sensitive_env_var;
 pub use capabilities::AgentCaps;
 pub use capabilities::ClientOptions;
 pub use capabilities::HOST_BACKGROUND;
+pub use capabilities::HOST_HANDOFF;
 pub use capabilities::HOST_RENAME;
 pub use capabilities::HOST_SESSION;
 pub use capabilities::HOST_STOP;

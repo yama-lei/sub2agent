@@ -6,6 +6,8 @@
 //! the lock waits for a peer, since every peer has an outbox.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -20,11 +22,13 @@ use sub_wire::config::ClientConfig;
 
 use crate::agents::{Agent, PromptCaps};
 use crate::display::{self, Update};
+use crate::handoff;
 use crate::index::{Index, SessionRecord};
 use crate::jsonrpc::{
     AUTH_REQUIRED, CANCELLED, INTERNAL, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Msg,
     NOT_FOUND, Object, PARSE_ERROR, Raw, RpcError, decode, id_key, null, raw,
 };
+use crate::native::{self, Found, NativeHomes};
 use crate::outbox::Outbox;
 use crate::runtime::{Event, Link, Log};
 use crate::source::{Local, Source};
@@ -39,6 +43,7 @@ pub const EXT_SESSION: &str = "com.subagent/session";
 pub const EXT_BACKGROUND: &str = "com.subagent/background";
 pub const EXT_STOP: &str = "com.subagent/stop";
 pub const EXT_RENAME: &str = "com.subagent/rename";
+pub const EXT_HANDOFF: &str = "com.subagent/handoff";
 pub const EXT_PRINT: &str = "com.subagent/print";
 pub const METHOD_AGENT_LIST: &str = "_com.subagent/agents/list";
 pub const METHOD_STATUS: &str = "_com.subagent/session/status";
@@ -47,6 +52,8 @@ pub const METHOD_DETACH: &str = "_com.subagent/session/detach";
 pub const METHOD_BACKGROUND: &str = "_com.subagent/session/background";
 pub const METHOD_STOP: &str = "_com.subagent/session/stop";
 pub const METHOD_RENAME: &str = "_com.subagent/session/rename";
+/// Writes earlier conversations as text for the agent that takes over.
+pub const METHOD_HANDOFF: &str = "_com.subagent/session/handoff";
 /// Sent to clients with the session extension when a status changes.
 pub const METHOD_STATUS_CHANGED: &str = "_com.subagent/session/status_changed";
 pub const META_AGENT_ID: &str = "com.subagent/agentId";
@@ -57,6 +64,10 @@ pub const META_OPERATION_ID: &str = "com.subagent/operationId";
 pub const META_GENERATION: &str = "com.subagent/generation";
 /// Marks the echo of a client's own prompt.
 pub const META_TASK_ID: &str = "com.subagent/taskId";
+/// In a list: made by the agent's own program and never opened here.
+pub const META_NATIVE: &str = "com.subagent/native";
+/// In a list: another program may have it open.
+pub const META_OPEN_ELSEWHERE: &str = "com.subagent/openElsewhere";
 const META_PREFIX: &str = "com.subagent/";
 
 const LIST_PAGE: usize = 50;
@@ -106,6 +117,11 @@ pub struct Options {
     /// What may wait for one client before it is cut off; a session keeps
     /// a quarter of it for clients that join later. Tests shorten it.
     pub outbox_limit: usize,
+    /// Where to look for the conversations of the agents' own programs.
+    /// `None` lists none.
+    pub native: Option<NativeHomes>,
+    /// Where the history for a handoff is written. `None` offers none.
+    pub handoff: Option<PathBuf>,
 }
 
 impl Options {
@@ -119,6 +135,8 @@ impl Options {
             sources: vec![Arc::new(Local::new())],
             timers: Timers::default(),
             outbox_limit: crate::outbox::DEFAULT_LIMIT,
+            native: None,
+            handoff: None,
         }
     }
 }
@@ -145,6 +163,8 @@ struct State {
     sources: Vec<Arc<dyn Source>>,
     timers: Timers,
     outbox_limit: usize,
+    native: Option<NativeHomes>,
+    handoff: Option<PathBuf>,
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Session>,
     /// Running and stopping agents until each has been reaped.
@@ -161,6 +181,7 @@ struct OptIn {
     background: bool,
     stop: bool,
     rename: bool,
+    handoff: bool,
     print: bool,
 }
 
@@ -299,6 +320,13 @@ struct Ask {
     /// The id each client got.
     sent: BTreeMap<u64, Raw>,
     failed: Option<RpcError>,
+}
+
+/// One session in a list.
+struct Row {
+    rec: SessionRecord,
+    native: bool,
+    elsewhere: bool,
 }
 
 /// A recorded operation, so that a retry gets the outcome and never acts
@@ -531,6 +559,8 @@ impl Host {
                 sources: opts.sources,
                 timers: opts.timers,
                 outbox_limit: opts.outbox_limit,
+                native: opts.native,
+                handoff: opts.handoff,
                 conns: HashMap::new(),
                 live: HashMap::new(),
                 processes: BTreeSet::new(),
@@ -903,6 +933,7 @@ impl State {
             background: false,
             stop: false,
             rename: false,
+            handoff: false,
             print: false,
         };
         self.conns.get(&conn).map_or(&NONE, |c| &c.opt_in)
@@ -1061,8 +1092,8 @@ impl State {
                 self.fail(conn, id, RpcError::new(INVALID_PARAMS, why));
             }
             "session/new" => self.new_session(conn, id, &p),
-            "session/load" => self.load_session(conn, id, &p),
-            "session/list" => self.list(conn, id, &p),
+            "session/load" => self.load_session(conn, id, p),
+            "session/list" => self.list(conn, id, p),
             "session/close" => self.close(conn, id, &p),
             "session/prompt" => self.prompt(conn, id, &msg, &p),
             METHOD_AGENT_LIST if !opt_in.agents => self.fail(conn, id, needs(EXT_AGENTS)),
@@ -1081,6 +1112,10 @@ impl State {
                 self.fail(conn, id, needs(EXT_RENAME))
             }
             METHOD_RENAME => self.rename(conn, id, &msg, &p),
+            METHOD_HANDOFF if !opt_in.session || !opt_in.handoff || self.handoff.is_none() => {
+                self.fail(conn, id, needs(EXT_HANDOFF));
+            }
+            METHOD_HANDOFF => self.write_handoff(conn, id, &msg, &p),
             "session/set_mode" | "session/set_config_option" | "session/set_model" => {
                 self.forward(conn, id, &msg, &p);
             }
@@ -1128,6 +1163,7 @@ impl State {
             background: v1(EXT_BACKGROUND),
             stop: v1(EXT_STOP),
             rename: v1(EXT_RENAME),
+            handoff: v1(EXT_HANDOFF),
             print: v1(EXT_PRINT),
         };
         if declared["_meta"].get(EXT_PRINT).is_some() && !(opt_in.print && opt_in.session) {
@@ -1149,7 +1185,7 @@ impl State {
         // The Host cannot route the later URL completion to its origin.
         c.display.url = false;
         c.opt_in = opt_in;
-        let result = json!({
+        let mut result = json!({
             "protocolVersion": 1,
             "agentCapabilities": {
                 "loadSession": true,
@@ -1168,6 +1204,9 @@ impl State {
             "agentInfo": { "name": "sub2agent-host", "title": "sub2agent Local Host", "version": self.version },
             "authMethods": [],
         });
+        if self.handoff.is_some() {
+            result["agentCapabilities"]["_meta"][EXT_HANDOFF] = json!({ "version": 1 });
+        }
         self.reply(conn, id, raw(&result));
     }
 
@@ -1276,15 +1315,88 @@ impl State {
         self.start(conn, id, p, rec, agent, &source, false);
     }
 
-    fn load_session(&mut self, conn: u64, id: Raw, p: &Params) {
-        let Some(rec) = self.index.get(p.session()).cloned() else {
-            let why = format!("unknown session {}", p.session());
-            return self.fail(conn, id, RpcError::new(NOT_FOUND, why));
-        };
+    fn load_session(&mut self, conn: u64, id: Raw, p: Params) {
         let ws = match workspace(p.cwd.as_deref().unwrap_or_default()) {
             Ok(ws) => ws,
             Err(why) => return self.fail(conn, id, RpcError::new(INVALID_PARAMS, why)),
         };
+        if let Some(rec) = self.index.get(p.session()).cloned() {
+            return self.load_record(conn, id, &p, &ws, rec);
+        }
+        // Perhaps one of an agent's own program, as a list showed it.
+        self.scan(conn, ws.clone(), usize::MAX, move |s, found| {
+            let rec = s.index.get(p.session()).cloned().or_else(|| {
+                s.not_indexed(found)
+                    .map(|f| f.rec)
+                    .find(|rec| rec.id == p.session())
+            });
+            match rec {
+                Some(rec) => s.load_record(conn, id, &p, &ws, rec),
+                None => {
+                    let why = format!("unknown session {}", p.session());
+                    s.fail(conn, id, RpcError::new(NOT_FOUND, why));
+                }
+            }
+        });
+    }
+
+    /// Where the conversations of the agents in use are.
+    fn places(&self) -> Vec<native::Place> {
+        match (&self.native, self.config()) {
+            (Some(homes), Ok(cfg)) => {
+                let off = |id: &str| {
+                    let mut entries = cfg.local.agents.iter();
+                    entries.any(|a| a.disabled && id.strip_prefix("local:") == Some(&a.id))
+                };
+                let agents = self.agents_of(&cfg).into_iter();
+                agents
+                    .filter(|(a, _)| !off(&a.id))
+                    .filter_map(|(a, _)| homes.place(&a))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Looks for the conversations of the agents' own programs and goes on
+    /// with them. Reading the files takes a while, so other requests are
+    /// served meanwhile.
+    fn scan(
+        &mut self,
+        conn: u64,
+        ws: String,
+        limit: usize,
+        then: impl FnOnce(&mut State, Vec<Found>) + Send + 'static,
+    ) {
+        let places = self.places();
+        let Some(host) = self.me.upgrade().filter(|_| !places.is_empty()) else {
+            return then(self, Vec::new());
+        };
+        let work = move || {
+            // A file nobody foresaw must not leave the client waiting.
+            let found = std::panic::catch_unwind(|| native::scan(&places, &ws, limit));
+            host.with(|s| {
+                if s.conns.contains_key(&conn) {
+                    then(s, found.unwrap_or_default());
+                }
+            });
+        };
+        let thread = std::thread::Builder::new().name("host-native".into());
+        if let Err(e) = thread.spawn(work) {
+            self.logf(&format!("native sessions: {e}"));
+        }
+    }
+
+    /// Those of `found` that no session here stands for. One that came
+    /// from the cloud is that cloud session.
+    fn not_indexed(&self, found: Vec<Found>) -> impl Iterator<Item = Found> + use<> {
+        let rows = self.index.list(None);
+        let known: BTreeSet<String> = rows.iter().map(|r| r.native_id.clone()).collect();
+        let new = move |f: &Found| !known.contains(&f.rec.native_id);
+        found.into_iter().filter(new)
+    }
+
+    fn load_record(&mut self, conn: u64, id: Raw, p: &Params, ws: &str, rec: SessionRecord) {
         if ws != rec.workspace {
             let why = format!("session {} belongs to another workspace", rec.id);
             return self.fail(conn, id, RpcError::new(NOT_FOUND, why));
@@ -1432,7 +1544,7 @@ impl State {
         self.touch();
     }
 
-    fn list(&mut self, conn: u64, id: Raw, p: &Params) {
+    fn list(&mut self, conn: u64, id: Raw, p: Params) {
         let ws = match p.cwd.as_deref().filter(|c| !c.is_empty()) {
             None => None,
             Some(cwd) => match workspace(cwd) {
@@ -1440,9 +1552,29 @@ impl State {
                 Err(why) => return self.fail(conn, id, RpcError::new(INVALID_PARAMS, why)),
             },
         };
-        let mut rows = self.index.list(ws.as_deref());
+        match ws {
+            None => self.list_rows(conn, id, &p, None, Vec::new()),
+            Some(ws) => self.scan(conn, ws.clone(), native::LISTED, move |s, found| {
+                s.list_rows(conn, id, &p, Some(&ws), found);
+            }),
+        }
+    }
+
+    fn list_rows(&mut self, conn: u64, id: Raw, p: &Params, ws: Option<&str>, found: Vec<Found>) {
+        let mut rows: Vec<Row> = self
+            .index
+            .list(ws)
+            .into_iter()
+            .map(|rec| self.indexed_row(rec, &found))
+            .collect();
+        rows.extend(self.not_indexed(found).map(|f| Row {
+            rec: f.rec,
+            native: true,
+            elsewhere: f.open,
+        }));
         let scope = self.config().ok().as_ref().and_then(crate::cloud::scope);
-        rows.retain(|rec| self.visible(conn, rec, scope.as_deref()));
+        rows.retain(|row| self.visible(conn, &row.rec, scope.as_deref()));
+        rows.sort_by_key(|row| std::cmp::Reverse(row.rec.updated));
         let start = match p.cursor.as_deref().filter(|c| !c.is_empty()) {
             None => 0,
             Some(c) => match c.parse::<usize>() {
@@ -1453,7 +1585,8 @@ impl State {
         let end = (start + LIST_PAGE).min(rows.len());
         let infos: Vec<_> = rows[start..end]
             .iter()
-            .map(|r| {
+            .map(|row| {
+                let r = &row.rec;
                 let mut info = json!({
                     "sessionId": r.id,
                     "cwd": r.workspace,
@@ -1461,7 +1594,7 @@ impl State {
                     "_meta": { META_AGENT_ID: r.agent },
                 });
                 if self.opted(conn).session
-                    && let Some(Value::Object(mut status)) = self.status(&r.id, None)
+                    && let Value::Object(mut status) = self.status_of(r, None)
                 {
                     status.retain(|k, _| {
                         matches!(
@@ -1476,6 +1609,12 @@ impl State {
                     });
                     info["_meta"][META_STATUS] = Value::Object(status);
                 }
+                if row.native {
+                    info["_meta"][META_NATIVE] = true.into();
+                }
+                if row.elsewhere {
+                    info["_meta"][META_OPEN_ELSEWHERE] = true.into();
+                }
                 if !r.title.is_empty() {
                     info["title"] = r.title.clone().into();
                 }
@@ -1487,6 +1626,28 @@ impl State {
             result["nextCursor"] = end.to_string().into();
         }
         self.reply(conn, id, raw(&result));
+    }
+
+    /// An indexed session in a list, with what its own program did to it
+    /// since.
+    fn indexed_row(&self, rec: &SessionRecord, found: &[Found]) -> Row {
+        let mut row = Row {
+            rec: rec.clone(),
+            native: false,
+            elsewhere: false,
+        };
+        let same = |f: &&Found| f.rec.agent == rec.agent && f.rec.native_id == rec.native_id;
+        if !self.live.contains_key(&rec.id)
+            && let Some(f) = found.iter().find(same)
+        {
+            // The agent's last writes may come just after its turn ended.
+            let later = f.rec.updated > rec.updated + chrono::Duration::seconds(5);
+            row.elsewhere = f.open && (later || rec.harness == "claude");
+            if later {
+                row.rec.updated = f.rec.updated;
+            }
+        }
+        row
     }
 
     fn close(&mut self, conn: u64, id: Raw, p: &Params) {
@@ -1537,11 +1698,16 @@ impl State {
 
     /// A session's status as `conn` sees it; `None` for the shared part only.
     fn status(&self, sid: &str, conn: Option<u64>) -> Option<Value> {
-        let s = self.live.get(sid);
-        let rec = match s {
+        let rec = match self.live.get(sid) {
             Some(s) => &s.rec,
             None => self.index.get(sid)?,
         };
+        Some(self.status_of(rec, conn))
+    }
+
+    fn status_of(&self, rec: &SessionRecord, conn: Option<u64>) -> Value {
+        let s = self.live.get(&rec.id);
+        let rec = s.map_or(rec, |s| &s.rec);
         let mut status = json!({
             "sessionId": rec.id,
             "runtime": "unloaded",
@@ -1555,7 +1721,7 @@ impl State {
             status["lastOutcome"] = rec.outcome.clone().into();
         }
         let Some(s) = s else {
-            return Some(status);
+            return status;
         };
         status["generation"] = s.generation.clone().into();
         s.runtime(&mut status);
@@ -1581,7 +1747,7 @@ impl State {
                 .collect();
             status["pendingInteractions"] = mine.into();
         }
-        Some(status)
+        status
     }
 
     fn status_request(&mut self, conn: u64, id: Raw, p: &Params) {
@@ -1794,6 +1960,90 @@ impl State {
             })
         });
         self.send(conn, &Msg::answer(id, outcome));
+    }
+
+    /// Writes what was said here, and in the project's other conversations
+    /// unless the user left those out, for another agent to read.
+    fn write_handoff(&mut self, conn: u64, id: Raw, msg: &Msg, p: &Params) {
+        let job = self.check_generation(p).and_then(|sid| {
+            let params: Value = decode(msg.params.as_deref()).unwrap_or_default();
+            let Some(project) = params["project"].as_bool() else {
+                let why = "project must be true or false";
+                return Err(RpcError::new(INVALID_PARAMS, why));
+            };
+            self.handoff_job(conn, &sid, project)
+        });
+        let (job, host) = match (job, self.me.upgrade()) {
+            (Ok(job), Some(host)) => (job, host),
+            (Err(e), _) => return self.fail(conn, id, e),
+            (_, None) => return,
+        };
+        let work = move || {
+            let made = std::panic::catch_unwind(AssertUnwindSafe(|| handoff::write(job)))
+                .unwrap_or_else(|_| Err("a conversation could not be read".into()));
+            host.with(|s| match made {
+                _ if !s.conns.contains_key(&conn) => {}
+                Ok(made) => s.reply(conn, id, raw(&made)),
+                Err(why) => s.fail(conn, id, RpcError::new(INTERNAL, why)),
+            });
+        };
+        let thread = std::thread::Builder::new().name("host-handoff".into());
+        if let Err(e) = thread.spawn(work) {
+            self.logf(&format!("handoff: {e}"));
+        }
+    }
+
+    fn handoff_job(&self, conn: u64, sid: &str, project: bool) -> Result<handoff::Job, RpcError> {
+        let internal = |why: String| RpcError::new(INTERNAL, why);
+        let attached = self.live.get(sid).filter(|s| s.clients.contains(&conn));
+        let Some(session) = attached else {
+            return Err(RpcError::new(NOT_FOUND, "the session is not attached"));
+        };
+        let Some(dir) = self.handoff.clone() else {
+            return Err(internal("handoff is not set up".into()));
+        };
+        let cfg = self.config().map_err(internal)?;
+        let policy = sub_gate::Policy {
+            shell: sub_gate::Shell::Deny,
+            deny_paths: cfg.policy.deny_paths.clone(),
+            add_dirs: Vec::new(),
+        };
+        let workspace = session.rec.workspace.clone();
+        let home = self.native.as_ref().map(|homes| homes.home.as_path());
+        let gate = sub_gate::Gate::new(Path::new(&workspace), home, policy)
+            .map_err(|e| internal(e.to_string()))?;
+        let live = |s: &Session| handoff::Live {
+            rec: s.rec.clone(),
+            updates: s.journal.lines.iter().map(display::Update::line).collect(),
+            truncated: s.journal.truncated,
+        };
+        // Another sign-in's conversations stay with it.
+        let scope = crate::cloud::scope(&cfg);
+        let own = |rec: &SessionRecord| {
+            !rec.source.starts_with(crate::cloud::PREFIX) || scope.as_ref() == Some(&rec.source)
+        };
+        let others = project.then(|| {
+            let same = |s: &&Session| {
+                s.rec.id != sid && s.rec.workspace == workspace && !s.opening() && own(&s.rec)
+            };
+            self.live.values().filter(same).map(live).collect()
+        });
+        let (known, foreign): (Vec<_>, Vec<_>) = self
+            .index
+            .list(Some(&workspace))
+            .into_iter()
+            .cloned()
+            .partition(own);
+        Ok(handoff::Job {
+            dir,
+            gate,
+            current: live(session),
+            others,
+            places: self.places(),
+            known,
+            hidden: foreign.into_iter().map(|rec| rec.native_id).collect(),
+            workspace,
+        })
     }
 
     /// An explicit stop is bound to the task the user saw. It must not
@@ -2705,10 +2955,13 @@ impl State {
             if start.load {
                 s.rec.updated = Utc::now();
             }
-            if let Err(e) = self.index.put(s.rec.clone()) {
-                let why = format!("session index: {e}");
-                return self.start_failed(sid, start, RpcError::new(INTERNAL, why));
-            }
+        }
+        // One of the agent's own program is taken in once it did open.
+        if (fresh || self.index.get(sid).is_none())
+            && let Err(e) = self.index.put(s.rec.clone())
+        {
+            let why = format!("session index: {e}");
+            return self.start_failed(sid, start, RpcError::new(INTERNAL, why));
         }
         s.setup = object.clone();
         let Some((conn, id)) = start.client else {

@@ -1,18 +1,13 @@
-//! `sub-mock-agent convert`: a local Claude Code or Codex transcript as a
+//! `sub-mock-agent convert`: a local transcript of an agent as a
 //! scenario file, so that a real conversation can be replayed for free.
 //!
 //! The scenario holds the words, paths and command output of the transcript.
 //! It is therefore written where git does not see it, readable by its owner
 //! only, and nothing of it is printed. Transcripts are only ever read.
 
-mod claude;
-mod codex;
-
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::BufRead;
-use std::io::BufReader;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -21,6 +16,9 @@ use std::process::ExitCode;
 use anyhow::Context;
 use serde_json::Value;
 use serde_json::json;
+use sub_history::Event;
+use sub_history::Timed;
+use sub_history::Transcript;
 
 use crate::scenario::Scenario;
 use crate::step::Step;
@@ -41,6 +39,7 @@ Turns a local transcript into a scenario for `sub-mock-agent --scenario`:
   Claude Code  ~/.claude/projects/<project>/<session>.jsonl, with the subagents
                kept next to it
   Codex        ~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl
+  pi, omp      ~/.pi/agent/sessions/**/*.jsonl, ~/.omp/agent/sessions/**/*.jsonl
 
 The nth prompt plays the nth turn of the transcript, whatever you type.
 Pauses are kept up to two seconds each; --speed plays them faster.
@@ -57,43 +56,6 @@ Options:
   --force       Replace an existing scenario
   -h, --help    Show this help
 ";
-
-/// What a transcript says, before it is cut into turns.
-#[derive(Default)]
-struct Transcript {
-    agent: &'static str,
-    cwd: Option<String>,
-    events: Vec<Timed>,
-    /// Ids of the Claude Code tool calls so far, subagents included.
-    calls: BTreeSet<String>,
-    /// Every file that was read; none of them may be written to.
-    sources: Vec<PathBuf>,
-    subagents: usize,
-    /// Lines that are not JSON, such as one still being written.
-    unreadable: usize,
-}
-
-struct Timed {
-    ms: i64,
-    event: Event,
-}
-
-enum Event {
-    /// The user's prompt, which starts a turn.
-    Prompt(String),
-    /// The user stopped the turn.
-    Cancelled,
-    Text(String),
-    Thought(String),
-    /// A raw ACP `session/update`.
-    Update(Value),
-}
-
-impl Transcript {
-    fn push(&mut self, ms: i64, event: Event) {
-        self.events.push(Timed { ms, event });
-    }
-}
 
 pub fn run(args: impl Iterator<Item = String>) -> anyhow::Result<ExitCode> {
     let mut source = None;
@@ -118,8 +80,8 @@ pub fn run(args: impl Iterator<Item = String>) -> anyhow::Result<ExitCode> {
     }
     let source =
         source.context("convert needs a transcript (see `sub-mock-agent convert --help`)")?;
-    let transcript =
-        read(&source).with_context(|| format!("reading transcript {}", source.display()))?;
+    let transcript = sub_history::read(&source)
+        .with_context(|| format!("reading transcript {}", source.display()))?;
     let (scenario, turns, calls) = scenario(&transcript)?;
     let out = match out {
         Some(out) => PathBuf::from(out),
@@ -142,37 +104,6 @@ pub fn run(args: impl Iterator<Item = String>) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn read(path: &Path) -> anyhow::Result<Transcript> {
-    let (lines, unreadable) = json_lines(path)?;
-    let mut transcript = if lines.iter().any(codex::is_line) {
-        codex::read(&lines)?
-    } else if lines.iter().any(claude::is_line) {
-        claude::read(path, &lines)?
-    } else {
-        anyhow::bail!("this is neither a Claude Code nor a Codex transcript");
-    };
-    transcript.sources.push(path.to_path_buf());
-    transcript.unreadable += unreadable;
-    Ok(transcript)
-}
-
-/// The JSON values of a file, and how many lines were none.
-fn json_lines(path: &Path) -> anyhow::Result<(Vec<Value>, usize)> {
-    let mut values = Vec::new();
-    let mut unreadable = 0;
-    for line in BufReader::new(File::open(path)?).split(b'\n') {
-        let line = line?;
-        if line.trim_ascii().is_empty() {
-            continue;
-        }
-        match serde_json::from_slice(&line) {
-            Ok(value) => values.push(value),
-            Err(_) => unreadable += 1,
-        }
-    }
-    Ok((values, unreadable))
-}
-
 #[derive(Default)]
 struct TurnDraft {
     prompt: String,
@@ -183,8 +114,7 @@ struct TurnDraft {
 
 /// The scenario, with its number of turns and of tool calls.
 fn scenario(transcript: &Transcript) -> anyhow::Result<(Value, usize, usize)> {
-    let mut order: Vec<&Timed> = transcript.events.iter().collect();
-    order.sort_by_key(|timed| timed.ms);
+    let order = transcript.ordered();
     let ended = ended_calls(&order);
     let mut turns: Vec<TurnDraft> = Vec::new();
     let mut calls = 0;
@@ -434,24 +364,6 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 
-/// The line's `timestamp` in milliseconds.
-fn timestamp(line: &Value) -> Option<i64> {
-    let at = chrono::DateTime::parse_from_rfc3339(line["timestamp"].as_str()?).ok()?;
-    Some(at.timestamp_millis())
-}
-
-/// A tool call's `content` entry.
-fn text_content(text: &str) -> Value {
-    json!({ "type": "content", "content": { "type": "text", "text": text } })
-}
-
-/// `path` as seen from `cwd`, for titles.
-fn short_path<'a>(path: &'a str, cwd: Option<&str>) -> &'a str {
-    cwd.and_then(|cwd| path.strip_prefix(cwd))
-        .and_then(|rest| rest.strip_prefix(['/', '\\']))
-        .unwrap_or(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,15 +379,5 @@ mod tests {
             "cd {{cwd}} && ls {{cwd}}/src /w/app-old /w/application"
         );
         assert_eq!(relocate_text("/etc /", "/"), "/etc /");
-    }
-
-    #[test]
-    fn titles_use_paths_below_the_folder() {
-        assert_eq!(short_path("/w/app/src/a.rs", Some("/w/app")), "src/a.rs");
-        assert_eq!(
-            short_path("/w/app-old/a.rs", Some("/w/app")),
-            "/w/app-old/a.rs"
-        );
-        assert_eq!(short_path("/etc/hosts", None), "/etc/hosts");
     }
 }

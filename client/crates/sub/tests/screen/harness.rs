@@ -254,6 +254,10 @@ impl App {
         // Never the settings of whoever runs the tests.
         command.env("SUB2AGENT_CONFIG", dir.path().join("config/config.toml"));
         command.env("XDG_STATE_HOME", dir.path().join("state"));
+        // The Host lists what agents keep below the home.
+        command.env("HOME", dir.path());
+        command.env_remove("CLAUDE_CONFIG_DIR");
+        command.env_remove("CODEX_HOME");
         // Never the clipboard of whoever runs the tests.
         for name in [
             "DISPLAY",

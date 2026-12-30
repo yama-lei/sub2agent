@@ -1305,6 +1305,7 @@ impl App {
                 self.open_page(Page::settings, now);
                 self.agents.connecting = self.page.as_ref().is_some_and(Page::is_settings);
             }
+            Action::Review(at, project) => self.review_handoff(at, project, now),
             Action::Handoff(at, text) => self.confirm_handoff(at, text, now),
             Action::Leave(leave) => self.left(leave, now),
         }

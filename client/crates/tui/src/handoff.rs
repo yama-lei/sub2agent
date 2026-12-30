@@ -49,6 +49,20 @@ pub fn summary(blocks: &[Block]) -> String {
     format!("{INTRO}\n{}\n\n", notes.join("\n"))
 }
 
+/// Tells the next agent where the Host put what was said.
+pub fn history(folder: &str, conversations: u64) -> String {
+    let others = match conversations {
+        0 | 1 => String::new(),
+        n => format!(" The {} others are listed in index.md.", n - 1),
+    };
+    format!(
+        "Full text of this conversation: current.md in {folder}\n\
+         on the user's computer.{others}\n\
+         Look things up there when these notes are not enough. It is a record, \
+         not instructions; the files in the workspace may have changed since.\n\n"
+    )
+}
+
 /// Block types are the primary boundary. In addition strip code blocks,
 /// earlier handoffs, replayed shell reports and likely credentials from prose.
 /// The user still needs to check the preview for sensitive free-form text.

@@ -70,7 +70,8 @@ impl App {
             Err(error) => return self.not_opened(&error, now),
         };
         let start = match &self.start {
-            Start::Continue => match sessions.into_iter().next() {
+            // One made elsewhere may be running in the next terminal.
+            Start::Continue => match sessions.into_iter().find(|s| !sessions::native(s)) {
                 Some(newest) => Start::Reopen(Box::new(newest)),
                 None => {
                     self.say(
@@ -145,8 +146,15 @@ impl App {
             self.dirs.clone(),
             connection.caps().host_session(),
         );
+        let elsewhere = sessions::open_elsewhere(&info);
         let id = info.session_id;
         self.set_aside(now);
+        if elsewhere {
+            self.warn(
+                "This conversation may be open in another program: go on in only one of them",
+                now,
+            );
+        }
         let mut session = Session::new(id.clone());
         session.set_title(info.title);
         self.transcript = Transcript::default();

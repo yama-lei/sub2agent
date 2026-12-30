@@ -50,8 +50,8 @@ These commands use the Local Host, a background process on your machine. Run the
 | Command | Purpose |
 | --- | --- |
 | `sub sessions` | List the session IDs, agents, states and titles of the current folder. |
-| `sub sessions --json` | Print a JSON array. Select a session by `session_id`, follow progress with `status`, check `live` to see whether you can rejoin it directly, and `background` to see whether this turn may run in the background. |
-| `sub -c`, `sub --continue` | Continue the newest conversation of this folder. |
+| `sub sessions --json` | Print a JSON array. Select a session by `session_id`, follow progress with `status`, check `live` to see whether you can rejoin it directly, and `background` to see whether this turn may run in the background. `native` marks one made by the agent's own program and not opened here yet; `open_elsewhere` one that another program may have open. |
+| `sub -c`, `sub --continue` | Continue the newest conversation of this folder. One made by the agent's own program counts only after you opened it here once. |
 | `sub -r`, `sub resume` | Choose from this folder's sessions. |
 | `sub -r "Login tests"` | Find a session by title. If several match, choose from the list. |
 | `sub --resume=<ID>`, `sub resume <ID>` | Join an existing session. If its process has ended, try to resume it from history the agent supports. |
@@ -60,6 +60,8 @@ These commands use the Local Host, a background process on your machine. Run the
 | `sub host status` | Show the Local Host's version, number of sessions and address. |
 | `sub host stop` | Stop an idle Host. Refused while a terminal is connected or a task runs. |
 | `sub host --foreground` | Run the Host in the foreground for debugging. Normally it starts when needed. |
+
+The list also holds what you started in Claude Code, Codex, pi or oh-my-pi itself: the newest 50 of each in this folder. Opening one continues the same session in the agent's own files, so you can go back to its own program later. Do not use both at the same time: `may be open elsewhere` warns of that, but nothing prevents it.
 
 `sessions`, `attach`, `resume` and `stop` all accept `-C <folder>` and `--config <file>`. To stop a task, copy the whole `s_…` ID; titles and ID prefixes do not work. `Stopping` means the Host accepted the request. Run `sub sessions` again to see the result.
 
@@ -76,7 +78,7 @@ Enter `/` to see the available commands. Choose with ↑↓, complete with Tab a
 | `/exit`, `/quit` | Leave the interface. During a turn, choose to stop it, move it to the background or stay. |
 | `/clear`, `/new` | Start a new session with the current agent. |
 | `/agent` | Switch agents. Start fresh, or preview a handoff once the turn has ended. |
-| `/handoff` | Choose another agent and preview the text. Ctrl+Y confirms, Esc cancels. |
+| `/handoff` | Choose another agent and preview the text. Ctrl+Y confirms, Esc cancels, Tab adds or leaves out the project's earlier conversations. |
 | `/diff` | Show changes in the whole Git workspace, including those of other sessions in the folder. |
 | `/copy`, `/export` | Copy a reply or code, or export the conversation as Markdown. |
 | `/status`, `/context`, `/account` | Show the session and server connection, context use, and account and usage. |
@@ -88,7 +90,7 @@ Enter `/` to see the available commands. Choose with ↑↓, complete with Tab a
 
 When you switch sessions with **Alt+S** in the same interface, unsent drafts, text stashed with Ctrl+S and images still being read stay with their session. Switch back to continue editing. These drafts are not kept after you exit.
 
-**Rejoining** keeps the original agent and its current task. A **handoff** creates a new session and sends the filtered first request and recent excerpts with your next ordinary message. The current turn, queued messages and local commands must finish first. A handoff leaves out tool content, code blocks and common credentials, but check the target and the actual text before you confirm. See [background work and handoffs](../guide/quickstart.md#background) for the steps.
+**Rejoining** keeps the original agent and its current task. A **handoff** creates a new session and sends the filtered first request and recent excerpts with your next ordinary message. The current turn, queued messages and local commands must finish first. It also names a local folder with the full visible conversation for the new agent to look things up in. The excerpts leave out tool content, code blocks and common credentials, but check the target and the actual text before you confirm. See [background work and handoffs](../guide/quickstart.md#background) for the steps.
 
 ### Codex workflows
 

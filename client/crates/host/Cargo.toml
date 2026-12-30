@@ -17,6 +17,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 socket2 = { workspace = true }
 sub-gate = { workspace = true }
+sub-history = { workspace = true }
 sub-wire = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
