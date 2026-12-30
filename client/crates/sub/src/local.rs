@@ -85,6 +85,7 @@ pub fn host(config: &Path, op: &str, auto: bool, stop: &Stop) -> anyhow::Result<
     let load = Arc::new(move || sub_wire::config::load_client(&config).map_err(|e| e.to_string()));
     let mut options = Options::new(VERSION, load, index);
     options.sources.push(Arc::new(cloud));
+    options.native = std::env::home_dir().map(sub_host::NativeHomes::from_env);
     options.log = Arc::new(|line| eprintln!("{} {line}", now()));
     let host = Host::new(options);
     host.log(&format!(

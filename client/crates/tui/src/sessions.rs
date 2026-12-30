@@ -48,6 +48,21 @@ pub fn background(info: &acp::SessionInfo) -> bool {
     status(info).and_then(|s| s["background"].as_bool()) == Some(true)
 }
 
+fn flag(info: &acp::SessionInfo, key: &str) -> bool {
+    let meta = info.meta.as_ref();
+    meta.and_then(|m| m.get(key)?.as_bool()) == Some(true)
+}
+
+/// Made by the agent's own program and never opened here.
+pub fn native(info: &acp::SessionInfo) -> bool {
+    flag(info, "com.subagent/native")
+}
+
+/// Another program may have it open, and nothing keeps the two apart.
+pub fn open_elsewhere(info: &acp::SessionInfo) -> bool {
+    flag(info, "com.subagent/openElsewhere")
+}
+
 pub fn has_turn(info: &acp::SessionInfo) -> bool {
     status(info).is_some_and(|s| {
         s.get("lastOutcome").is_some()
@@ -80,7 +95,9 @@ pub fn state_label(info: &acp::SessionInfo) -> &'static str {
 
 pub fn state(info: &acp::SessionInfo) -> String {
     let label = state_label(info);
-    if background(info) {
+    if open_elsewhere(info) {
+        format!("{label}, may be open elsewhere")
+    } else if background(info) {
         format!("{label}, in background")
     } else {
         label.to_owned()
@@ -249,5 +266,20 @@ mod tests {
         assert_eq!(id("one").as_deref(), Some("a"));
         assert_eq!(id("two"), None);
         assert_eq!(id("Two").as_deref(), Some("Two"), "ids go first");
+    }
+
+    #[test]
+    fn a_session_that_may_be_open_elsewhere_says_so() {
+        let mut info = session("a", "One");
+        assert!(!native(&info) && !open_elsewhere(&info));
+        let meta = serde_json::json!({
+            "com.subagent/native": true,
+            "com.subagent/openElsewhere": true,
+            "com.subagent/status": { "runtime": "unloaded", "lastOutcome": "history" },
+        });
+        info.meta = meta.as_object().cloned();
+        assert!(native(&info) && open_elsewhere(&info));
+        assert_eq!(state(&info), "history, may be open elsewhere");
+        assert_eq!(generation(&info), None);
     }
 }

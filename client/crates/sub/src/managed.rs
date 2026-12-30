@@ -148,6 +148,8 @@ pub async fn show(project: Project, json: bool) -> anyhow::Result<()> {
                     "status": sessions::state_label(info),
                     "live": sessions::generation(info).is_some(),
                     "background": sessions::background(info),
+                    "native": sessions::native(info),
+                    "open_elsewhere": sessions::open_elsewhere(info),
                 })
             })
             .collect();
@@ -215,10 +217,13 @@ pub async fn open(ui: Ui, attach: bool) -> anyhow::Result<()> {
         let found = match requested {
             Some(id) if attach => rows.iter().find(|row| row.session_id.0.as_ref() == id),
             Some(id) => sessions::find(&rows, id),
-            None => rows
-                .iter()
-                .find(|row| row.title.is_some() || sessions::has_turn(row))
-                .or(rows.first()),
+            // One made elsewhere may be running in the next terminal.
+            None => {
+                let mut own = rows.iter().filter(|row| !sessions::native(row));
+                own.clone()
+                    .find(|row| row.title.is_some() || sessions::has_turn(row))
+                    .or(own.next())
+            }
         };
         if let Some(info) = found {
             if attach && sessions::generation(info).is_none() {

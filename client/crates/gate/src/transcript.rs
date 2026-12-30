@@ -687,7 +687,7 @@ fn history_root(home: &Path, agent: &str) -> PathBuf {
     }
 }
 
-fn history_files(root: &Path, agent: &str) -> Vec<PathBuf> {
+pub(crate) fn history_files(root: &Path, agent: &str) -> Vec<PathBuf> {
     let mut dirs = vec![root.to_path_buf()];
     let depth = if agent == "codex" { 3 } else { 1 };
     for _ in 0..depth {
@@ -727,6 +727,12 @@ fn history_files(root: &Path, agent: &str) -> Vec<PathBuf> {
 }
 
 fn native_header(path: &Path, agent: &str, cwd: &Path) -> Option<String> {
+    Some(native_meta(path, agent, cwd)?["id"].as_str()?.into())
+}
+
+/// What a session file says about itself at its start, if it is one of
+/// `agent` in exactly `cwd`.
+pub(crate) fn native_meta(path: &Path, agent: &str, cwd: &Path) -> Option<Value> {
     use std::io::BufRead;
     let file = locate(path, Last::Keep).ok()?.open(Access::Read).ok()?;
     let mut line = String::new();
@@ -739,8 +745,8 @@ fn native_header(path: &Path, agent: &str, cwd: &Path) -> Option<String> {
         v = serde_json::from_str(&line).ok()?;
     }
     let meta = match (agent, text_kind(&v)) {
-        ("codex", "session_meta") => &v["payload"],
-        ("pi" | "omp", "session") => &v,
+        ("codex", "session_meta") => v["payload"].take(),
+        ("pi" | "omp", "session") => v,
         _ => return None,
     };
     let id = meta["id"].as_str()?;
@@ -751,8 +757,9 @@ fn native_header(path: &Path, agent: &str, cwd: &Path) -> Option<String> {
     {
         return None;
     }
-    Some(id.into())
+    Some(meta)
 }
+
 fn text_kind(v: &Value) -> &str {
     v["type"].as_str().unwrap_or_default()
 }

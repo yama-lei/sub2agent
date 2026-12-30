@@ -17,6 +17,7 @@ pub mod index;
 pub mod ipc;
 pub mod jsonrpc;
 pub mod look;
+mod native;
 pub mod opencode;
 pub mod outbox;
 pub mod paths;
@@ -28,6 +29,7 @@ pub mod workspace;
 
 pub use host::{ConnHandle, Host, Options, Timers};
 pub use index::{Index, SessionRecord};
+pub use native::NativeHomes;
 pub use runtime::Link;
 pub use source::{Local, Source};
 

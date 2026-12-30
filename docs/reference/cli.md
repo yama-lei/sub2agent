@@ -50,8 +50,8 @@ sub --agent local:codex -C ./project
 | 命令 | 用途 |
 | --- | --- |
 | `sub sessions` | 列出当前目录的会话 ID、Agent、状态和标题。 |
-| `sub sessions --json` | 输出 JSON 数组。用 `session_id` 选择会话，`status` 查看进度，`live` 判断能否直接接回，`background` 查看本轮是否已获准后台运行。 |
-| `sub -c`、`sub --continue` | 继续本目录最近的对话。 |
+| `sub sessions --json` | 输出 JSON 数组。用 `session_id` 选择会话，`status` 查看进度，`live` 判断能否直接接回，`background` 查看本轮是否已获准后台运行。`native` 表示由 Agent 自己的程序创建、还没在这里打开过；`open_elsewhere` 表示可能正被别的程序打开。 |
+| `sub -c`、`sub --continue` | 继续本目录最近的对话。由 Agent 自己的程序创建的对话，在这里打开过一次之后才算在内。 |
 | `sub -r`、`sub resume` | 从本目录的会话列表中选择。 |
 | `sub -r "登录测试"` | 用标题查找会话。标题重名时从列表选择。 |
 | `sub --resume=<ID>`、`sub resume <ID>` | 接入现有会话。如果进程已结束，尝试从 Agent 支持的历史记录恢复。 |
@@ -60,6 +60,8 @@ sub --agent local:codex -C ./project
 | `sub host status` | 查看本机 Host 的版本、会话数和通信地址。 |
 | `sub host stop` | 停止空闲的 Host。有终端仍连接着会话或任务仍在执行时会拒绝。 |
 | `sub host --foreground` | 在前台运行 Host，便于调试。正常使用时会按需启动。 |
+
+列表里也有你直接在 Claude Code、Codex、pi 或 oh-my-pi 里开始的对话：每种取当前目录最新的 50 个。打开后接着写 Agent 自己的会话文件，之后仍可回到它自己的程序继续。不要两边同时使用：`may be open elsewhere` 只是提醒，不会阻止。
 
 `sessions`、`attach`、`resume` 和 `stop` 都接受 `-C <目录>` 和 `--config <文件>`。停止任务时请完整复制 `s_…` ID，标题和 ID 前缀都不能用于停止。`Stopping` 表示 Host 已接受请求。再次运行 `sub sessions` 可以查看结果。
 
