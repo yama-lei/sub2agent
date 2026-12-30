@@ -135,6 +135,20 @@ const FIELDS: &[Field] = &[
         ),
     ),
     field(
+        "Terminal",
+        "auto_update",
+        "install new versions by itself, when npm installed this one",
+        Kind::Choice(
+            &["on", "off"],
+            |c| on_off(c.tui.auto_update != Some(false)).to_string(),
+            |c, v| {
+                // Clients up to 0.2.2 refuse the key: write it only when needed.
+                c.tui.auto_update = (v == "off").then_some(false);
+                Ok(())
+            },
+        ),
+    ),
+    field(
         "Policy",
         "shell",
         "deny refuses every shell command the agent sends",

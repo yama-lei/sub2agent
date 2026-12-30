@@ -5,7 +5,7 @@ use acp_client::AgentCommand;
 use anyhow::Context as _;
 
 pub fn agent() -> anyhow::Result<AgentCommand> {
-    let exe = std::env::current_exe()?;
+    let exe = sub_wire::program::own()?;
     let exe = exe.to_str().context("executable path must be UTF-8")?;
     Ok(AgentCommand {
         command: exe.into(),

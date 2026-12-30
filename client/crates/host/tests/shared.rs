@@ -932,7 +932,8 @@ fn a_disconnected_script_cannot_leave_a_terminal_waiting_for_an_unanswerable_app
             .any(|v| is_request(v, "session/request_permission"))
     );
     human.prompt(&id, "next");
-    assert!(human.text().ends_with("echo:next"));
+    let said = human.text();
+    assert!(said.ends_with("echo:next"), "{said:?} {:?}", human.seen);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use sub_tui::{AgentChoice, Agents, CloudCommand};
 pub fn choices(config: &Path) -> Agents {
     let (Ok(cfg), Ok(exe), Ok(config)) = (
         sub_wire::config::load_client(config),
-        std::env::current_exe(),
+        sub_wire::program::own(),
         std::path::absolute(config),
     ) else {
         return Agents::default();

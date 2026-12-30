@@ -285,6 +285,41 @@ fn a_second_editor_can_resume_an_existing_session() {
     env.stop(host, served);
 }
 
+/// npm moves the program's folder aside, puts a new one in its place and
+/// deletes the old one, all while a Host runs. The Host then started whatever
+/// was at that path, or nothing at all.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_host_still_starts_itself_after_its_file_was_replaced() {
+    let env = Env::new();
+    let package = env.dir.path().join("package");
+    let program = package.join("sub");
+    std::fs::create_dir(&package).expect("package");
+    std::fs::copy(sub(), &program).expect("copy");
+    let text = format!(
+        "default_agent = \"mock\"\n\n[[local.agents]]\nid = \"mock\"\nname = \"Mock\"\ncommand = {}\n",
+        json!([program, "demo-agent"])
+    );
+    std::fs::write(&env.config, text).expect("config");
+    let served = env.host(&program);
+    let current = Path::new(sub());
+    let aside = env.dir.path().join(".package-old");
+    std::fs::rename(&package, &aside).expect("aside");
+    std::fs::create_dir(&package).expect("package");
+    std::fs::write(&program, "#!/bin/sh\nexit 9\n").expect("write");
+    std::fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("mode");
+    std::fs::remove_dir_all(&aside).expect("remove");
+    let mut client = env.acp(current);
+    client.init();
+    client.ok("session/new", json!({ "cwd": env.ws, "mcpServers": [] }));
+    client.close();
+    env.stop(current, served);
+}
+
 #[test]
 fn sessions_json_survives_host_restarts() {
     let rust = Path::new(sub());

@@ -22,7 +22,7 @@ mod native;
 pub mod opencode;
 pub mod outbox;
 pub mod paths;
-mod private;
+pub mod private;
 pub mod runtime;
 pub mod serve;
 pub mod source;
@@ -34,9 +34,40 @@ pub use native::NativeHomes;
 pub use runtime::Link;
 pub use source::{Local, Source};
 
-/// The version a Host and its clients must share: set at build time by
-/// `SUB2AGENT_VERSION`, as the Go client's is by `-X main.version`.
+/// Set at build time by `SUB2AGENT_VERSION`, as the Go client's is by
+/// `-X main.version`. A Host and its clients share [`ipc::PROTOCOL_VERSION`],
+/// not this.
 pub const VERSION: &str = match option_env!("SUB2AGENT_VERSION") {
     Some(v) => v,
     None => "dev",
 };
+
+/// The numbers of a released version; none for a development build.
+pub fn release(version: &str) -> Option<[u64; 3]> {
+    let mut parts = version.split('.').map(|part| {
+        let digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| part.parse().ok()).flatten()
+    });
+    let release = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(release)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::release;
+
+    #[test]
+    fn only_released_versions_compare() {
+        assert!(release("0.10.0") > release("0.9.9"));
+        for v in [
+            "dev",
+            "0.2",
+            "0.2.3.4",
+            "0.0.0-dev.g768179e",
+            "0.2.3-rc.1",
+            "+1.2.3",
+        ] {
+            assert_eq!(release(v), None, "{v}");
+        }
+    }
+}

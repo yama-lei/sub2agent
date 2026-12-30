@@ -98,7 +98,11 @@ enum Command {
     #[command(hide = true)]
     DemoAgent,
     /// Install the newest version, or say how
-    Update,
+    Update {
+        /// What the interface starts in the background
+        #[arg(long, hide = true)]
+        background: bool,
+    },
     /// Run the Local Host here, or `status` / `stop` it
     Host {
         op: Option<String>,
@@ -151,6 +155,8 @@ impl Turn {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Before an update can move the file.
+    let _ = sub_wire::program::own();
     // `sub <agent>` and `sub pty <agent>`: the vendor's own terminal program,
     // run on the server, with Go's flags. Any word that is not one of our
     // commands names an agent.
@@ -217,7 +223,10 @@ async fn main() -> anyhow::Result<()> {
             return open(demo::agent()?, Start::New, std::env::current_dir()?, None).await;
         }
         Command::DemoAgent => return demo::serve().await,
-        Command::Update => std::process::exit(update::run()?),
+        Command::Update { background: true } => {
+            return tokio::task::spawn_blocking(update::background).await?;
+        }
+        Command::Update { .. } => std::process::exit(update::run()?),
         Command::Host {
             op, config, auto, ..
         } => return run_host(config, op.unwrap_or_default(), auto).await,
@@ -258,8 +267,12 @@ async fn open(
         start,
         agents: agents::choices(&local::config_path(None)?).with_relay(managed::relay("")?),
     };
+    update::start();
     if let Some(ended) = sub_tui::run(options).await? {
         farewell(&ended, &cwd, profile.as_deref());
+    }
+    if let Some(news) = update::news() {
+        let _ = writeln!(std::io::stdout(), "{news}");
     }
     Ok(())
 }

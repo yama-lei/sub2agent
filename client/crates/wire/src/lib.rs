@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod json;
 pub mod login;
 pub mod privacy;
+pub mod program;
 pub mod proto;
 pub mod syncpolicy;
 

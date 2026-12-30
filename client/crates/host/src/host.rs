@@ -670,6 +670,10 @@ impl Host {
         s.live.values().filter(|x| x.busy()).count()
     }
 
+    pub fn has_clients(&self) -> bool {
+        !lock(&self.state).conns.is_empty()
+    }
+
     /// How long the Host has had no client and no busy session.
     pub fn idle_for(&self) -> Duration {
         lock(&self.state)

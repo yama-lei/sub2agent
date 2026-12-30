@@ -34,7 +34,7 @@ impl AgentCommand {
     }
 
     pub(crate) fn to_command(&self) -> Command {
-        let mut command = Command::new(&self.command);
+        let mut command = Command::new(sub_wire::program::current(self.command.as_ref()));
         command.args(&self.args);
         for name in &self.env_remove {
             command.env_remove(name);
