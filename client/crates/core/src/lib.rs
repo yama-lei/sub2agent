@@ -98,6 +98,8 @@ pub struct ToolCall {
     pub exit_code: Option<i32>,
     /// If it failed, then because the user stopped it: see `stopped()`.
     pub stopped: bool,
+    /// If it failed, then because the user refused it: see `rejected()`.
+    pub rejected: bool,
     /// What the user answered to the question this call asked.
     pub asked: Option<Asked>,
 }
@@ -158,6 +160,7 @@ impl ToolCall {
             time: Time::default(),
             exit_code: None,
             stopped: false,
+            rejected: false,
             asked: None,
         }
     }
@@ -170,6 +173,12 @@ impl ToolCall {
     /// status for that, so agents call it failed.
     pub fn stopped(&self) -> bool {
         self.stopped && self.status == acp::ToolCallStatus::Failed
+    }
+
+    /// It did not run because the user refused it, which agents call failed
+    /// too.
+    pub fn rejected(&self) -> bool {
+        self.rejected && self.status == acp::ToolCallStatus::Failed
     }
 
     /// This call or one of its subagent's.

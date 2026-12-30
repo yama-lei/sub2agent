@@ -316,9 +316,10 @@ fn the_checklist_shows_while_the_agent_works_and_ctrl_t_hides_it() {
     app.keys(ESC);
     app.gone("Working…");
     app.gone("write the tests");
-    // The last one can still be looked at.
+    // The last one can still be looked at, and nobody works on it any more.
+    app.see("1/3 done · stopped");
     app.keys(CTRL_T);
-    app.see("● write the tests");
+    app.see("○ write the tests");
     app.keys(CTRL_T);
     app.gone("write the tests");
 }

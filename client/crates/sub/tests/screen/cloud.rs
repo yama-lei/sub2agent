@@ -470,10 +470,12 @@ fn switching_does_not_wait_for_the_account_of_the_conversation_it_leaves() {
     app.see("cloud:claude · ");
     app.keys("alpha");
     app.see("1 of 2");
+    // It had finished its turn; losing its account did not interrupt it.
+    app.see("completed · cloud:claude");
     app.keys("\r");
     // Its text is still here; the agent comes back with the next message.
     app.see("Heard alpha");
-    app.see("next message resumes");
+    app.see("Your next message resumes it.");
     app.send("gamma");
     app.see("Heard gamma");
     app.send("/exit");

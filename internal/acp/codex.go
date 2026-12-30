@@ -30,6 +30,7 @@ type CodexBridge struct {
 	mu       sync.Mutex
 	nextID   int64
 	pending  map[int64]func(*Msg)  // app-server request id -> handler of its response
+	changes  map[string]string     // running file change -> what the user sees it as
 	turns    map[string]*codexTurn // thread id -> running turn
 	asks     map[string]func(*Msg) // our editor request id -> handler of its answer
 	always   map[string]bool       // thread id + "\x00" + tool: allowed for the thread
@@ -46,6 +47,7 @@ func (b *CodexBridge) init() {
 	if b.pending == nil {
 		b.settings = map[string]*codexSettings{}
 		b.agents = codexAgents{}
+		b.changes = map[string]string{}
 		b.pending = map[int64]func(*Msg){}
 		b.turns = map[string]*codexTurn{}
 		b.asks = map[string]func(*Msg){}
@@ -67,6 +69,24 @@ func (b *CodexBridge) show(f func(codexAgents) []sessionUpdate) {
 	for _, u := range updates {
 		b.update(u.session, u.update)
 	}
+}
+
+// item shows a tool-like item. It keeps what a file change is called: the
+// request to approve one does not say what it changes. Call it from show.
+func (b *CodexBridge) item(thread string, it codexItem, done bool) []sessionUpdate {
+	updates := b.agents.item(thread, it, done, false)
+	if it.Type == "fileChange" {
+		if done {
+			delete(b.changes, it.ID)
+		} else {
+			for _, u := range updates {
+				if u.update["toolCallId"] == it.ID {
+					b.changes[it.ID], _ = u.update["title"].(string)
+				}
+			}
+		}
+	}
+	return updates
 }
 
 // sessionOf is the session in which the user sees this thread.
@@ -542,14 +562,20 @@ func (b *CodexBridge) askHarnessApproval(m *Msg) bool {
 	case "item/commandExecution/requestApproval":
 		title, kind = "Run a command", "execute"
 		if p.Command != "" {
-			title = "Run " + p.Command
-			input["command"] = p.Command
+			// As the call itself shows it.
+			title = unwrapShell(p.Command)
+			input["command"] = title
 		}
 		if p.Cwd != "" {
 			input["cwd"] = p.Cwd
 		}
 	case "item/fileChange/requestApproval":
-		title, kind = "Apply file changes", "edit"
+		b.mu.Lock()
+		title, kind = b.changes[p.ItemID], "edit"
+		b.mu.Unlock()
+		if title == "" {
+			title = "Apply file changes"
+		}
 		if p.Root != "" {
 			input["grantRoot"] = p.Root
 		}
@@ -683,7 +709,7 @@ func (b *CodexBridge) notification(m *Msg) {
 				if done && p.Item.Type == "agentMessage" {
 					return agent.message(p.Item)
 				}
-				return as.item(p.ThreadID, p.Item, done, false)
+				return b.item(p.ThreadID, p.Item, done)
 			case "turn/completed":
 				why := ""
 				if p.Turn.Error != nil {
@@ -735,7 +761,7 @@ func (b *CodexBridge) notification(m *Msg) {
 		} else if done && p.Item.Type == "agentMessage" {
 			emit(b.messageChunk(p.ThreadID, p.TurnID, p.Item.ID, p.Item.Text, true))
 		} else {
-			b.show(func(as codexAgents) []sessionUpdate { return as.item(p.ThreadID, p.Item, done, false) })
+			b.show(func(codexAgents) []sessionUpdate { return b.item(p.ThreadID, p.Item, done) })
 		}
 	case "turn/plan/updated":
 		entries := make([]map[string]string, 0, len(p.Plan))

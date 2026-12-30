@@ -51,7 +51,7 @@ enum State {
     Failed,
     /// Some calls of a group failed.
     Mixed,
-    /// Neither: the user skipped or stopped it.
+    /// Neither: the user skipped, refused or stopped it.
     Open,
 }
 
@@ -129,12 +129,12 @@ impl View<'_> {
                 return card;
             }
             Activity::Ask(questions) => {
-                let subject = match questions.as_slice() {
-                    [question] => question.clone(),
-                    [] => call.title.clone(),
-                    [first, rest @ ..] => format!("{first} (+{})", rest.len()),
-                };
-                let mut card = self.card(call, "Question", &subject);
+                let subject = questions.first().unwrap_or(&call.title);
+                let mut card = self.card(call, "Question", subject);
+                if questions.len() > 1 {
+                    let more = format!("+{} more", questions.len() - 1);
+                    card.facts.insert(0, Span::styled(more, theme::DIM));
+                }
                 if call.finished() && !self.quiet(&card) {
                     self.text(&call.output(), TEXT_ROWS, &mut card.body);
                 }
@@ -174,7 +174,7 @@ impl View<'_> {
     fn card(self, call: &ToolCall, verb: &str, subject: &str) -> Card {
         let state = state(call);
         let mut facts = Vec::new();
-        facts.extend(ending_of(state));
+        facts.extend(ending_of(call));
         facts.extend(self.took(&[call]));
         Card {
             state,
@@ -372,14 +372,13 @@ impl View<'_> {
                 let (verb, now) = what(call);
                 subject.push_str(&format!(" · {verb} {now}"));
             }
-            let stopped = stopped(calls);
             let mut facts: Vec<_> = failures(failed).into_iter().collect();
-            facts.extend(stops(stopped));
+            facts.extend(stops(calls));
             facts.extend(self.took(calls));
             Card {
                 state: match running {
                     Some(_) => State::Running,
-                    None => ended(failed, stopped, calls.len()),
+                    None => ended(calls),
                 },
                 verb: if running.is_some() {
                     "Exploring"
@@ -452,7 +451,7 @@ impl View<'_> {
 
     fn agent_facts(self, call: &ToolCall) -> Vec<Span<'static>> {
         let mut facts = Vec::new();
-        facts.extend(ending_of(state(call)));
+        facts.extend(ending_of(call));
         if !call.children.is_empty() {
             facts.push(Span::raw(count(call.children.len(), "tool", "tools")));
         }
@@ -549,9 +548,8 @@ impl View<'_> {
                 calls.len()
             )));
         }
-        let stopped = stopped(calls);
         facts.extend(failures(failed));
-        facts.extend(stops(stopped));
+        facts.extend(stops(calls));
         facts.extend(self.took(calls));
         let inner = self.inner();
         let mut body = Vec::new();
@@ -583,7 +581,7 @@ impl View<'_> {
         }
         Card {
             state: match running {
-                0 => ended(failed, stopped, calls.len()),
+                0 => ended(calls),
                 _ => State::Running,
             },
             verb: count(calls.len(), "agent", "agents"),
@@ -819,18 +817,19 @@ impl Card {
 fn state(call: &ToolCall) -> State {
     match call.status {
         acp::ToolCallStatus::Completed => State::Done,
-        acp::ToolCallStatus::Failed if call.stopped() => State::Open,
+        acp::ToolCallStatus::Failed if call.stopped() || call.rejected() => State::Open,
         acp::ToolCallStatus::Failed => State::Failed,
         _ => State::Running,
     }
 }
 
-/// How a group ended of which this many calls failed or were stopped.
-fn ended(failed: usize, stopped: usize, calls: usize) -> State {
-    match failed {
-        0 if stopped > 0 => State::Open,
+/// How the calls of a group ended.
+fn ended(calls: &[&ToolCall]) -> State {
+    let count = |wanted| calls.iter().filter(|call| state(call) == wanted).count();
+    match count(State::Failed) {
+        0 if count(State::Open) > 0 => State::Open,
         0 => State::Done,
-        _ if failed == calls => State::Failed,
+        failed if failed == calls.len() => State::Failed,
         _ => State::Mixed,
     }
 }
@@ -940,18 +939,25 @@ fn failures(failed: usize) -> Option<Span<'static>> {
     (failed > 0).then(|| Span::styled(format!("{failed} failed"), theme::ERROR))
 }
 
-fn stopped(calls: &[&ToolCall]) -> usize {
-    calls.iter().filter(|call| call.stopped()).count()
-}
-
-fn stops(stopped: usize) -> Option<Span<'static>> {
-    (stopped > 0).then(|| Span::styled(format!("{stopped} stopped"), theme::DIM))
+/// The calls that the user refused or stopped.
+fn stops(calls: &[&ToolCall]) -> Vec<Span<'static>> {
+    let rejected = calls.iter().filter(|call| call.rejected()).count();
+    let stopped = calls
+        .iter()
+        .filter(|call| call.stopped() && !call.rejected())
+        .count();
+    [(rejected, "rejected"), (stopped, "stopped")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| Span::styled(format!("{count} {what}"), theme::DIM))
+        .collect()
 }
 
 /// What a call says of its end unless it went well.
-fn ending_of(state: State) -> Option<Span<'static>> {
-    match state {
+fn ending_of(call: &ToolCall) -> Option<Span<'static>> {
+    match state(call) {
         State::Failed => Some(Span::styled("failed", theme::ERROR)),
+        State::Open if call.rejected() => Some(Span::styled("rejected", theme::DIM)),
         State::Open => Some(Span::styled("stopped", theme::DIM)),
         _ => None,
     }
@@ -1008,6 +1014,9 @@ pub fn setbacks(steps: &[Step]) -> Vec<Span<'static>> {
             spans.push(Span::styled(format!("{count} {what}"), style));
         }
     }
+    if count(StepState::Stopped) > 0 {
+        spans.push(Span::styled(" · stopped", theme::DIM));
+    }
     spans
 }
 
@@ -1030,4 +1039,40 @@ pub fn answer(question: &str, answer: Option<&str>, width: u16) -> Vec<Line<'sta
         "  ",
     ));
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(call: &ToolCall, width: u16) -> String {
+        let scene = Scene::default();
+        let view = View {
+            width,
+            expanded: false,
+            scene: &scene,
+        };
+        calls(&[call], None, view)[0].to_string()
+    }
+
+    #[test]
+    fn a_long_question_does_not_hide_how_many_follow() {
+        let mut call = ToolCall::new("q");
+        call.name = Some("AskUserQuestion".into());
+        let question = "Which database should the application use for its data?";
+        call.raw_input = Some(serde_json::json!({"questions":
+            [{"question": question}, {"question": "b"}, {"question": "c"}]}));
+        assert!(row(&call, 40).contains("+2 more"), "{}", row(&call, 40));
+    }
+
+    #[test]
+    fn a_stopped_checklist_says_so() {
+        let step = |state| Step {
+            text: "x".into(),
+            state,
+        };
+        let steps = [StepState::Done, StepState::Stopped, StepState::Pending].map(step);
+        let shown: String = progress(&steps, 60).iter().map(|s| &*s.content).collect();
+        assert!(shown.ends_with("1/3 done · stopped"), "{shown}");
+    }
 }

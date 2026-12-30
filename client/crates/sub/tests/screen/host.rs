@@ -934,12 +934,15 @@ fn a_lost_agent_is_shown_and_an_unsent_message_returns_to_the_input() {
     std::fs::write(&broken, "").expect("broken");
     let pid = std::fs::read_to_string(pid).expect("pid");
     crate::harness::signal("KILL", pid.trim().parse().expect("pid"));
-    app.see("this turn was interrupted");
-    app.see("Your next message resumes the conversation");
+    app.see("so this turn was");
+    app.see("Your next message resumes");
+    // Killed from outside: nothing it wrote before is the reason.
+    assert!(!app.text().contains("no state"), "{}", app.text());
+    assert!(!app.text().contains("(code"), "{}", app.text());
     assert!(!app.text().contains("reason"), "{}", app.text());
 
     app.keys("please go on\r");
-    app.see("Your message was not");
+    app.see("message was not sent");
     app.until("the message in the input box", |screen| {
         crate::harness::cursor_row(screen).contains("please go on")
     });

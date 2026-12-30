@@ -79,16 +79,17 @@ pub fn state_label(info: &acp::SessionInfo) -> &'static str {
     match s["runtime"].as_str() {
         Some("starting") => "starting",
         Some("recovering") => "reconnecting",
-        Some("interrupted") => "interrupted",
         Some("live") => match s["activity"].as_str() {
             Some("running") => "running",
             Some("waiting") => "waiting",
             _ => "idle",
         },
+        // An agent that is gone says nothing about how the turn ended.
         _ => match s["lastOutcome"].as_str() {
             Some("end_turn") => "completed",
             Some("failed") => "failed",
             Some("interrupted" | "cancelled") => "interrupted",
+            _ if s["runtime"] == "interrupted" => "interrupted",
             _ => "history",
         },
     }
@@ -279,6 +280,16 @@ mod tests {
         assert_eq!(id("one").as_deref(), Some("a"));
         assert_eq!(id("two"), None);
         assert_eq!(id("Two").as_deref(), Some("Two"), "ids go first");
+    }
+
+    #[test]
+    fn a_finished_conversation_without_its_agent_was_not_interrupted() {
+        for (outcome, label) in [("end_turn", "completed"), ("interrupted", "interrupted")] {
+            let meta = serde_json::json!({"com.subagent/status":
+                {"runtime": "interrupted", "activity": "idle", "lastOutcome": outcome}});
+            let info = session("a", "One").meta(meta.as_object().cloned());
+            assert_eq!(state_label(&info), label);
+        }
     }
 
     #[test]

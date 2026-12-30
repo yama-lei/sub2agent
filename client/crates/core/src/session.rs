@@ -423,12 +423,22 @@ impl Session {
             && let Some(slot) = self.tools.get(&request.tool_call.tool_call_id).cloned()
         {
             let now = self.now;
+            let rejected = option.is_some_and(|option| {
+                request.options.iter().any(|offered| {
+                    offered.option_id == *option
+                        && matches!(
+                            offered.kind,
+                            acp::PermissionOptionKind::RejectOnce
+                                | acp::PermissionOptionKind::RejectAlways
+                        )
+                })
+            });
             // Thinking about the answer is not the call's own time.
             self.change_tool(&slot, |tool| {
                 if tool.time.started.is_some() && !tool.finished() {
                     tool.time.started = now;
                 }
-                false
+                std::mem::replace(&mut tool.rejected, rejected) != rejected
             });
         }
         self.settled.insert(id);
@@ -680,8 +690,26 @@ impl Session {
         self.echo = None;
     }
 
+    /// Nobody works on the checklist of a turn that was cut short.
+    fn stop_plan(&mut self) {
+        let Some(block) = self.plan.and_then(|index| self.blocks.get_mut(index)) else {
+            return;
+        };
+        if let BlockKind::Plan(steps) = &mut block.kind {
+            let at = steps
+                .iter()
+                .position(|step| step.state == crate::StepState::Active)
+                .or_else(|| steps.iter().position(|step| !step.over()));
+            if let Some(at) = at {
+                steps[at].state = crate::StepState::Stopped;
+                block.rev += 1;
+            }
+        }
+    }
+
     /// Ends the calls that the turn left running.
     fn end_calls(&mut self, cause: Cause) {
+        self.stop_plan();
         for block in &mut self.blocks[self.turn_start..] {
             if let BlockKind::Tool(tool) = &mut block.kind {
                 let mut end = |tool: &mut ToolCall| {
@@ -977,8 +1005,10 @@ impl Session {
             _ => self.new_tool(&id, about.parent.as_ref()),
         };
         self.change_tool(&slot.clone(), |tool| {
+            let claude = about.claude;
             let told = about.add_to(tool);
-            tools::merge_call(tool, &mut slot, call) || told
+            let changed = tools::merge_call(tool, &mut slot, call) || told;
+            (claude && tools::note_refusal(tool)) || changed
         });
         self.tools.insert(id, slot);
     }
@@ -997,8 +1027,10 @@ impl Session {
             None => self.new_tool(&id, about.parent.as_ref()),
         };
         self.change_tool(&slot.clone(), |tool| {
+            let claude = about.claude;
             let told = about.add_to(tool);
-            tools::merge_update(tool, &mut slot.titled, update.fields) || told
+            let changed = tools::merge_update(tool, &mut slot.titled, update.fields) || told;
+            (claude && tools::note_refusal(tool)) || changed
         });
         self.tools.insert(id, slot);
     }

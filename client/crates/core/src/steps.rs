@@ -16,6 +16,8 @@ pub enum StepState {
     Done,
     Skipped,
     Failed,
+    /// The turn was cut short while it was worked on.
+    Stopped,
 }
 
 impl Step {
@@ -23,7 +25,7 @@ impl Step {
     pub fn over(&self) -> bool {
         matches!(
             self.state,
-            StepState::Done | StepState::Skipped | StepState::Failed
+            StepState::Done | StepState::Skipped | StepState::Failed | StepState::Stopped
         )
     }
 }

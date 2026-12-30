@@ -649,7 +649,7 @@ fn queue_waits_for_the_user_after_an_abnormal_end() {
         ),
         (
             || failed(1, AcpError::new(-32603, "Internal error")),
-            "Error: Internal error (code -32603)",
+            "Error: Internal error",
         ),
         (
             || {
@@ -657,7 +657,7 @@ fn queue_waits_for_the_user_after_an_abnormal_end() {
                 error.data = Some(json!("disk full"));
                 failed(1, error)
             },
-            "Error: Internal error (code -32603)\ndisk full",
+            "Error: Internal error\ndisk full",
         ),
     ];
     for (end, notice) in ends {
@@ -1548,4 +1548,100 @@ fn a_user_may_write_the_words_of_an_interruption() {
     start(&mut s, "[Request interrupted by user]", 1);
     feed(&mut s, [user("[Request interrupted by user]")]);
     assert_eq!(outline(&s), ["user: [Request interrupted by user]"]);
+}
+
+/// The user said no: that was no failure of the agent.
+#[test]
+fn a_rejected_call_did_not_fail() {
+    for (option, rejected) in [("no", true), ("yes", false)] {
+        let mut s = session();
+        start(&mut s, "a", 1);
+        feed(&mut s, [tool("t", "Edit"), permission(7, "t")]);
+        let option = acp::PermissionOptionId::new(option);
+        assert_eq!(
+            s.answer_permission(PendingRequestId(7), Some(&option))
+                .len(),
+            1
+        );
+        assert!(!tool_block(&s, "t").rejected(), "it has not ended yet");
+        feed(&mut s, [tool_status("t", "failed")]);
+        assert_eq!(tool_block(&s, "t").rejected(), rejected);
+        assert!(!tool_block(&s, "t").stopped());
+    }
+}
+
+/// Claude's adapter replays a refused call without the mark it had live: only
+/// the words of the result tell it from a failure.
+#[test]
+fn a_rejection_that_claude_replays_without_its_mark_is_still_one() {
+    let refused = "User refused permission to run tool";
+    let cli =
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. x";
+    let claude = json!({"claudeCode": {"toolName": "Bash"}});
+    for (meta, output, rejected) in [
+        (&claude, json!(refused), true),
+        (&claude, json!([{"type": "text", "text": cli}]), true),
+        (&claude, json!(format!("Exit code 1\n{refused}")), false),
+        (&json!({}), json!(refused), false),
+    ] {
+        let mut s = session();
+        s.load_started(LoadId(1));
+        feed(
+            &mut s,
+            [
+                user("go"),
+                tool("t", "ls"),
+                update(
+                    json!({"sessionUpdate": "tool_call_update", "toolCallId": "t",
+                    "status": "failed", "rawOutput": output, "_meta": meta}),
+                ),
+                loaded(1, Ok(json!({}))),
+            ],
+        );
+        assert_eq!(tool_block(&s, "t").rejected(), rejected, "{output}");
+    }
+}
+
+#[test]
+fn a_replayed_rejection_is_told_as_one() {
+    for meta in [
+        json!({"claudeCode": {"toolName": "Bash", "nonExecutionKind": "user-rejected"}}),
+        json!({"com.subagent/tool": {"rejected": true}}),
+    ] {
+        let mut s = session();
+        s.load_started(LoadId(1));
+        feed(
+            &mut s,
+            [
+                user("go"),
+                tool("t", "A"),
+                update(
+                    json!({"sessionUpdate": "tool_call_update", "toolCallId": "t",
+                    "status": "failed", "_meta": meta}),
+                ),
+                loaded(1, Ok(json!({}))),
+            ],
+        );
+        assert!(tool_block(&s, "t").rejected());
+    }
+}
+
+/// An interrupted checklist looked as if the agent were still at it.
+#[test]
+fn a_cancelled_turn_stops_its_checklist() {
+    use sub_core::StepState::{Pending, Stopped};
+    let mut s = session();
+    start(&mut s, "a", 1);
+    feed(&mut s, [plan(&["one", "two"])]);
+    let states = |s: &Session| {
+        s.steps()
+            .unwrap()
+            .iter()
+            .map(|s| s.state)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(states(&s), [Pending, Pending]);
+    assert_eq!(s.cancel(), vec![Effect::Cancel]);
+    feed(&mut s, [finished(1, "cancelled")]);
+    assert_eq!(states(&s), [Stopped, Pending]);
 }

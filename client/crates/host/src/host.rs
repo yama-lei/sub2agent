@@ -764,11 +764,11 @@ impl Host {
                         .get(session)
                         .map(|x| x.agent.id.clone())
                         .unwrap_or_default();
-                    match why {
+                    match &why {
                         Some(why) => s.logf(&format!("session {session}: {agent} exited: {why}")),
                         None => s.logf(&format!("session {session}: {agent} exited")),
                     }
-                    s.lost(session, &Loss::Exited);
+                    s.lost(session, &Loss::Exited(why));
                 }
             }
         });
@@ -2830,7 +2830,7 @@ impl State {
                 {
                     match outcome.as_ref().err().and_then(RpcError::reason).as_deref() {
                         Some(LOST_CONNECTION) => self.lost(sid, &Loss::Connection),
-                        Some(LOST_AGENT) => self.lost(sid, &Loss::Exited),
+                        Some(LOST_AGENT) => self.lost(sid, &Loss::Exited(None)),
                         Some(LOST_UNSENT) => self.prompt_unsent(sid),
                         _ => self.finish_task(sid, outcome),
                     }

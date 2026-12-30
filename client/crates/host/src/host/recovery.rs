@@ -50,11 +50,22 @@ pub(super) struct Down {
 
 pub(super) enum Loss {
     Connection,
-    Exited,
+    /// With how it ended and what it said last, if that is known.
+    Exited(Option<String>),
     /// It ignored a cancel.
     Stuck,
     /// The conversation opened instead needed its account.
     Yielded,
+}
+
+impl Loss {
+    /// `text` and, if the agent said why it ended, that as well.
+    fn explain(&self, text: &str) -> String {
+        match self {
+            Loss::Exited(Some(why)) => format!("{text}: {why}"),
+            _ => text.into(),
+        }
+    }
 }
 
 /// The tool calls of one turn, in the order they appeared.
@@ -454,18 +465,17 @@ impl State {
         };
         if s.down.is_some() {
             let why = format!("{} stopped while reopening this conversation", s.agent.id);
+            let why = loss.explain(&why);
             return self.recovery_failed(sid, RpcError::new(INTERNAL, why));
         }
         if !s.recoverable(self) {
-            return self.end(
-                sid,
-                match loss {
-                    Loss::Connection => "the connection to the server was lost",
-                    Loss::Exited => "agent exited",
-                    Loss::Stuck => "agent did not finish after cancellation",
-                    Loss::Yielded => "another conversation needed its account",
-                },
-            );
+            let why = match loss {
+                Loss::Connection => "the connection to the server was lost",
+                Loss::Exited(_) => "agent exited",
+                Loss::Stuck => "agent did not finish after cancellation",
+                Loss::Yielded => "another conversation needed its account",
+            };
+            return self.end(sid, &loss.explain(why));
         }
         self.interrupt(sid, loss);
     }
@@ -478,10 +488,10 @@ impl State {
         let cloud = s.cloud();
         let why = match loss {
             Loss::Connection => "The connection to the server was lost",
-            Loss::Exited if cloud => "The cloud agent or the connection to it ended",
-            Loss::Exited => "The agent stopped unexpectedly",
+            Loss::Exited(_) if cloud => "The cloud agent or the connection to it ended",
+            Loss::Exited(_) => &loss.explain("The agent stopped unexpectedly"),
             Loss::Stuck => "The agent did not stop in time and was shut down",
-            Loss::Yielded => "Its account went to the conversation you were opening",
+            Loss::Yielded => "Another conversation took its account",
         };
         s.ready = false;
         s.offline = false;

@@ -761,6 +761,7 @@ mod tests {
                 time: Default::default(),
                 exit_code: None,
                 stopped: false,
+                rejected: false,
                 asked: None,
             };
             Block {

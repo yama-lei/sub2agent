@@ -14,7 +14,12 @@ pub(super) type Update = (String, Value);
 /// The agents that codex started, by thread. Codex runs each in a thread of
 /// its own; the editor sees them inside the call that started them.
 #[derive(Default)]
-pub(super) struct Agents(HashMap<String, Agent>);
+pub(super) struct Agents {
+    threads: HashMap<String, Agent>,
+    /// What the file changes that are not over yet are called, by item. The
+    /// request to approve one does not say what it changes.
+    changes: HashMap<String, String>,
+}
 
 struct Agent {
     session: String,
@@ -57,17 +62,24 @@ impl Agent {
 
 impl Agents {
     pub fn has(&self, thread: &str) -> bool {
-        self.0.contains_key(thread)
+        self.threads.contains_key(thread)
     }
 
     /// The session in which the user sees this thread.
     pub fn session<'a>(&'a self, thread: &'a str) -> &'a str {
-        self.0.get(thread).map_or(thread, |agent| &agent.session)
+        self.threads
+            .get(thread)
+            .map_or(thread, |agent| &agent.session)
+    }
+
+    /// What the user sees this running file change as.
+    pub fn change(&self, item: &str) -> Option<&str> {
+        self.changes.get(item).map(String::as_str)
     }
 
     /// A message of an agent is complete.
     pub fn said(&mut self, thread: &str, item: &Value) -> Vec<Update> {
-        let Some(agent) = self.0.get_mut(thread) else {
+        let Some(agent) = self.threads.get_mut(thread) else {
             return Vec::new();
         };
         let (id, said) = (text(item, "/id"), text(item, "/text"));
@@ -81,7 +93,7 @@ impl Agents {
 
     /// The turn of an agent is over.
     pub fn ended(&mut self, thread: &str, status: &str, why: &str) -> Option<Update> {
-        let agent = self.0.get_mut(thread)?;
+        let agent = self.threads.get_mut(thread)?;
         agent.end(status != "completed", why)
     }
 
@@ -91,23 +103,32 @@ impl Agents {
         let kind = text(item, "/kind");
         if text(item, "/type") == "subAgentActivity"
             && matches!(kind, "completed" | "interrupted")
-            && let Some(agent) = self.0.get_mut(text(item, "/agentThreadId"))
+            && let Some(agent) = self.threads.get_mut(text(item, "/agentThreadId"))
         {
             return agent.end(kind != "completed", "").into_iter().collect();
         }
         let session = self.session(thread).to_string();
-        let parent = self.0.get(thread).map(|agent| agent.parent.clone());
+        let parent = self.threads.get(thread).map(|agent| agent.parent.clone());
         let started = self.started(thread, &session, item, done, replay);
         let Some(mut update) = tool_update(item, done) else {
             return updates;
         };
+        if text(item, "/type") == "fileChange" {
+            let id = text(item, "/id");
+            if done {
+                self.changes.remove(id);
+            } else if !replay {
+                self.changes
+                    .insert(id.into(), text(&update, "/title").into());
+            }
+        }
         match started {
             Started::Known => return updates,
             Started::Running => update["status"] = "in_progress".into(),
             Started::No => {}
         }
         if let Some(parent) = parent {
-            updates.extend(self.0.get_mut(thread).and_then(Agent::say));
+            updates.extend(self.threads.get_mut(thread).and_then(Agent::say));
             if update.get("_meta").is_none() {
                 update["_meta"] = about(&[]);
             }
@@ -123,7 +144,7 @@ impl Agents {
                     "errored" | "interrupted" | "notFound" => true,
                     _ => continue,
                 };
-                if let Some(agent) = self.0.get_mut(thread) {
+                if let Some(agent) = self.threads.get_mut(thread) {
                     updates.extend(agent.end(failed, text(state, "/message")));
                 }
             }
@@ -152,7 +173,7 @@ impl Agents {
             }
             ("subAgentActivity", _) if text(item, "/kind") == "started" => {
                 let started = text(item, "/agentThreadId");
-                match self.0.get(started) {
+                match self.threads.get(started) {
                     // Codex tells it twice: at the start and the end of the item.
                     Some(agent) if agent.call != id || done => return Started::Known,
                     _ => vec![started],
@@ -164,12 +185,12 @@ impl Agents {
         if replay || threads.is_empty() || id.is_empty() {
             return Started::No;
         }
-        let parent = match self.0.get(thread) {
+        let parent = match self.threads.get(thread) {
             Some(agent) => agent.parent.clone(),
             None => id.to_string(),
         };
         for started in threads {
-            self.0.insert(
+            self.threads.insert(
                 started.to_string(),
                 Agent {
                     session: session.to_string(),
@@ -324,6 +345,9 @@ fn tool_update(item: &Value, done: bool) -> Option<Value> {
     if agent {
         facts.push(("subagent", true.into()));
     }
+    if done && text(item, "/status") == "declined" {
+        facts.push(("rejected", true.into()));
+    }
     let mut update = if done {
         let status = if ended_badly(item) {
             "failed"
@@ -366,7 +390,7 @@ fn tool_update(item: &Value, done: bool) -> Option<Value> {
 
 /// The command that Codex runs as `/bin/bash -lc '<command>'`. Anything but
 /// one plainly quoted word after the option stays as it is.
-fn unwrap_shell(command: &str) -> String {
+pub fn unwrap_shell(command: &str) -> String {
     unwrapped(command).unwrap_or_else(|| command.to_string())
 }
 

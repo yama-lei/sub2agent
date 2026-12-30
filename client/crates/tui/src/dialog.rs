@@ -218,10 +218,19 @@ impl Permission {
         let mut answers = vec![Line::default()];
         answers.extend(sub_render::plain(question, width));
         let focus = self.choices.append(&mut answers, width, muted);
-        let mut help = "press a number, or ↑/↓ and enter · esc to cancel".to_string();
-        if self.call.raw_input != self.news() {
-            help.push_str(" · ctrl+o raw input");
-        }
+        let help = if self.call.raw_input == self.news() {
+            fitting(width, &CHOOSE)
+        } else {
+            let [long, medium, short, last] = CHOOSE;
+            let hints = [
+                &format!("{long} · ctrl+o raw input"),
+                &format!("{medium} · ctrl+o raw input"),
+                &format!("{short} · ctrl+o raw"),
+                short,
+                last,
+            ];
+            fitting(width, &hints)
+        };
         Panel {
             detail,
             answers,
@@ -240,10 +249,21 @@ impl Permission {
         }
         if let Some(map) = input.as_object_mut() {
             let before = map.len();
-            // A title that loses characters on the screen shows less.
+            // Text that loses characters on the screen shows less.
             let title = self.call.title.as_str();
-            let whole = sub_render::sanitize(title) == title;
-            map.retain(|_, value| !whole || value.as_str() != Some(title));
+            let texts = self
+                .call
+                .content
+                .iter()
+                .filter_map(|content| match content {
+                    ToolContent::Text(text) => Some(text.as_str()),
+                    _ => None,
+                });
+            let said: Vec<&str> = std::iter::once(title)
+                .chain(texts)
+                .filter(|text| sub_render::sanitize(text) == *text)
+                .collect();
+            map.retain(|_, value| !value.as_str().is_some_and(|value| said.contains(&value)));
             if map.is_empty() && before > 0 {
                 return None;
             }
@@ -304,6 +324,20 @@ impl Permission {
     }
 }
 
+/// The first of these that fits; the last one if none does.
+pub fn fitting(width: u16, hints: &[&str]) -> String {
+    let fits = |hint: &&&str| crate::editor::columns(hint) <= width;
+    let hint = hints.iter().find(fits).or(hints.last());
+    hint.copied().unwrap_or_default().to_string()
+}
+
+const CHOOSE: [&str; 4] = [
+    "press a number, or ↑/↓ and enter · esc to cancel",
+    "↑/↓ and enter · esc to cancel",
+    "↑/↓ enter · esc cancel",
+    "esc cancel",
+];
+
 fn has_diff(call: &ToolCall) -> bool {
     call.content
         .iter()
@@ -357,7 +391,7 @@ impl Url {
             answers,
             focus,
             cursor: None,
-            help: "press a number, or ↑/↓ and enter · esc to cancel".to_string(),
+            help: fitting(width, &CHOOSE),
         }
     }
 }
@@ -460,7 +494,14 @@ impl Auth {
             answers,
             focus,
             cursor: None,
-            help: "press a number, or ↑/↓ and enter · ctrl+c twice to quit".to_string(),
+            help: fitting(
+                width,
+                &[
+                    "press a number, or ↑/↓ and enter · ctrl+c twice to quit",
+                    "↑/↓ enter · ctrl+c twice to quit",
+                    "ctrl+c twice to quit",
+                ],
+            ),
         }
     }
 }
@@ -506,6 +547,48 @@ mod tests {
         let panel = dialog.panel(80, false);
         let lines = panel.detail.iter().map(ToString::to_string);
         lines.chain([panel.help]).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The way out was cut off first in a narrow window.
+    #[test]
+    fn every_dialog_says_at_any_width_how_to_leave_it() {
+        let mut call = ToolCall::new("t");
+        call.title = "Edit a.txt".into();
+        call.raw_input = Some(serde_json::json!({"a": 1}));
+        call.content = vec![ToolContent::Diff {
+            path: "a".into(),
+            old: None,
+            new: "b".into(),
+        }];
+        let mut permission = Permission::new(PendingRequestId(1), call, &[]);
+        let mut url = Url::new(PendingRequestId(1), "hi", "https://example.com").expect("url");
+        for width in 10..90 {
+            for help in [
+                permission.panel(width, false).help,
+                url.panel(width, false).help,
+            ] {
+                assert!(help.contains("esc"), "{width}: {help}");
+                assert!(crate::editor::columns(&help) <= width, "{width}: {help}");
+            }
+        }
+        assert!(permission.panel(48, false).help.contains("ctrl+o"));
+    }
+
+    /// Claude sends the description of a command as its content as well.
+    #[test]
+    fn a_dialog_does_not_say_the_description_twice() {
+        let mut call = ToolCall::new("t");
+        call.kind = acp::ToolKind::Execute;
+        call.title = "cargo test".into();
+        call.content = vec![ToolContent::Text("Run the tests".into())];
+        call.raw_input = Some(serde_json::json!(
+            {"command": "cargo test", "description": "Run the tests"}));
+        let count = shown(call.clone()).matches("Run the tests").count();
+        assert_eq!(count, 1);
+        // What is not the same stays.
+        call.raw_input = Some(serde_json::json!(
+            {"command": "cargo test", "description": "Run the tests", "timeout": 5}));
+        assert!(shown(call).contains("timeout"));
     }
 
     #[test]

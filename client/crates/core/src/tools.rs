@@ -23,6 +23,8 @@ pub(crate) struct ToolSlot {
 /// `claudeCode`, our own Codex bridges in `com.subagent/tool`.
 #[derive(Debug, Default)]
 pub(crate) struct About {
+    /// Claude's adapter sent it.
+    pub claude: bool,
     /// The call of the subagent it belongs to.
     pub parent: Option<acp::ToolCallId>,
     pub name: Option<String>,
@@ -30,6 +32,7 @@ pub(crate) struct About {
     pub exit_code: Option<i32>,
     pub measured: Option<u64>,
     pub stopped: bool,
+    pub rejected: bool,
 }
 
 impl About {
@@ -43,6 +46,7 @@ impl About {
         let name = text(claude, "toolName").or_else(|| text(own, "name"));
         let number = |key: &str| own.and_then(|own| own.get(key));
         Self {
+            claude: claude.is_some(),
             parent: text(claude, "parentToolUseId")
                 .or_else(|| text(own, "parent"))
                 .map(acp::ToolCallId::new),
@@ -53,6 +57,8 @@ impl About {
                 .and_then(Value::as_i64)
                 .and_then(|code| i32::try_from(code).ok()),
             measured: number("durationMs").and_then(Value::as_u64),
+            rejected: text(claude, "nonExecutionKind").as_deref() == Some("user-rejected")
+                || number("rejected").and_then(Value::as_bool) == Some(true),
             stopped: matches!(
                 text(claude, "nonExecutionKind").as_deref(),
                 Some("interrupted" | "cancelled")
@@ -64,6 +70,7 @@ impl About {
     pub fn add_to(self, tool: &mut ToolCall) -> bool {
         let mut changed = self.subagent && !std::mem::replace(&mut tool.subagent, true);
         changed |= self.stopped && !std::mem::replace(&mut tool.stopped, true);
+        changed |= self.rejected && !std::mem::replace(&mut tool.rejected, true);
         if self.name.is_some() {
             changed |= set(&mut tool.name, self.name);
         }
@@ -75,6 +82,23 @@ impl About {
         }
         changed
     }
+}
+
+/// The result of a call that the user refused, from Claude's adapter and from
+/// Claude Code itself.
+const CLAUDE_REFUSED: [&str; 2] = [
+    "User refused permission to run tool",
+    "The user doesn't want to proceed with this tool use. The tool use was rejected",
+];
+
+/// Claude's adapter marks a refused call only live. When it replays one, only
+/// the result tells. What a command writes comes after its exit code.
+pub(crate) fn note_refusal(tool: &mut ToolCall) -> bool {
+    let raw = tool.raw_output.as_ref();
+    let text = raw.and_then(|raw| raw.as_str().or_else(|| raw.get(0)?.get("text")?.as_str()));
+    let refused = tool.status == acp::ToolCallStatus::Failed
+        && text.is_some_and(|text| CLAUDE_REFUSED.iter().any(|said| text.starts_with(said)));
+    refused && !std::mem::replace(&mut tool.rejected, true)
 }
 
 pub(crate) fn is_finished(status: acp::ToolCallStatus) -> bool {

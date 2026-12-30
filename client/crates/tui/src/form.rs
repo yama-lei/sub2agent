@@ -143,7 +143,15 @@ impl Form {
     pub fn panel(&mut self, width: u16) -> Panel {
         let mut panel = Panel {
             detail: vec![Line::styled("The agent asks", theme::SELECTED)],
-            help: "tab or ↑/↓ to move · space or ←/→ to choose · esc to cancel".to_string(),
+            help: crate::dialog::fitting(
+                width,
+                &[
+                    "tab or ↑/↓ to move · space or ←/→ to choose · esc to cancel",
+                    "↑/↓ move · ←/→ choose · esc cancel",
+                    "↑/↓ ←/→ · esc cancel",
+                    "esc cancel",
+                ],
+            ),
             ..Panel::default()
         };
         panel.detail.extend(sub_render::plain(&self.message, width));
@@ -507,6 +515,17 @@ mod tests {
             .iter()
             .filter_map(|code| form.key(&KeyEvent::new(*code, KeyModifiers::NONE)))
             .last()
+    }
+
+    #[test]
+    fn a_form_says_at_any_width_how_to_leave_it() {
+        let schema = acp::ElicitationSchema::new().boolean("agree", false);
+        let mut form = Form::new(PendingRequestId(1), "hi", &schema).expect("known fields");
+        for width in 10..90 {
+            let help = form.panel(width).help;
+            assert!(help.contains("esc"), "{width}: {help}");
+            assert!(crate::editor::columns(&help) <= width, "{width}: {help}");
+        }
     }
 
     #[test]

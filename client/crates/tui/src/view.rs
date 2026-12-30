@@ -351,11 +351,17 @@ fn draw_status(app: &App, frame: &mut Frame<'_>, rest: &mut Rect, now: Instant, 
         (_, Phase::Idle) if lost.is_some() => {
             let why = lost.and_then(|s| s.interruption.as_deref());
             let text = format!(
-                "{}. Your next message resumes the conversation.",
-                one_line(why.unwrap_or("The agent is not connected"))
+                "{}. Your next message resumes it.",
+                one_line(why.unwrap_or("The agent is not connected")).trim_end_matches('.')
             );
-            let area = take(rest, if rest.height > 6 { 2 } else { 1 });
-            return put(frame, area, &[Line::styled(text, theme::WARN)]);
+            let mut lines = sub_render::plain(&text, rest.width);
+            // Without room for all of it, what to do now comes first.
+            if lines.len() > usize::from(rest.height / 3).max(1) {
+                lines = vec![Line::raw("Your next message resumes this conversation.")];
+            }
+            let rows = u16::try_from(lines.len()).unwrap_or(1);
+            let area = take(rest, rows + u16::from(rest.height > 6));
+            return put(frame, area, &crate::blocks::styled(lines, theme::WARN));
         }
         (_, Phase::Idle) if offline => {
             let text = "The connection to the server was lost. Reconnecting…";
@@ -959,9 +965,19 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, rest: &mut Rect, now: Insta
     let help = if let Some(hint) = &app.hint {
         one_line(&hint.text)
     } else if muted {
-        "one moment… (keys typed now answer nothing)".to_string()
+        crate::dialog::fitting(
+            width,
+            &["one moment… (keys typed now answer nothing)", "one moment…"],
+        )
     } else if answers_height < panel.answers.len() && open.dialog.choices().is_some() {
-        "↑↓ move · resize to see all choices · esc cancel".to_string()
+        crate::dialog::fitting(
+            width,
+            &[
+                "↑↓ move · resize to see all choices · esc cancel",
+                "resize to see all · esc cancel",
+                "↑↓ move · esc cancel",
+            ],
+        )
     } else {
         panel.help
     };

@@ -459,3 +459,21 @@ fn sibling_configs_never_share_a_session_index_or_log() {
         }
     }
 }
+
+/// "agent exited" was all the user learned; the reason was in a log.
+#[cfg(unix)]
+#[test]
+fn an_agent_that_dies_at_the_start_says_why() {
+    let f = Fixture::new();
+    let mut cfg = f.mock_config(echo());
+    let script = "printf 'starting\\nerror: \\033[31mno such profile\\n\\n' >&2; exit 3";
+    cfg.local.agents[0].command = vec!["/bin/sh".into(), "-c".into(), script.into()];
+    let _r = Running::start(&f.paths, "1.0", cfg, fast());
+    let mut c = Client::dial(&f.paths, "1.0", "");
+    c.init(true);
+    let e = c.err("session/new", json!({ "cwd": f.ws, "mcpServers": [] }));
+    let why = e["message"].as_str().unwrap_or_default();
+    assert!(why.contains("exit status: 3"), "{why}");
+    assert!(why.contains("(its log: error: no such profile)"), "{why}");
+    assert!(!why.contains('\u{1b}'), "{why}");
+}

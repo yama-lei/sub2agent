@@ -249,6 +249,7 @@ fn step_mark(step: &Step) -> (&'static str, Style) {
         StepState::Done => ("✓", theme::DIM),
         StepState::Skipped => ("–", theme::DIM),
         StepState::Failed => ("✗", theme::ERROR),
+        StepState::Stopped => ("○", theme::DIM),
     }
 }
 

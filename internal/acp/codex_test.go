@@ -492,3 +492,38 @@ func TestResumedCodexThreadTellsWhatWasStopped(t *testing.T) {
 		})
 	}
 }
+
+// The approval said "Run /bin/bash -lc '…'" and the command once more, and of
+// a file change only that there was one.
+func TestCodexApprovalsNameTheCommandAndTheFile(t *testing.T) {
+	r := newLocalCodexRig()
+	title := func() string {
+		var p struct {
+			ToolCall struct {
+				Title    string
+				RawInput struct{ Command string }
+			}
+		}
+		if err := json.Unmarshal(r.lastClient(t).Params, &p); err != nil {
+			t.Fatal(err)
+		}
+		if in := p.ToolCall.RawInput.Command; in != "" && in != p.ToolCall.Title {
+			t.Errorf("title %q, input %q", p.ToolCall.Title, in)
+		}
+		return p.ToolCall.Title
+	}
+	r.b.FromAgent([]byte(`{"id":5,"method":"item/commandExecution/requestApproval","params":{"threadId":"th1","itemId":"c","command":"/bin/bash -lc 'rm -rf dist'"}}`))
+	if got := title(); got != "rm -rf dist" {
+		t.Errorf("command: %q", got)
+	}
+	item := `{"type":"fileChange","id":"f","status":"%s","changes":[{"path":"/p/calc.py","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-a\n+b\n"}]}`
+	r.b.FromAgent([]byte(`{"method":"item/started","params":{"threadId":"th1","item":` + strings.Replace(item, "%s", "inProgress", 1) + `}}`))
+	r.b.FromAgent([]byte(`{"id":7,"method":"item/fileChange/requestApproval","params":{"threadId":"th1","itemId":"f"}}`))
+	if got := title(); !strings.Contains(got, "calc.py") {
+		t.Errorf("file change: %q", got)
+	}
+	r.b.FromAgent([]byte(`{"method":"item/completed","params":{"threadId":"th1","item":` + strings.Replace(item, "%s", "declined", 1) + `}}`))
+	if end := string(r.lastClient(t).Params); !strings.Contains(end, `"rejected":true`) {
+		t.Errorf("declined: %s", end)
+	}
+}

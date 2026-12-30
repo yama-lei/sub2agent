@@ -324,6 +324,9 @@ func codexToolUpdate(it codexItem, done bool) map[string]any {
 	if it.DurationMs != nil {
 		about["durationMs"] = *it.DurationMs
 	}
+	if done && it.Status == "declined" {
+		about["rejected"] = true
+	}
 	u := map[string]any{"sessionUpdate": "tool_call", "toolCallId": it.ID, "status": "in_progress"}
 	if done {
 		u["sessionUpdate"], u["status"] = "tool_call_update", "completed"
