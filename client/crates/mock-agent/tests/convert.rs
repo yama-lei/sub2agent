@@ -458,6 +458,6 @@ fn errors_do_not_quote_the_file() {
     let output = convert(dir.path(), &["other.jsonl"]);
     assert_eq!(output.status.code(), Some(2));
     let said = stderr(&output);
-    assert!(said.contains("neither a Claude Code nor a Codex"), "{said}");
+    assert!(said.contains("not a transcript of"), "{said}");
     assert!(!said.contains("newt"), "{said}");
 }

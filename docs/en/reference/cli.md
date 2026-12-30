@@ -78,7 +78,7 @@ Enter `/` to see the available commands. Choose with ↑↓, complete with Tab a
 | `/exit`, `/quit` | Leave the interface. During a turn, choose to stop it, move it to the background or stay. |
 | `/clear`, `/new` | Start a new session with the current agent. |
 | `/agent` | Switch agents. Start fresh, or preview a handoff once the turn has ended. |
-| `/handoff` | Choose another agent and preview the text. Ctrl+Y confirms, Esc cancels. |
+| `/handoff` | Choose another agent and preview the text. Ctrl+Y confirms, Esc cancels, Tab adds or leaves out the project's earlier conversations. |
 | `/diff` | Show changes in the whole Git workspace, including those of other sessions in the folder. |
 | `/copy`, `/export` | Copy a reply or code, or export the conversation as Markdown. |
 | `/status`, `/context`, `/account` | Show the session and server connection, context use, and account and usage. |
@@ -90,7 +90,7 @@ Enter `/` to see the available commands. Choose with ↑↓, complete with Tab a
 
 When you switch sessions with **Alt+S** in the same interface, unsent drafts, text stashed with Ctrl+S and images still being read stay with their session. Switch back to continue editing. These drafts are not kept after you exit.
 
-**Rejoining** keeps the original agent and its current task. A **handoff** creates a new session and sends the filtered first request and recent excerpts with your next ordinary message. The current turn, queued messages and local commands must finish first. A handoff leaves out tool content, code blocks and common credentials, but check the target and the actual text before you confirm. See [background work and handoffs](../guide/quickstart.md#background) for the steps.
+**Rejoining** keeps the original agent and its current task. A **handoff** creates a new session and sends the filtered first request and recent excerpts with your next ordinary message. The current turn, queued messages and local commands must finish first. It also names a local folder with the full visible conversation for the new agent to look things up in. The excerpts leave out tool content, code blocks and common credentials, but check the target and the actual text before you confirm. See [background work and handoffs](../guide/quickstart.md#background) for the steps.
 
 ### Codex workflows
 

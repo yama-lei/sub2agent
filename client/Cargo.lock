@@ -3238,6 +3238,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sub-history"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "pretty_assertions",
+ "serde_json",
+ "sub-wire",
+ "tempfile",
+]
+
+[[package]]
 name = "sub-host"
 version = "0.0.0"
 dependencies = [
@@ -3250,6 +3262,7 @@ dependencies = [
  "sha2 0.11.3",
  "socket2",
  "sub-gate",
+ "sub-history",
  "sub-wire",
  "tempfile",
  "thiserror 2.0.21",
@@ -3265,6 +3278,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "serde_json",
+ "sub-history",
  "tempfile",
  "tokio",
  "tokio-util",

@@ -54,6 +54,9 @@ pub enum Action {
     Agent(usize, Option<bool>),
     /// Set the server and key, then come back to the list of agents.
     Connect,
+    /// Preview the handoff to the agent at this place, with the project's
+    /// earlier conversations or without.
+    Review(usize, bool),
     /// Frozen preview, only produced by an explicit confirmation.
     Handoff(usize, String),
     /// What the exit dialog chose.
@@ -171,6 +174,7 @@ impl Page {
             {
                 reader.confirm();
             }
+            Kind::Reader(reader) if key.code == KeyCode::Tab => reader.switch(),
             Kind::Account(_) | Kind::Reader(_) if !matches!(key.modifiers, KeyModifiers::NONE) => {}
             Kind::Account(_) | Kind::Reader(_) => match key.code {
                 KeyCode::Up => self.wheel(-1),

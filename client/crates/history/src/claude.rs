@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::Event;
 use super::Transcript;
+use super::added_context;
 use super::json_lines;
 use super::short_path;
 use super::text;
@@ -20,9 +21,12 @@ pub fn is_line(line: &Value) -> bool {
     matches!(text(line, "type"), "user" | "assistant") && line["message"].is_object()
 }
 
-pub fn read(path: &Path, lines: &[Value]) -> anyhow::Result<Transcript> {
+pub const NAME: &str = "Claude Code";
+
+/// The conversation without its subagents.
+pub fn read(lines: &[Value]) -> Transcript {
     let mut transcript = Transcript {
-        agent: "Claude Code",
+        agent: NAME,
         cwd: lines
             .iter()
             .find_map(|line| line["cwd"].as_str())
@@ -30,13 +34,12 @@ pub fn read(path: &Path, lines: &[Value]) -> anyhow::Result<Transcript> {
         ..Transcript::default()
     };
     Reader::new(&mut transcript, None).lines(lines);
-    read_subagents(path, &mut transcript)?;
-    Ok(transcript)
+    transcript
 }
 
 /// Reads `<session>/subagents/*.jsonl`; the `.meta.json` next to each one
 /// names the tool call that started it.
-fn read_subagents(path: &Path, transcript: &mut Transcript) -> anyhow::Result<()> {
+pub fn read_subagents(path: &Path, transcript: &mut Transcript) -> anyhow::Result<()> {
     let dir = path.with_extension("").join("subagents");
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
@@ -64,7 +67,7 @@ fn read_subagents(path: &Path, transcript: &mut Transcript) -> anyhow::Result<()
             continue;
         };
         let (lines, unreadable) =
-            json_lines(&file).with_context(|| format!("reading {}", file.display()))?;
+            json_lines(&file, false).with_context(|| format!("reading {}", file.display()))?;
         Reader::new(transcript, Some(parent)).lines(&lines);
         transcript.unreadable += unreadable;
         transcript.subagents += 1;
@@ -213,6 +216,7 @@ impl<'a> Reader<'a> {
                     answers = true;
                     self.result(block, &line["toolUseResult"]);
                 }
+                "text" if added_context(text(block, "text")) => {}
                 "text" => add_line(&mut prompt, text(block, "text")),
                 "image" => add_line(&mut prompt, "[image]"),
                 _ => {}

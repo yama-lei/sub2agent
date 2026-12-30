@@ -6,6 +6,8 @@
 //! the lock waits for a peer, since every peer has an outbox.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,7 @@ use sub_wire::config::ClientConfig;
 
 use crate::agents::{Agent, PromptCaps};
 use crate::display::{self, Update};
+use crate::handoff;
 use crate::index::{Index, SessionRecord};
 use crate::jsonrpc::{
     AUTH_REQUIRED, CANCELLED, INTERNAL, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Msg,
@@ -40,6 +43,7 @@ pub const EXT_SESSION: &str = "com.subagent/session";
 pub const EXT_BACKGROUND: &str = "com.subagent/background";
 pub const EXT_STOP: &str = "com.subagent/stop";
 pub const EXT_RENAME: &str = "com.subagent/rename";
+pub const EXT_HANDOFF: &str = "com.subagent/handoff";
 pub const EXT_PRINT: &str = "com.subagent/print";
 pub const METHOD_AGENT_LIST: &str = "_com.subagent/agents/list";
 pub const METHOD_STATUS: &str = "_com.subagent/session/status";
@@ -48,6 +52,8 @@ pub const METHOD_DETACH: &str = "_com.subagent/session/detach";
 pub const METHOD_BACKGROUND: &str = "_com.subagent/session/background";
 pub const METHOD_STOP: &str = "_com.subagent/session/stop";
 pub const METHOD_RENAME: &str = "_com.subagent/session/rename";
+/// Writes earlier conversations as text for the agent that takes over.
+pub const METHOD_HANDOFF: &str = "_com.subagent/session/handoff";
 /// Sent to clients with the session extension when a status changes.
 pub const METHOD_STATUS_CHANGED: &str = "_com.subagent/session/status_changed";
 pub const META_AGENT_ID: &str = "com.subagent/agentId";
@@ -114,6 +120,8 @@ pub struct Options {
     /// Where to look for the conversations of the agents' own programs.
     /// `None` lists none.
     pub native: Option<NativeHomes>,
+    /// Where the history for a handoff is written. `None` offers none.
+    pub handoff: Option<PathBuf>,
 }
 
 impl Options {
@@ -128,6 +136,7 @@ impl Options {
             timers: Timers::default(),
             outbox_limit: crate::outbox::DEFAULT_LIMIT,
             native: None,
+            handoff: None,
         }
     }
 }
@@ -155,6 +164,7 @@ struct State {
     timers: Timers,
     outbox_limit: usize,
     native: Option<NativeHomes>,
+    handoff: Option<PathBuf>,
     conns: HashMap<u64, Conn>,
     live: HashMap<String, Session>,
     /// Running and stopping agents until each has been reaped.
@@ -171,6 +181,7 @@ struct OptIn {
     background: bool,
     stop: bool,
     rename: bool,
+    handoff: bool,
     print: bool,
 }
 
@@ -549,6 +560,7 @@ impl Host {
                 timers: opts.timers,
                 outbox_limit: opts.outbox_limit,
                 native: opts.native,
+                handoff: opts.handoff,
                 conns: HashMap::new(),
                 live: HashMap::new(),
                 processes: BTreeSet::new(),
@@ -921,6 +933,7 @@ impl State {
             background: false,
             stop: false,
             rename: false,
+            handoff: false,
             print: false,
         };
         self.conns.get(&conn).map_or(&NONE, |c| &c.opt_in)
@@ -1099,6 +1112,10 @@ impl State {
                 self.fail(conn, id, needs(EXT_RENAME))
             }
             METHOD_RENAME => self.rename(conn, id, &msg, &p),
+            METHOD_HANDOFF if !opt_in.session || !opt_in.handoff || self.handoff.is_none() => {
+                self.fail(conn, id, needs(EXT_HANDOFF));
+            }
+            METHOD_HANDOFF => self.write_handoff(conn, id, &msg, &p),
             "session/set_mode" | "session/set_config_option" | "session/set_model" => {
                 self.forward(conn, id, &msg, &p);
             }
@@ -1146,6 +1163,7 @@ impl State {
             background: v1(EXT_BACKGROUND),
             stop: v1(EXT_STOP),
             rename: v1(EXT_RENAME),
+            handoff: v1(EXT_HANDOFF),
             print: v1(EXT_PRINT),
         };
         if declared["_meta"].get(EXT_PRINT).is_some() && !(opt_in.print && opt_in.session) {
@@ -1167,7 +1185,7 @@ impl State {
         // The Host cannot route the later URL completion to its origin.
         c.display.url = false;
         c.opt_in = opt_in;
-        let result = json!({
+        let mut result = json!({
             "protocolVersion": 1,
             "agentCapabilities": {
                 "loadSession": true,
@@ -1186,6 +1204,9 @@ impl State {
             "agentInfo": { "name": "sub2agent-host", "title": "sub2agent Local Host", "version": self.version },
             "authMethods": [],
         });
+        if self.handoff.is_some() {
+            result["agentCapabilities"]["_meta"][EXT_HANDOFF] = json!({ "version": 1 });
+        }
         self.reply(conn, id, raw(&result));
     }
 
@@ -1319,17 +1340,9 @@ impl State {
         });
     }
 
-    /// Looks for the conversations of the agents' own programs and goes on
-    /// with them. Reading the files takes a while, so other requests are
-    /// served meanwhile.
-    fn scan(
-        &mut self,
-        conn: u64,
-        ws: String,
-        limit: usize,
-        then: impl FnOnce(&mut State, Vec<Found>) + Send + 'static,
-    ) {
-        let places: Vec<_> = match (&self.native, self.config()) {
+    /// Where the conversations of the agents in use are.
+    fn places(&self) -> Vec<native::Place> {
+        match (&self.native, self.config()) {
             (Some(homes), Ok(cfg)) => {
                 let off = |id: &str| {
                     let mut entries = cfg.local.agents.iter();
@@ -1342,7 +1355,20 @@ impl State {
                     .collect()
             }
             _ => Vec::new(),
-        };
+        }
+    }
+
+    /// Looks for the conversations of the agents' own programs and goes on
+    /// with them. Reading the files takes a while, so other requests are
+    /// served meanwhile.
+    fn scan(
+        &mut self,
+        conn: u64,
+        ws: String,
+        limit: usize,
+        then: impl FnOnce(&mut State, Vec<Found>) + Send + 'static,
+    ) {
+        let places = self.places();
         let Some(host) = self.me.upgrade().filter(|_| !places.is_empty()) else {
             return then(self, Vec::new());
         };
@@ -1934,6 +1960,90 @@ impl State {
             })
         });
         self.send(conn, &Msg::answer(id, outcome));
+    }
+
+    /// Writes what was said here, and in the project's other conversations
+    /// unless the user left those out, for another agent to read.
+    fn write_handoff(&mut self, conn: u64, id: Raw, msg: &Msg, p: &Params) {
+        let job = self.check_generation(p).and_then(|sid| {
+            let params: Value = decode(msg.params.as_deref()).unwrap_or_default();
+            let Some(project) = params["project"].as_bool() else {
+                let why = "project must be true or false";
+                return Err(RpcError::new(INVALID_PARAMS, why));
+            };
+            self.handoff_job(conn, &sid, project)
+        });
+        let (job, host) = match (job, self.me.upgrade()) {
+            (Ok(job), Some(host)) => (job, host),
+            (Err(e), _) => return self.fail(conn, id, e),
+            (_, None) => return,
+        };
+        let work = move || {
+            let made = std::panic::catch_unwind(AssertUnwindSafe(|| handoff::write(job)))
+                .unwrap_or_else(|_| Err("a conversation could not be read".into()));
+            host.with(|s| match made {
+                _ if !s.conns.contains_key(&conn) => {}
+                Ok(made) => s.reply(conn, id, raw(&made)),
+                Err(why) => s.fail(conn, id, RpcError::new(INTERNAL, why)),
+            });
+        };
+        let thread = std::thread::Builder::new().name("host-handoff".into());
+        if let Err(e) = thread.spawn(work) {
+            self.logf(&format!("handoff: {e}"));
+        }
+    }
+
+    fn handoff_job(&self, conn: u64, sid: &str, project: bool) -> Result<handoff::Job, RpcError> {
+        let internal = |why: String| RpcError::new(INTERNAL, why);
+        let attached = self.live.get(sid).filter(|s| s.clients.contains(&conn));
+        let Some(session) = attached else {
+            return Err(RpcError::new(NOT_FOUND, "the session is not attached"));
+        };
+        let Some(dir) = self.handoff.clone() else {
+            return Err(internal("handoff is not set up".into()));
+        };
+        let cfg = self.config().map_err(internal)?;
+        let policy = sub_gate::Policy {
+            shell: sub_gate::Shell::Deny,
+            deny_paths: cfg.policy.deny_paths.clone(),
+            add_dirs: Vec::new(),
+        };
+        let workspace = session.rec.workspace.clone();
+        let home = self.native.as_ref().map(|homes| homes.home.as_path());
+        let gate = sub_gate::Gate::new(Path::new(&workspace), home, policy)
+            .map_err(|e| internal(e.to_string()))?;
+        let live = |s: &Session| handoff::Live {
+            rec: s.rec.clone(),
+            updates: s.journal.lines.iter().map(display::Update::line).collect(),
+            truncated: s.journal.truncated,
+        };
+        // Another sign-in's conversations stay with it.
+        let scope = crate::cloud::scope(&cfg);
+        let own = |rec: &SessionRecord| {
+            !rec.source.starts_with(crate::cloud::PREFIX) || scope.as_ref() == Some(&rec.source)
+        };
+        let others = project.then(|| {
+            let same = |s: &&Session| {
+                s.rec.id != sid && s.rec.workspace == workspace && !s.opening() && own(&s.rec)
+            };
+            self.live.values().filter(same).map(live).collect()
+        });
+        let (known, foreign): (Vec<_>, Vec<_>) = self
+            .index
+            .list(Some(&workspace))
+            .into_iter()
+            .cloned()
+            .partition(own);
+        Ok(handoff::Job {
+            dir,
+            gate,
+            current: live(session),
+            others,
+            places: self.places(),
+            known,
+            hidden: foreign.into_iter().map(|rec| rec.native_id).collect(),
+            workspace,
+        })
     }
 
     /// An explicit stop is bound to the task the user saw. It must not

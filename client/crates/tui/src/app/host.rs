@@ -75,7 +75,7 @@ impl App {
         self.agent_label().is_some() || self.agents.relay.as_ref() == Some(&self.command)
     }
 
-    fn snapshot(&self) -> Option<&HostStatus> {
+    pub(super) fn snapshot(&self) -> Option<&HostStatus> {
         self.session.as_ref()?.host_status()
     }
 

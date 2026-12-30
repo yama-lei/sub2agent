@@ -12,6 +12,7 @@ pub mod client;
 pub mod cloud;
 pub mod codex;
 mod display;
+pub mod handoff;
 pub mod host;
 pub mod index;
 pub mod ipc;

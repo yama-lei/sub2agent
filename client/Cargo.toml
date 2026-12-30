@@ -27,6 +27,7 @@ sub-tui = { path = "crates/tui" }
 sub-gate = { path = "crates/gate" }
 sub-pty = { path = "crates/pty" }
 sub-remote = { path = "crates/remote" }
+sub-history = { path = "crates/history" }
 sub-host = { path = "crates/host" }
 sub-mock-agent = { path = "crates/mock-agent" }
 sub-wire = { path = "crates/wire" }

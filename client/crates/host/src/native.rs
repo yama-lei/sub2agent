@@ -71,6 +71,7 @@ pub(crate) struct Place {
 
 pub(crate) struct Found {
     pub rec: SessionRecord,
+    pub path: PathBuf,
     /// Another program may have it open.
     pub open: bool,
 }
@@ -100,7 +101,11 @@ pub(crate) fn scan(places: &[Place], workspace: &str, limit: usize) -> Vec<Found
                 native_id: s.id,
                 outcome: OUTCOME.into(),
             };
-            out.push(Found { rec, open: s.open });
+            out.push(Found {
+                rec,
+                path: s.path,
+                open: s.open,
+            });
         }
     }
     out

@@ -24,6 +24,7 @@ const RECENT: Duration = Duration::from_secs(120);
 pub struct NativeSession {
     /// The agent's own id for it.
     pub id: String,
+    pub path: PathBuf,
     /// Empty when it could not be read.
     pub title: String,
     pub changed: SystemTime,
@@ -67,6 +68,7 @@ pub fn native_sessions(root: &Path, agent: &str, cwd: &Path, limit: usize) -> Ve
             };
             Some(NativeSession {
                 id,
+                path,
                 title,
                 changed,
                 open,

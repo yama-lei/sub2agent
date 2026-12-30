@@ -100,6 +100,11 @@ impl Update {
             }
     }
 
+    /// The whole update, as the agent sent it.
+    pub fn line(&self) -> Arc<[u8]> {
+        self.original.clone()
+    }
+
     pub fn replayable(&self) -> bool {
         !matches!(self.kind, Kind::Notice)
     }
