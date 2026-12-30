@@ -42,6 +42,9 @@ pub struct HelloPayload {
     pub last_server_seq: u64,
     #[serde(skip_serializing_if = "empty")]
     pub env_meta: BTreeMap<String, String>,
+    /// A session of the same user that this new one takes over from.
+    #[serde(skip_serializing_if = "empty")]
+    pub replaces: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcripts: Option<TranscriptHello>,
 }
@@ -63,6 +66,16 @@ pub struct WelcomePayload {
     pub gap: bool,
     #[serde(skip_serializing_if = "empty")]
     pub last_client_seq: u64,
+    /// The agent is gone: the rest of its output follows, and nothing the
+    /// client sends reaches it.
+    #[serde(skip_serializing_if = "empty")]
+    pub ended: bool,
+    /// The turn was cancelled because the client was away too long.
+    #[serde(skip_serializing_if = "empty")]
+    pub cancelled: bool,
+    /// After how many milliseconds without a client that happens.
+    #[serde(skip_serializing_if = "empty")]
+    pub offline_cancel_ms: i64,
     #[serde(skip_serializing_if = "empty")]
     pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

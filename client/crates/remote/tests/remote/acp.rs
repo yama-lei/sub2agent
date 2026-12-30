@@ -62,14 +62,14 @@ while True:
 "#;
 
 /// The editor's end of `sub acp`.
-struct Editor {
+pub struct Editor {
     to: DuplexStream,
     from: Lines<BufReader<DuplexStream>>,
     done: JoinHandle<Result<(), String>>,
 }
 
 impl Editor {
-    fn start(config: ClientConfig, server: &Server) -> Editor {
+    pub fn start(config: ClientConfig, server: &Server) -> Editor {
         let session = server.options("claude");
         let reloaded = config.clone();
         let options = AcpOptions {
@@ -94,12 +94,12 @@ impl Editor {
         Editor { to, from, done }
     }
 
-    async fn send(&mut self, message: Value) {
+    pub async fn send(&mut self, message: Value) {
         let line = format!("{message}\n");
         self.to.write_all(line.as_bytes()).await.unwrap();
     }
 
-    async fn next(&mut self) -> Value {
+    pub async fn next(&mut self) -> Value {
         let line = tokio::time::timeout(Duration::from_secs(20), self.from.next_line())
             .await
             .expect("the editor waited 20s")
@@ -110,7 +110,7 @@ impl Editor {
 
     /// The reply to `id`; answers permission requests on the way, and keeps
     /// the updates it passes.
-    async fn reply(&mut self, id: i64, updates: &mut Vec<Value>) -> Value {
+    pub async fn reply(&mut self, id: i64, updates: &mut Vec<Value>) -> Value {
         loop {
             let m = self.next().await;
             if m["method"] == "session/request_permission" {
@@ -124,7 +124,7 @@ impl Editor {
         }
     }
 
-    async fn end(self) -> Result<(), String> {
+    pub async fn end(self) -> Result<(), String> {
         drop(self.to);
         tokio::time::timeout(Duration::from_secs(20), self.done)
             .await
@@ -141,7 +141,7 @@ fn acp_agent() -> Agent<'static> {
     }
 }
 
-fn initialize(id: i64) -> Value {
+pub fn initialize(id: i64) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true}}})
 }
 
@@ -345,11 +345,12 @@ async fn acp_sign_in_then_retry_reloads_config() {
     assert_eq!(editor.end().await, Ok(()));
 }
 
-/// The connection broke while the agent worked on a prompt: the editor is
-/// told the result is unknown, and nothing is sent again.
+/// The connection stays away while the agent works on a prompt: the editor
+/// is told the result is unknown, and nothing is sent again.
 #[tokio::test(flavor = "multi_thread")]
 async fn acp_request_lost_with_the_connection_is_reported_and_not_resent() {
-    let Some(server) = Server::start(&[acp_agent()]) else {
+    let extra = "offline_cancel = \"1s\"";
+    let Some(server) = Server::start_config(&[acp_agent()], "3s", "1s", "none", extra) else {
         return;
     };
     let relay = Relay::start(&server.address).await;
@@ -370,19 +371,22 @@ async fn acp_request_lost_with_the_connection_is_reported_and_not_resent() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    relay.refuse(Duration::from_secs(5));
     relay.cut();
     let lost = editor.reply(3, &mut updates).await;
     assert_eq!(lost["error"]["message"], LOST_REQUEST, "{lost}");
+    // By now the server has dropped the session. The next prompt learns so
+    // and is known not to have run.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    editor.send(json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"fs1","prompt":[{"type":"text","text":"hang"}]}})).await;
+    let unsent = editor.reply(4, &mut updates).await;
+    assert_eq!(unsent["error"]["data"]["reason"], "notSent", "{unsent}");
     let end = tokio::time::timeout(Duration::from_secs(20), editor.done)
         .await
         .unwrap()
         .unwrap();
     let why = end.unwrap_err();
-    assert!(why.starts_with("connection lost"), "{why}");
-    assert_eq!(
-        relay.connections.load(std::sync::atomic::Ordering::SeqCst),
-        1
-    );
+    assert!(why.contains("ended while disconnected"), "{why}");
 }
 
 /// A real stdio MCP client inside the fake vendor. A cancellation must

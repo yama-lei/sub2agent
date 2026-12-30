@@ -764,6 +764,7 @@ impl App {
                         );
                     }
                 }
+                Effect::Return(text) => self.composer.take_back(&[text]),
                 Effect::Shell(command) => commands.push(command),
                 answer => answers.push(answer),
             }
@@ -787,7 +788,7 @@ impl App {
                 Effect::AnswerElicitation { id, response } => {
                     connection.respond_elicitation(id, response);
                 }
-                Effect::Prompt(_) | Effect::Shell(_) | Effect::Cancel => {}
+                Effect::Prompt(_) | Effect::Shell(_) | Effect::Cancel | Effect::Return(_) => {}
             }
         }
     }

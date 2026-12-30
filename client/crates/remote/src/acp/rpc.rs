@@ -144,6 +144,16 @@ pub fn id_key(id: &str) -> String {
 
 /// The error reply to a request; no id is `null`.
 pub fn error_response(id: Option<&RawJson>, code: i64, message: &str) -> Vec<u8> {
+    error_with(id, code, message, Field::default())
+}
+
+/// Like `error_response`, with a `data.reason` the Local Host acts on.
+pub fn error_reason(id: Option<&RawJson>, code: i64, message: &str, reason: &str) -> Vec<u8> {
+    let data = RawJson::of(&serde_json::json!({ "reason": reason })).ok();
+    error_with(id, code, message, Field(data))
+}
+
+fn error_with(id: Option<&RawJson>, code: i64, message: &str, data: Field) -> Vec<u8> {
     let id = id.cloned().or_else(|| RawJson::parse("null").ok());
     Msg {
         jsonrpc: "2.0".into(),
@@ -154,7 +164,7 @@ pub fn error_response(id: Option<&RawJson>, code: i64, message: &str) -> Vec<u8>
         error: Some(RpcError {
             code,
             message: message.into(),
-            data: Field::default(),
+            data,
         }),
     }
     .encode_plain()

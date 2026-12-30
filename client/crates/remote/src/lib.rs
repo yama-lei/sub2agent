@@ -19,6 +19,7 @@ mod hints;
 mod link;
 pub mod machine;
 mod mcp;
+mod outbox;
 mod proxy;
 pub mod push;
 mod session;

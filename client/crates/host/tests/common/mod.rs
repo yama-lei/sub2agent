@@ -138,6 +138,7 @@ pub fn fast() -> Timers {
         reconnect: Duration::from_millis(1500),
         cancel_grace: Duration::from_millis(500),
         unload: Duration::from_millis(300),
+        retry: Duration::from_millis(50),
     }
 }
 

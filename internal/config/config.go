@@ -126,6 +126,9 @@ type ServerConfig struct {
 	Listen        string `toml:"listen"`
 	DataDir       string `toml:"data_dir"`
 	IdleHibernate string `toml:"idle_hibernate"`
+	// OfflineCancel is how long an ACP agent goes on without its client
+	// before the turn is cancelled. Default "2m".
+	OfflineCancel string `toml:"offline_cancel"`
 	SpoolBytes    int    `toml:"spool_bytes"`
 	// Keepalive is how often the gateway pings an attached client; a client
 	// silent for three intervals is detached (the session lingers). Default "20s".

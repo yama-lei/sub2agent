@@ -907,3 +907,56 @@ exit 1
     assert!(app.ended());
     stop_host(app.dir.path());
 }
+
+/// Losing the agent keeps the conversation on screen: it says so, gives a
+/// message back that could not be sent, and goes on when the agent returns.
+#[test]
+fn a_lost_agent_is_shown_and_an_unsent_message_returns_to_the_input() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (setup, agent) = setup(dir.path());
+    let broken = dir.path().join("broken");
+    let script = format!(
+        "[ ! -e '{}' ] || exit 1; echo $$ > '{}'; exec '{}' --scenario '{}'",
+        broken.display(),
+        dir.path().join("lost.pid").display(),
+        mock_agent().display(),
+        dir.path().join("host-scenario.json").display()
+    );
+    let command = serde_json::to_string(&["sh", "-c", &script]).expect("json");
+    let text = format!("[[local.agents]]\nid = \"mock\"\nname = \"Mock\"\ncommand = {command}\n");
+    std::fs::write(config(dir.path()), text).expect("config");
+    let pid = dir.path().join("lost.pid");
+    let mut app = setup.run(dir, &agent);
+    app.see("Mock Fast");
+    app.send("slow job");
+    app.see("Working");
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::write(&broken, "").expect("broken");
+    let pid = std::fs::read_to_string(pid).expect("pid");
+    crate::harness::signal("KILL", pid.trim().parse().expect("pid"));
+    app.see("this turn was interrupted");
+    app.see("Your next message resumes the conversation");
+    assert!(!app.text().contains("reason"), "{}", app.text());
+
+    app.keys("please go on\r");
+    app.see("Your message was not");
+    app.until("the message in the input box", |screen| {
+        crate::harness::cursor_row(screen).contains("please go on")
+    });
+    // The new process of the agent knows the conversation, as a real one.
+    let index = std::fs::read(app.dir.path().join("config/host/sessions.json")).expect("index");
+    let index = String::from_utf8(index).expect("text");
+    let native = index.split("\"nativeId\":").nth(1).expect("native id");
+    let native = native.split('"').nth(1).expect("native id");
+    let mut known = scenario();
+    known["sessions"] = json!([{"session_id": native, "cwd": app.dir.path()}]);
+    std::fs::write(app.dir.path().join("host-scenario.json"), known.to_string()).expect("scenario");
+    std::fs::remove_file(&broken).expect("repair");
+    app.keys("\r");
+    app.see("Quick answer");
+    app.gone("Your next message resumes");
+    app.send("/exit");
+    assert!(app.ended(), "sub-next failed:\n{}", app.text());
+    let dir = app.take_dir();
+    stop_host(dir.path());
+}

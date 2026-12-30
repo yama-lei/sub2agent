@@ -37,6 +37,7 @@ macro_rules! payloads {
                 };
                 match &self.kind {
                     $(FrameType::$kind => raw.decode().map(Payload::$kind),)*
+                    FrameType::Ack => Err(JsonError::new("an ack has no payload")),
                     FrameType::Other(kind) => {
                         Err(JsonError::new(format!("unknown frame type {}", quote_short(kind))))
                     }

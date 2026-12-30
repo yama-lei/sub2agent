@@ -7,6 +7,7 @@ mod account;
 mod acp;
 mod dial;
 mod mcp;
+mod reattach;
 mod relay;
 mod server;
 mod session;

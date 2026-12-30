@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 use crate::dial::Socket;
 use crate::error::Error;
 
-/// The frame as it goes out. Nothing has a `seq`: only the server's frames
-/// are numbered.
+/// The frame as it goes out, without a `seq`: only the messages of an
+/// [`Outbox`](crate::outbox::Outbox) are numbered.
 pub(crate) fn frame<T: Serialize + ?Sized>(
     kind: FrameType,
     id: &str,
@@ -142,6 +142,10 @@ impl Link {
     /// How many replies may or may not have arrived.
     pub fn unproven(&self) -> usize {
         self.arrived().unproven.len()
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.dead.is_cancelled()
     }
 
     /// Ends all sending and reading at once.

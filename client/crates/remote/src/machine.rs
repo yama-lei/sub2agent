@@ -215,6 +215,7 @@ impl Machine<'_> {
                     status: Some(404), ..
                 } => Error::Dial {
                     status: Some(404),
+                    down: false,
                     message: "this server does not offer MCP. Whoever runs it can switch it on \
                               with [mcp] enabled = true."
                         .into(),

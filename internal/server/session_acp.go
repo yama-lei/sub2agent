@@ -10,6 +10,7 @@ import (
 	"log"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"github.com/yama-lei/sub2agent/internal/acp"
 	"github.com/yama-lei/sub2agent/internal/drivers"
@@ -126,7 +127,23 @@ func (s *Session) emitACP(raw []byte) {
 	if err != nil {
 		return
 	}
+	if s.re != nil {
+		s.emitReattach(env, raw)
+		return
+	}
 	s.emit(env)
+}
+
+// toAgent passes on a message that the policy let through.
+func (s *Session) toAgent(raw []byte) {
+	if s.native != nil && !s.nativeInput(raw) {
+		return
+	}
+	if s.codex != nil {
+		s.codex.FromClient(raw)
+	} else {
+		s.writeAgent(raw)
+	}
 }
 
 // writeAgent writes one message line to the agent's stdin.
@@ -146,7 +163,15 @@ func (s *Session) cancelProcess() {
 		select {
 		case <-s.procDone:
 		default:
-			_ = syscall.Kill(-s.cmd.Process.Pid, syscall.SIGTERM)
+			pid, done := s.cmd.Process.Pid, s.procDone
+			_ = syscall.Kill(-pid, syscall.SIGTERM)
+			time.AfterFunc(3*time.Second, func() {
+				select {
+				case <-done:
+				default:
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			})
 		}
 	}
 }
