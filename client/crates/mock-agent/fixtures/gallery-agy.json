@@ -1,0 +1,24 @@
+{
+  "agent_info": {"title": "Fixture: gallery-agy"},
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "",
+      "steps": [
+        {"text": {"text": "First some questions.", "ms": 200}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-ask", "title": "Run ask_question", "kind": "other", "status": "in_progress", "rawInput": {"questions": [{"question": "Which language should the tool be written in?", "options": ["(Recommended) Go", "Rust", "TypeScript"], "is_multi_select": false}, {"question": "它要支持哪些系统？", "options": ["Linux", "Windows", "macOS"], "is_multi_select": true}]}}},
+        {"elicitation": {"sessionId": "{{session_id}}", "mode": "form", "message": "The agent has 2 questions.", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "Which language should the tool be written in?", "enum": ["(Recommended) Go", "Rust", "TypeScript"]}, "q0_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: Which language should the tool be written in?"}, "q1": {"type": "array", "title": "它要支持哪些系统？", "items": {"type": "string", "enum": ["Linux", "Windows", "macOS"]}}, "q1_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: 它要支持哪些系统？"}}}}, "on": {"accept": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}], "decline": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}], "cancel": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}]}},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-s1", "title": "Run update_steps", "kind": "other", "status": "in_progress", "rawInput": {"steps": [{"title": "Look at how the pool is saved today", "status": "in_progress"}, {"title": "把潮池的深度改成四，并检查旧的存档", "status": "pending"}, {"title": "Run the tests and look at the result", "status": "pending"}, {"title": "Write down what changed", "status": "pending"}]}}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-s1", "status": "completed"}},
+        {"text": {"text": "Reading the code.", "ms": 200}},
+        {"sleep_ms": 1500},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-s2", "title": "Run update_steps", "kind": "other", "status": "in_progress", "rawInput": {"steps": [{"title": "Look at how the pool is saved today", "status": "done"}, {"title": "把潮池的深度改成四，并检查旧的存档", "status": "in_progress"}, {"title": "Run the tests and look at the result", "status": "pending"}, {"title": "Write down what changed", "status": "pending"}]}}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-s2", "status": "completed"}},
+        {"sleep_ms": 1500},
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-s3", "title": "Run update_steps", "kind": "other", "status": "in_progress", "rawInput": {"steps": [{"title": "Look at how the pool is saved today", "status": "done"}, {"title": "把潮池的深度改成四，并检查旧的存档", "status": "done"}, {"title": "Run the tests and look at the result", "status": "failed"}, {"title": "Write down what changed", "status": "skipped"}]}}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-s3", "status": "completed"}},
+        {"text": {"text": "That was all of agy.", "ms": 200}}
+      ]
+    }
+  ]
+}

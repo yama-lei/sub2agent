@@ -155,7 +155,7 @@ fn questions() {
         app.see("Windows");
         app.keys("15");
         app.see("Stacked");
-        app.keys("\x1b[B\x1b[B");
+        app.keys("\x1b[B");
         app.see("│ │    list     │");
         look(&app, "4-preview");
         app.keys("\r");
@@ -197,4 +197,133 @@ fn what_the_user_stopped_does_not_look_failed() {
         assert!(text.contains(shown), "{shown}: {text}");
     }
     assert!(!text.contains("failed") && !text.contains('✗'), "{text}");
+}
+
+#[test]
+fn agy_questions_and_checklist() {
+    for width in WIDTHS {
+        let mut setup = Setup::new(fixture("gallery-agy"));
+        (setup.columns, setup.rows) = (width, 36);
+        let mut app = setup.start();
+        let look = |app: &App, step: &str| save(app, &format!("agy-{width}-{step}"));
+        app.send("go");
+        app.question("1. Go (Recommended)");
+        assert!(!app.text().contains("Optional free-form"), "{}", app.text());
+        look(&app, "1-one");
+        app.keys("2");
+        app.question("1. ☐ Linux");
+        app.keys("1");
+        app.see("☒ Linux");
+        // Words go to the answer of one's own without choosing it first.
+        app.keys("手机");
+        app.see("☒ 手机");
+        look(&app, "2-own");
+        app.keys("\r\r");
+        app.see("Submit these answers");
+        look(&app, "3-review");
+        app.keys("1");
+        app.see("└ ● Look at");
+        app.see("> Linux, 手机");
+        look(&app, "4-working");
+        app.see("● 把潮池的深度");
+        app.see("1/4 steps");
+        look(&app, "5-next");
+        app.see("That was all of agy.");
+        app.gone("└ ");
+        app.see("2/4 done · 1 skipped");
+        look(&app, "6-done");
+        for hidden in ["update_steps", "ask_question", "in_progress", "(no answer)"] {
+            assert!(!app.text().contains(hidden), "{hidden}: {}", app.text());
+        }
+    }
+}
+
+/// `questions-keys`, whose agent repeats here what it was sent.
+fn keys_with_answers() -> Value {
+    let text = fixture("questions-keys").to_string();
+    let echo = text.replace(
+        "Thanks, I will go on with that.",
+        "The agent got {{elicitation}}",
+    );
+    assert_ne!(text, echo);
+    serde_json::from_str(&echo).expect("json")
+}
+
+#[test]
+fn tab_moves_between_questions_and_arrows_between_answers() {
+    const TAB: &str = "\t";
+    const SHIFT_TAB: &str = "\x1b[Z";
+    const UP: &str = "\x1b[A";
+    const DOWN: &str = "\x1b[B";
+    for width in WIDTHS {
+        let mut setup = Setup::new(keys_with_answers());
+        (setup.columns, setup.rows) = (width, 36);
+        let mut app = setup.start();
+        let look = |app: &App, step: &str| save(app, &format!("keys-{width}-{step}"));
+        app.send("go");
+        // The first answer has the focus from the start.
+        app.question("❯ 1. Go (Recommended)");
+        look(&app, "1-first");
+        for (key, focus) in [
+            (DOWN, "❯ 2. Rust"),
+            (UP, "❯ 1. Go"),
+            (UP, "❯ 4. Type"),
+            (DOWN, "❯ 1. Go"),
+            (TAB, "❯ 1. ☐ Linux"),
+            (TAB, "❯ 1. npm"),
+            (SHIFT_TAB, "❯ 1. ☐ Linux"),
+            (TAB, "❯ 1. npm"),
+            (TAB, "❯ 1. Submit these answers"),
+            // Around, in both directions.
+            (TAB, "❯ 1. Go"),
+            (SHIFT_TAB, "❯ 1. Submit these answers"),
+        ] {
+            app.keys(key);
+            app.see(focus);
+        }
+        // Looking at an answer does not give it.
+        app.see("> (no answer)");
+        app.keys(TAB);
+        app.see("❯ 1. Go");
+        app.keys(DOWN);
+        app.see("❯ 2. Rust");
+        app.keys("\r");
+        app.see("❯ 1. ☐ Linux");
+        app.keys(" ");
+        app.see("❯ 1. ☒ Linux");
+        // Back at the answer that was given.
+        app.keys(SHIFT_TAB);
+        app.see("❯ 2. ✓ Rust");
+        look(&app, "2-back");
+        app.keys(TAB);
+        app.see("❯ 1. ☒ Linux");
+        app.keys(TAB);
+        app.see("❯ 1. npm");
+        // Also out of the answer in one's own words.
+        app.keys("先不发布");
+        app.see("先不发布");
+        app.keys(TAB);
+        app.see("❯ 1. Submit these answers");
+        look(&app, "3-review");
+        app.keys("\r");
+        app.see("The agent got");
+        app.gone("esc to interrupt");
+        app.gone("Working…");
+        look(&app, "4-sent");
+        let sent: String = app.text().split_whitespace().collect();
+        let all = r#"{"q0":"Rust","q1":["Linux"],"q2_other":"先不发布"}"#;
+        assert!(sent.contains(all), "{sent}");
+    }
+}
+
+#[test]
+fn enter_answers_a_single_question_with_the_first_answer() {
+    let mut app = Setup::new(keys_with_answers()).start();
+    app.send("one");
+    app.question("❯ 1. Go (Recommended)");
+    // There is no other question to go to.
+    app.keys("\x1b[B\t");
+    app.see("❯ 2. Rust");
+    app.keys("\x1b[A\r");
+    app.see(r#"The agent got {"q0":"(Recommended) Go"}"#);
 }

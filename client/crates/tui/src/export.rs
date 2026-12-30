@@ -2,7 +2,7 @@
 //! their code for `/copy`.
 
 use acp_client::schema as acp;
-use sub_core::{Asked, Block, BlockKind, NoticeLevel, ToolCall, ToolContent};
+use sub_core::{Asked, Block, BlockKind, NoticeLevel, StepState, ToolCall, ToolContent};
 
 /// The whole conversation as Markdown. Thoughts are left out.
 pub fn markdown(title: Option<&str>, agent: &str, blocks: &[Block]) -> String {
@@ -32,11 +32,16 @@ pub fn markdown(title: Option<&str>, agent: &str, blocks: &[Block]) -> String {
                 part
             }
             BlockKind::Asked(asked) => answers(asked),
-            BlockKind::Plan(entries) => entries
+            BlockKind::Plan(steps) => steps
                 .iter()
-                .map(|entry| {
-                    let done = entry.status == acp::PlanEntryStatus::Completed;
-                    format!("- [{}] {}", if done { "x" } else { " " }, entry.content)
+                .map(|step| {
+                    let (mark, note) = match step.state {
+                        StepState::Done => ("x", ""),
+                        StepState::Skipped => (" ", " (skipped)"),
+                        StepState::Failed => (" ", " (failed)"),
+                        StepState::Active | StepState::Pending => (" ", ""),
+                    };
+                    format!("- [{mark}] {}{note}", step.text)
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),

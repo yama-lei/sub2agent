@@ -1,9 +1,8 @@
 //! One conversation block as styled lines.
 
-use acp_client::schema as acp;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use sub_core::{BlockKind, NoticeLevel, Shell, ShellState};
+use sub_core::{BlockKind, NoticeLevel, Shell, ShellState, Step, StepState};
 
 use crate::cards::{self, View};
 use crate::theme;
@@ -31,7 +30,7 @@ pub fn render(kind: &BlockKind, view: View<'_>) -> Vec<Line<'static>> {
         BlockKind::Tool(call) => cards::calls(&[call], None, view),
         BlockKind::Asked(asked) => cards::asked(asked, view),
         BlockKind::Shell(shell) => command(shell, width, expanded),
-        BlockKind::Plan(entries) => plan(entries, width, None),
+        BlockKind::Plan(steps) => plan(steps, width, expanded),
         BlockKind::Notice { level, text } => {
             let (mark, style) = match level {
                 NoticeLevel::Info => ("· ", theme::DIM),
@@ -58,7 +57,7 @@ pub fn agent(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
 pub fn foldable(kind: &BlockKind) -> bool {
     matches!(
         kind,
-        BlockKind::Tool(_) | BlockKind::Shell(_) | BlockKind::Thought { .. }
+        BlockKind::Tool(_) | BlockKind::Shell(_) | BlockKind::Thought { .. } | BlockKind::Plan(_)
     )
 }
 
@@ -174,50 +173,24 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "line" } else { "lines" }
 }
 
-/// Transcript checklists show every item. A pinned checklist starts near
-/// the active step, retaining its heading and progress even when cropped.
-pub fn plan(entries: &[acp::PlanEntry], width: u16, limit: Option<usize>) -> Vec<Line<'static>> {
-    use acp::PlanEntryStatus::{Completed, InProgress};
-    let completed = entries
-        .iter()
-        .filter(|entry| entry.status == Completed)
-        .count();
-    let mut lines = vec![Line::from(vec![
+/// Most steps of a live checklist; notes say how many more there are.
+const LIVE_STEPS: usize = 7;
+
+/// A checklist in the conversation: one row, or every step.
+fn plan(steps: &[Step], width: u16, expanded: bool) -> Vec<Line<'static>> {
+    let mut head = vec![
         Span::styled("◇ ", theme::ACCENT),
         Span::styled("Plan  ", theme::BOLD),
-    ])];
-    lines[0]
-        .spans
-        .extend(cards::progress(completed, entries.len()));
-    let mut start = 0;
-    if let Some(limit) = limit {
-        let active = entries
-            .iter()
-            .position(|e| e.status == InProgress)
-            .or_else(|| entries.iter().position(|e| e.status != Completed))
-            .unwrap_or(entries.len());
-        let room = limit.saturating_sub(1);
-        start = active
-            .saturating_sub(room / 3)
-            .min(entries.len().saturating_sub(room));
-    }
-    for entry in &entries[start..] {
-        let (mark, style) = match entry.status {
-            Completed => ("  ✓ ", theme::DIM),
-            InProgress => ("  ❯ ", theme::SELECTED),
-            _ => ("  ○ ", Style::new()),
-        };
-        let room = width.saturating_sub(4);
-        if let Some(limit) = limit {
-            if lines.len() == limit {
-                break;
-            }
-            let text = crate::view::cut(&crate::choices::one_line(&entry.content), room);
-            lines.push(Line::styled(format!("{mark}{text}"), style));
-        } else {
+    ];
+    head.extend(cards::progress(steps, width.saturating_sub(8)));
+    let mut lines = vec![Line::from(head)];
+    if expanded {
+        let room = width.saturating_sub(4).max(1);
+        for step in steps {
+            let (mark, style) = step_mark(step);
             lines.extend(hang(
-                styled(sub_render::plain(&entry.content, room.max(1)), style),
-                Span::styled(mark, style),
+                styled(sub_render::plain(&step.text, room), style),
+                Span::styled(format!("  {mark} "), style),
                 "    ",
             ));
         }
@@ -225,18 +198,58 @@ pub fn plan(entries: &[acp::PlanEntry], width: u16, limit: Option<usize>) -> Vec
     lines
 }
 
-/// The step of a checklist that is being worked on, in one row.
-pub fn step(entries: &[acp::PlanEntry], width: u16) -> Option<Line<'static>> {
-    use acp::PlanEntryStatus::{Completed, InProgress};
-    let active = entries.iter().find(|entry| entry.status == InProgress)?;
-    let done = entries.iter().filter(|e| e.status == Completed).count();
-    let mut spans = vec![Span::styled("◇ ", theme::ACCENT)];
-    spans.extend(cards::progress(done, entries.len()));
-    let used = spans.iter().map(Span::width).sum::<usize>() + 4;
-    let room = width.saturating_sub(u16::try_from(used).unwrap_or(u16::MAX));
-    let text = crate::view::cut(&crate::choices::one_line(&active.content), room);
-    spans.push(Span::styled(format!("  ❯ {text}"), theme::SELECTED));
-    Some(Line::from(spans))
+/// The checklist under the status line, in at most `rows` rows: the steps
+/// around the one being worked on.
+pub fn live_steps(steps: &[Step], width: u16, rows: usize) -> Vec<Line<'static>> {
+    let mut size = steps.len().min(LIVE_STEPS).min(rows);
+    // The notes need room too.
+    if size < steps.len() {
+        size = size.min(rows.saturating_sub(2)).max(1);
+    }
+    let active = steps
+        .iter()
+        .position(|step| step.state == StepState::Active)
+        .or_else(|| steps.iter().position(|step| !step.over()))
+        .unwrap_or(steps.len());
+    // The step before it shows what was just done.
+    let before = usize::from(size > 1);
+    let start = active
+        .saturating_sub(before)
+        .min(steps.len().saturating_sub(size));
+    let after = steps.len() - start - size;
+    let room = width.saturating_sub(4);
+    let note = |text: String| (Span::styled(text, theme::DIM), None);
+    let mut parts = Vec::new();
+    if start > 0 && rows > size {
+        parts.push(note(format!("… {start} earlier")));
+    }
+    for step in &steps[start..start + size] {
+        let (mark, style) = step_mark(step);
+        let text = crate::view::cut(&crate::choices::one_line(&step.text), room);
+        parts.push((Span::styled(mark, style), Some(Span::styled(text, style))));
+    }
+    if after > 0 && rows > parts.len() {
+        parts.push(note(format!("… {after} more")));
+    }
+    let lines = parts.into_iter().enumerate().map(|(row, (mark, text))| {
+        let lead = if row == 0 { "└ " } else { "  " };
+        let mut spans = vec![Span::styled(lead, theme::RULE), mark];
+        if let Some(text) = text {
+            spans.extend([Span::raw(" "), text]);
+        }
+        Line::from(spans)
+    });
+    lines.collect()
+}
+
+fn step_mark(step: &Step) -> (&'static str, Style) {
+    match step.state {
+        StepState::Pending => ("○", Style::new()),
+        StepState::Active => ("●", theme::SELECTED),
+        StepState::Done => ("✓", theme::DIM),
+        StepState::Skipped => ("–", theme::DIM),
+        StepState::Failed => ("✗", theme::ERROR),
+    }
 }
 
 /// A labelled part of a tool call, e.g. its input.

@@ -7,8 +7,8 @@ use acp_client::{
 use crate::content::{block_text, can_show, elicitation_session, error_text, exit_text};
 use crate::tools::{self, ToolSlot};
 use crate::{
-    Asked, Block, BlockId, BlockKind, Effect, Interaction, Message, NoticeLevel, Phase, Queued,
-    Said, Shell, ShellState, ToolCall,
+    Activity, Asked, Block, BlockId, BlockKind, Effect, Interaction, Message, NoticeLevel, Phase,
+    Queued, Said, Shell, ShellState, Step, ToolCall, activity,
 };
 
 /// The state of one conversation. See the crate documentation for the order
@@ -44,6 +44,8 @@ pub struct Session {
     /// The current turn's plan.
     plan: Option<usize>,
     tools: HashMap<acp::ToolCallId, ToolSlot>,
+    /// Calls that set the checklist and have no row of their own.
+    held: HashMap<acp::ToolCallId, (ToolCall, ToolSlot)>,
     /// The time the UI told last; `None` until it does.
     now: Option<u64>,
     /// Compactions shown, by id: block index and whether it still runs.
@@ -110,6 +112,7 @@ impl Session {
             turn_start: 0,
             plan: None,
             tools: HashMap::new(),
+            held: HashMap::new(),
             now: None,
             compactions: BTreeMap::new(),
             settled: BTreeSet::new(),
@@ -758,7 +761,9 @@ impl Session {
             }
             acp::SessionUpdate::ToolCall(call) => self.tool_call(call),
             acp::SessionUpdate::ToolCallUpdate(update) => self.tool_update(update),
-            acp::SessionUpdate::Plan(plan) => self.plan(plan.entries),
+            acp::SessionUpdate::Plan(plan) => {
+                self.plan(plan.entries.into_iter().map(Step::from).collect());
+            }
             acp::SessionUpdate::Notice(notice) => {
                 let level = match notice.severity {
                     acp::NoticeSeverity::Warning => NoticeLevel::Warning,
@@ -954,6 +959,19 @@ impl Session {
         self.close_stream();
         let id = call.tool_call_id.clone();
         let about = tools::About::read(call.meta.as_ref());
+        if !self.tools.contains_key(&id) && !self.held.contains_key(&id) {
+            let mut new = ToolCall::new(id.0.to_string());
+            new.title.clone_from(&call.title);
+            new.name.clone_from(&about.name);
+            if about.parent.is_none() && activity::sets_steps(&new) {
+                self.held.insert(id.clone(), (new, ToolSlot::default()));
+            }
+        }
+        if let Some((mut held, mut slot)) = self.held.remove(&id) {
+            let told = about.add_to(&mut held);
+            let changed = tools::merge_call(&mut held, &mut slot, call) || told;
+            return self.hold(id, held, slot, changed);
+        }
         let mut slot = match self.tools.remove(&id) {
             Some(slot) if !self.is_reused(&slot) => slot,
             _ => self.new_tool(&id, about.parent.as_ref()),
@@ -969,6 +987,11 @@ impl Session {
         self.close_stream();
         let id = update.tool_call_id;
         let about = tools::About::read(update.meta.as_ref());
+        if let Some((mut held, mut slot)) = self.held.remove(&id) {
+            let told = about.add_to(&mut held);
+            let changed = tools::merge_update(&mut held, &mut slot.titled, update.fields) || told;
+            return self.hold(id, held, slot, changed);
+        }
         let mut slot = match self.tools.remove(&id) {
             Some(slot) => slot,
             None => self.new_tool(&id, about.parent.as_ref()),
@@ -978,6 +1001,37 @@ impl Session {
             tools::merge_update(tool, &mut slot.titled, update.fields) || told
         });
         self.tools.insert(id, slot);
+    }
+
+    /// A call that sets the checklist shows as the checklist, once it went
+    /// well. One that failed or is not understood becomes a row like others.
+    fn hold(&mut self, id: acp::ToolCallId, mut call: ToolCall, slot: ToolSlot, changed: bool) {
+        if self.loading.is_none() {
+            call.time.pass(call.finished(), self.now);
+        }
+        if call.finished() {
+            let done = call.status == acp::ToolCallStatus::Completed;
+            match activity::steps(&call).filter(|_| done) {
+                Some(steps) if changed => self.plan(steps),
+                Some(_) => {}
+                None => return self.show(id, call, slot),
+            }
+        }
+        // Kept when it is over too: an update may still follow.
+        self.held.insert(id, (call, slot));
+    }
+
+    fn show(&mut self, id: acp::ToolCallId, call: ToolCall, mut slot: ToolSlot) {
+        slot.index = self.push(BlockKind::Tool(Box::new(call)));
+        self.tools.insert(id, slot);
+    }
+
+    /// The checklist of the current turn.
+    pub fn steps(&self) -> Option<&[Step]> {
+        match &self.blocks.get(self.plan?)?.kind {
+            BlockKind::Plan(steps) => Some(steps),
+            _ => None,
+        }
     }
 
     /// Some agents count tool calls from one in every turn. A finished call
@@ -1050,8 +1104,11 @@ impl Session {
         let acp::ElicitationScope::Session(scope) = scope else {
             return;
         };
-        let call = scope.tool_call_id.as_ref();
-        match call.and_then(|id| self.tools.get(id)).cloned() {
+        let slot = match &scope.tool_call_id {
+            Some(id) => self.tools.get(id),
+            None => self.open_question(),
+        };
+        match slot.cloned() {
             Some(slot) => self.change_tool(&slot, |tool| {
                 tool.asked = Some(asked);
                 true
@@ -1062,7 +1119,19 @@ impl Session {
         }
     }
 
-    fn plan(&mut self, entries: Vec<acp::PlanEntry>) {
+    /// The call that waits for an answer, for agents that do not say which.
+    fn open_question(&self) -> Option<&ToolSlot> {
+        let mut slots: Vec<_> = self.tools.values().collect();
+        slots.retain(|slot| slot.child.is_none() && slot.index >= self.turn_start);
+        slots.sort_by_key(|slot| slot.index);
+        slots.into_iter().rev().find(|slot| {
+            matches!(&self.blocks[slot.index].kind, BlockKind::Tool(call)
+                if !call.finished() && call.asked.is_none()
+                    && matches!(call.activity(), Activity::Ask(_)))
+        })
+    }
+
+    fn plan(&mut self, entries: Vec<Step>) {
         self.close_stream();
         match self.plan {
             Some(index) => {
@@ -1122,6 +1191,10 @@ impl Session {
         }
         // The request may be the first to describe the call.
         self.tool_update(request.tool_call.clone());
+        let call = &request.tool_call.tool_call_id;
+        if let Some((held, slot)) = self.held.remove(call) {
+            self.show(call.clone(), held, slot);
+        }
         if self.phase == Phase::Cancelling {
             self.settled.insert(id);
             let outcome = acp::RequestPermissionOutcome::Cancelled;
