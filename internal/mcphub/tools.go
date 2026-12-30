@@ -347,7 +347,7 @@ var tools = []*tool{
 		map[string]any{"file_path": filePath, "offset": prop("integer", "First line, from 1."), "limit": prop("integer", "Number of lines.")}, "file_path"),
 	onMachine("find_files", "Glob", "Find files", 1, readOnly, "Finds files on a machine by a glob pattern such as **/*.go.",
 		map[string]any{"pattern": prop("string", "The glob pattern."), "path": prop("string", "Folder to search. Default: the served folder.")}, "pattern"),
-	onMachine("search_files", "Grep", "Search in files", 1, readOnly, "Searches file contents on a machine with a regular expression.",
+	onMachine("search_files", "Grep", "Search in files", 1, readOnly, "Searches file contents on a machine with a regular expression. A machine without ripgrep searches for the pattern as plain text and ignores glob.",
 		map[string]any{"pattern": prop("string", "The regular expression."), "path": prop("string", "File or folder to search. Default: the served folder."), "glob": prop("string", "Only files that match this glob.")}, "pattern"),
 	onMachine("write_file", "Write", "Write a file", 2, destructive, "Writes a whole file on a machine, replacing what was there. Prefer edit_file for an existing file.",
 		map[string]any{"file_path": filePath, "content": prop("string", "The whole new content.")}, "file_path", "content"),

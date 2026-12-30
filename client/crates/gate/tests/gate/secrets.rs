@@ -305,7 +305,9 @@ fn a_confined_runtime_reads_only_the_workspace() {
 
     let rt = home.runtime(Shell::Deny).confined();
     assert!(read(&rt, "src/in.txt").unwrap().contains("INSIDE"));
-    let found = run(&rt, "Grep", json!({"pattern": "INSIDE|OUTSIDE"})).unwrap();
+    // Plain text, not a regular expression: without ripgrep the search is
+    // literal, and both searches must be held to the folder.
+    let found = run(&rt, "Grep", json!({"pattern": "SIDE"})).unwrap();
     assert!(
         found.contains("INSIDE") && !found.contains("SECRET"),
         "{found}"
