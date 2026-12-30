@@ -9,12 +9,13 @@ use ratatui::text::{Line, Span};
 use sub_api::{Api, ApiError};
 use sub_wire::Secret;
 use sub_wire::config::{self, ClientConfig, ConfigError};
+use sub_wire::login::{self, Login};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::choices::one_line;
 use crate::composer;
 use crate::editor::Editor;
-use crate::page::{Panel, Reply, Work};
+use crate::page::{Panel, Reply, SignIn, Work};
 use crate::theme;
 
 const LABEL_COLUMNS: u16 = 22;
@@ -81,7 +82,7 @@ const FIELDS: &[Field] = &[
         ..field(
             "Connection",
             "token",
-            "API key from the portal's My keys (sub_k_...)",
+            "login string (sublogin_...) or API key (sub_k_...) from the portal's API keys",
             Kind::Secret(
                 |c| &c.token,
                 |c, v| {
@@ -204,7 +205,7 @@ const FIELDS: &[Field] = &[
     field(
         "Transcript",
         "cloud sync",
-        "keep transcripts encrypted on the server; enter signs in with the portal password",
+        "keep transcripts encrypted on the server; enter asks for the portal password",
         Kind::Sync,
     ),
 ];
@@ -217,7 +218,7 @@ impl Field {
             Kind::Secret(get, _) => masked(get(config).expose()),
             Kind::List(list) => list(&mut config.clone()).join(", "),
             Kind::Switch(switch) => on_off(*switch(&mut config.clone())).to_string(),
-            Kind::Sync => on_off(!config.transcript.key.is_empty()).to_string(),
+            Kind::Sync => on_off(config.transcript.sync).to_string(),
         }
     }
 
@@ -240,7 +241,7 @@ impl Field {
                 Ok(())
             }
             Kind::Sync => {
-                config.transcript.key = Secret::new(value);
+                config.transcript.sync = value == "on";
                 Ok(())
             }
         }
@@ -338,7 +339,9 @@ impl Settings {
                     // A password may begin or end with a space.
                     let password = Secret::new(editor.text());
                     self.editor = None;
-                    self.sign_in(password);
+                    if !password.is_empty() {
+                        self.sync(Some(password));
+                    }
                     return;
                 }
                 let value = editor.text().trim().to_string();
@@ -372,10 +375,9 @@ impl Settings {
                 self.save("");
             }
             KeyCode::Char('x')
-                if matches!(self.field().kind, Kind::Sync)
-                    && !self.config.transcript.key.is_empty() =>
+                if matches!(self.field().kind, Kind::Sync) && self.config.transcript.sync =>
             {
-                self.save("");
+                self.sync(None);
             }
             _ => {}
         }
@@ -422,7 +424,7 @@ impl Settings {
         let current = config::read_client_file(&self.path).map_err(|e| e.to_string())?;
         if current.server != self.config.server
             || current.token != self.config.token
-            || current.transcript.key != self.config.transcript.key
+            || current.transcript.sync != self.config.transcript.sync
         {
             return Err("sign-in changed. Reopen /settings and retry".into());
         }
@@ -434,27 +436,35 @@ impl Settings {
             return;
         }
         let candidate = self.current().and_then(|mut cfg| {
-            self.field().set(&mut cfg, token.expose())?;
+            if token.expose().starts_with(login::PREFIX) {
+                let login = Login::parse(token.expose()).map_err(|e| e.to_string())?;
+                cfg.override_identity(Some(login.server), Some(login.key.expose().into()));
+            } else {
+                self.field().set(&mut cfg, token.expose())?;
+            }
             // Verify against the address displayed in the file settings.
             // An override must neither redirect the key nor verify another one.
-            Api::new(&cfg).map_err(|e| e.to_string())
+            let api = Api::new(&cfg).map_err(|e| e.to_string())?;
+            Ok((api, cfg.server, cfg.token))
         });
         match candidate {
-            Ok(api) => {
+            Ok((api, server, token)) => {
                 self.signing_in = true;
                 self.note = Some(("Verifying API key…".into(), theme::DIM));
                 self.work.push(Box::pin(async move {
-                    Reply::Verified(api.me().await.map(|_| token))
+                    Reply::Verified(api.me().await.map(|me| SignIn {
+                        server,
+                        token,
+                        sync: me.sync,
+                    }))
                 }));
             }
             Err(error) => self.note = Some((format!("Not saved: {error}"), theme::ERROR)),
         }
     }
 
-    fn sign_in(&mut self, password: Secret) {
-        if password.is_empty() {
-            return;
-        }
+    /// Turns cloud sync on with the password of the portal, or off.
+    fn sync(&mut self, password: Option<Secret>) {
         let candidate = self.current().and_then(|cfg| {
             let effective = config::load_client(&self.path).map_err(|e| e.to_string())?;
             if cfg.server != effective.server || cfg.token != effective.token {
@@ -467,12 +477,19 @@ impl Settings {
         match candidate {
             Ok(api) => {
                 self.signing_in = true;
-                self.note = Some(("Signing in…".to_string(), theme::DIM));
+                self.note = Some(("Asking the server…".to_string(), theme::DIM));
                 self.work.push(Box::pin(async move {
-                    Reply::TranscriptKey(api.transcript_key(&password).await)
+                    Reply::Sync(match password {
+                        Some(password) => api.sync_on(password).await.map(|()| true),
+                        None => match api.sync_off().await {
+                            // A key the server does not know opens nothing.
+                            Ok(()) | Err(ApiError::KeyRefused | ApiError::NotOffered) => Ok(false),
+                            Err(error) => Err(error),
+                        },
+                    })
                 }));
             }
-            Err(error) => self.note = Some((format!("Not signed in: {error}"), theme::ERROR)),
+            Err(error) => self.note = Some((format!("Not changed: {error}"), theme::ERROR)),
         }
     }
 
@@ -480,31 +497,42 @@ impl Settings {
         if !self.signing_in {
             return;
         }
-        let result = match (self.field().kind, answer) {
-            (Kind::Secret(..), Reply::Verified(result))
-            | (Kind::Sync, Reply::TranscriptKey(result)) => result,
+        let done = match (self.field().kind, answer) {
+            (Kind::Secret(..), Reply::Verified(result)) => result.map(|new| {
+                self.commit(true, |_, config| {
+                    config.override_identity(Some(new.server), Some(new.token.expose().into()));
+                    config.transcript.sync = new.sync;
+                    Ok(())
+                });
+            }),
+            (Kind::Sync, Reply::Sync(result)) => result.map(|on| {
+                self.save(on_off(on));
+            }),
             _ => return,
         };
         self.signing_in = false;
-        match result {
-            Ok(key) => {
-                self.save(key.expose());
-            }
-            Err(error) => {
-                let message = match error {
-                    ApiError::Refused(_) => "the password was refused".to_string(),
-                    other => other.to_string(),
-                };
-                self.note = Some((format!("Not saved: {message}"), theme::ERROR));
-            }
+        if let Err(error) = done {
+            let message = match error {
+                ApiError::Refused(_) => "the password was refused".to_string(),
+                other => other.to_string(),
+            };
+            self.note = Some((format!("Not saved: {message}"), theme::ERROR));
         }
     }
 
     /// Writes one setting, preserving the other values from the current file.
     fn save(&mut self, value: &str) -> bool {
+        self.commit(false, |field, config| field.set(config, value))
+    }
+
+    fn commit(
+        &mut self,
+        signed_in: bool,
+        change: impl FnOnce(&Field, &mut ClientConfig) -> Result<(), String>,
+    ) -> bool {
         let field = self.field();
         let saved = self.current().and_then(|mut current| {
-            field.set(&mut current, value)?;
+            change(field, &mut current)?;
             config::write_client(&self.path, &current).map_err(|e| e.to_string())?;
             Ok(current)
         });
@@ -517,8 +545,8 @@ impl Settings {
                         format!("Saved, but {env} overrides it in this terminal"),
                         theme::WARN,
                     ),
-                    None if matches!(field.kind, Kind::Secret(..)) && !value.is_empty() => (
-                        "Saved · signed in with the verified API key".into(),
+                    None if signed_in => (
+                        format!("Saved · signed in to {}", one_line(&self.config.server)),
                         theme::OK,
                     ),
                     None => (
@@ -572,7 +600,7 @@ impl Settings {
         let field = self.field();
         let keys = match (&self.editor, field.kind) {
             _ if self.signing_in => "esc cancel",
-            (Some(_), Kind::Sync) => "password of the portal · enter sign in · esc cancel",
+            (Some(_), Kind::Sync) => "password of the portal · enter turn on · esc cancel",
             (Some(_), _) => "enter save · esc cancel",
             (None, Kind::Secret(..)) if !self.config.token.is_empty() => {
                 "↑↓ move · enter edit · x sign out · esc close"
@@ -582,7 +610,7 @@ impl Settings {
             }
             (None, Kind::Switch(_)) => "↑↓ move · enter switch · esc close",
             (None, Kind::Choice(..)) => "↑↓ move · ←→ change · esc close",
-            (None, Kind::Sync) => "↑↓ move · enter sign in · x turn off · esc close",
+            (None, Kind::Sync) => "↑↓ move · enter turn on · x turn off · esc close",
         };
         let (note, style) = match &self.note {
             Some((note, style)) => (one_line(note), *style),

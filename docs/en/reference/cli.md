@@ -126,9 +126,8 @@ Output formats are `text` (default), `json` and `stream-json` (one event per lin
 
 | Command | Purpose |
 | --- | --- |
-| `sub acp --login` | Enter the server address and API key in the terminal. They are saved once verified. |
-| `sub init --server https://agent.example.com` | Write the server address. With `SUB2AGENT_TOKEN` or `--token`, the key is verified first. `--agent` sets the default agent. |
-| `sub login` | Get the session archive key with your portal password. The password is not written to the configuration. |
+| `sub login` | Paste the login string from the portal. The server address and key are saved once verified. It can also be one line on standard input, and never goes on the command line. |
+| `sub init --server https://agent.example.com` | For scripts: write the server address. With `SUB2AGENT_TOKEN` or `--token`, the key is verified first. `--agent` sets the default agent. |
 | `sub sync [ID...]` | Upload this project's local transcripts that the archive lacks. Uses Claude by default; pass `--agent codex`, `--agent pi` or `--agent omp` for others. `--cwd` selects the project. It lists the plan and asks first; `--yes` skips the question. |
 
 `sub sync` uses the IDs of Claude's own records. In the full-screen interface, `/login` and `/logout` come from the agent and appear only when it supports them.

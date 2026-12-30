@@ -133,7 +133,7 @@ func NewGateway(cfg config.ServerConfig, cp controlplane.Provider) (*Gateway, er
 }
 
 // Handler returns the HTTP handler serving /healthz, /v1/session and the
-// key-authenticated account reads (/v1/transcript-key, /v1/me, /v1/usage).
+// key-authenticated account reads (/v1/sync, /v1/me, /v1/usage).
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +141,8 @@ func (g *Gateway) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /v1/session", g.handleSession)
-	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
+	mux.HandleFunc("POST "+proto.SyncPath, g.handleSync)
+	mux.HandleFunc("DELETE "+proto.SyncPath, g.handleSync)
 	mux.HandleFunc("POST "+proto.TranscriptsPlanPath, g.handleTranscriptsPlan)
 	mux.HandleFunc("POST "+proto.TranscriptsAppendPath, g.handleTranscriptsAppend)
 	mux.HandleFunc("GET "+proto.MePath, g.handleMe)
@@ -185,14 +186,13 @@ func (g *Gateway) Close() {
 }
 
 func (g *Gateway) handleSession(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	token = strings.TrimSpace(token)
+	token := bearer(r)
 	principal, err := g.cp.Authenticate(r.Context(), token)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	g.serveSession(w, r, principal)
+	g.serveSession(w, r, principal, token)
 }
 
 // SessionHandler serves /v1/session for a caller the server has already
@@ -212,12 +212,14 @@ func (g *Gateway) SessionHandler(agent, historyDir string, principal func(contex
 		scoped := *p
 		scoped.AllowedAgents = []string{agent}
 		g.claimHistory(historyDir)
-		g.serveSession(w, r.WithContext(withHistory(r.Context(), historyDir)), &scoped)
+		g.serveSession(w, r.WithContext(withHistory(r.Context(), historyDir)), &scoped, "")
 	})
 	return mux
 }
 
-func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal *controlplane.Principal) {
+// serveSession runs one connection for principal. token is the login key that
+// identified it, which opens the transcript archive; "" for a caller without one.
+func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal *controlplane.Principal, token string) {
 	conn, err := g.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -336,7 +338,7 @@ func (g *Gateway) serveSession(w http.ResponseWriter, r *http.Request, principal
 
 	dev := leaseDevice(lease)
 	view := g.sandboxView(dev, accountHome, shadowDir, stageDir, hello.Cwd)
-	ts := g.openTranscripts(r.Context(), principal.UserID, &hello, view.Path(shadowDir), view.Path(accountHome))
+	ts := g.openTranscripts(r.Context(), principal, token, &hello, view.Path(shadowDir), view.Path(accountHome))
 	wp := proto.WelcomePayload{
 		SessionID:    sessID,
 		Agent:        hello.Agent,

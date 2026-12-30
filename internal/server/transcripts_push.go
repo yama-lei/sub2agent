@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/proto"
@@ -25,9 +24,9 @@ const maxPushBody = 24 << 20
 
 // pushTarget opens the archive directory a push request names, answering
 // the request itself when it cannot.
-func (g *Gateway) pushTarget(w http.ResponseWriter, r *http.Request, key, agent, project string) (*crypto.Box, string, string, bool) {
+func (g *Gateway) pushTarget(w http.ResponseWriter, r *http.Request, agent, project string) (*crypto.Box, string, string, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	token := bearer(r)
 	p, err := g.cp.Authenticate(r.Context(), token)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -45,13 +44,9 @@ func (g *Gateway) pushTarget(w http.ResponseWriter, r *http.Request, key, agent,
 		http.Error(w, "bad project key", http.StatusBadRequest)
 		return nil, "", "", false
 	}
-	box, userDir, status := g.archiveKey(r.Context(), p.UserID, key)
+	box, userDir := g.archiveKey(r.Context(), p, token)
 	if box == nil {
-		if status == proto.TranscriptsKeyStale {
-			http.Error(w, "transcript key is out of date: run `sub login`", http.StatusForbidden)
-		} else {
-			http.Error(w, "this server keeps no transcript archive for this key", http.StatusNotFound)
-		}
+		http.Error(w, "cloud sync is off for this login", http.StatusForbidden)
 		return nil, "", "", false
 	}
 	return box, filepath.Join(userDir, agent, project), p.UserID, true
@@ -67,7 +62,7 @@ func (g *Gateway) handleTranscriptsPlan(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	box, dir, _, ok := g.pushTarget(w, r, req.Key, req.Agent, req.Project)
+	box, dir, _, ok := g.pushTarget(w, r, req.Agent, req.Project)
 	if !ok {
 		return
 	}
@@ -104,7 +99,7 @@ func (g *Gateway) handleTranscriptsAppend(w http.ResponseWriter, r *http.Request
 		http.Error(w, "bad session file", http.StatusBadRequest)
 		return
 	}
-	box, dir, userID, ok := g.pushTarget(w, r, req.Key, req.Agent, req.Project)
+	box, dir, userID, ok := g.pushTarget(w, r, req.Agent, req.Project)
 	if !ok {
 		return
 	}

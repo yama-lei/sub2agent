@@ -2,7 +2,7 @@
 //! API keys and the server's master key file stay in Go.
 
 use sub_wire::Secret;
-use sub_wire::crypto::{KEY_SIZE, KeyBox, derive_key, random_hex};
+use sub_wire::crypto::{KEY_SIZE, KeyBox, random_hex};
 
 #[test]
 fn box_opens_what_another_with_the_same_key_sealed() {
@@ -18,17 +18,11 @@ fn box_opens_what_another_with_the_same_key_sealed() {
 
 #[test]
 fn keys_stay_out_of_debug_output_and_errors() {
-    let password = Secret::new("hunter2hunter2");
-    let key = derive_key(&password, b"0123456789abcdef").unwrap();
-    let bad = Secret::new("bm90LWEta2V5LXNlY3JldA==");
-    let error = KeyBox::from_base64(&bad).err().unwrap();
-    let text = format!(
-        "{password:?} {key:?} {bad:?} {error} {error:?} {:?}",
-        KeyBox::from_base64(&key).unwrap()
-    );
-    for secret in ["hunter2", key.expose(), bad.expose(), "not-a-key"] {
-        assert!(!text.contains(secret), "{text}");
-    }
+    let key = Secret::new("hunter2hunter2");
+    let box_ = KeyBox::new(&[7; KEY_SIZE]);
+    let error = box_.open(&[1; 64]).unwrap_err();
+    let text = format!("{key:?} {error} {error:?} {box_:?}");
+    assert!(!text.contains("hunter2") && !text.contains('7'), "{text}");
 }
 
 #[test]

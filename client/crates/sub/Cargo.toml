@@ -25,6 +25,7 @@ sub-wire = { workspace = true }
 tokio = { workspace = true, features = ["io-std"] }
 
 [dev-dependencies]
+sub-api = { workspace = true }
 tempfile = { workspace = true }
 
 # The tests drive the binary in a real PTY, which only Unix has.

@@ -72,7 +72,9 @@ fn read_root(
         let transcript = &mut config.transcript;
         s.boolean("mirror_local", &mut transcript.mirror_local)?;
         s.boolean("rewrite_tool_names", &mut transcript.rewrite_tool_names)?;
-        s.secret("key", &mut transcript.key)?;
+        s.boolean("sync", &mut transcript.sync)?;
+        // Until 0.3 the archive's key itself; now the server keeps it.
+        s.secret("key", &mut Secret::default())?;
         unknown.add(s);
     }
     if let Some(mut s) = top.section("terminal")? {

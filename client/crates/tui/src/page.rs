@@ -23,10 +23,18 @@ use crate::settings::Settings;
 /// A request to the server or the agent, run outside the interface.
 pub type Work = Pin<Box<dyn Future<Output = Reply> + Send>>;
 
+/// A key the server knows, and where.
+pub struct SignIn {
+    pub server: String,
+    pub token: Secret,
+    pub sync: bool,
+}
+
 pub enum Reply {
     /// API credentials are written only by the page that requested verification.
-    Verified(Result<Secret, ApiError>),
-    TranscriptKey(Result<Secret, ApiError>),
+    Verified(Result<SignIn, ApiError>),
+    /// Whether cloud sync is on now.
+    Sync(Result<bool, ApiError>),
     Me(Result<MeResponse, ApiError>),
     /// Of so many days.
     Usage(u32, Result<UsageResponse, ApiError>),

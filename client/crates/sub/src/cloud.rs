@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::Args;
-use sub_remote::account::{self, Prompts};
+use sub_remote::account;
 use sub_remote::push::{PushSession, Pusher};
 use sub_wire::Secret;
 use sub_wire::config::{self, ClientConfig};
@@ -32,8 +32,9 @@ pub struct AcpArgs {
     /// Local workspace directory (default: current dir)
     #[arg(long)]
     cwd: Option<PathBuf>,
-    /// Sign in to sub2agent interactively (run by an ACP client's terminal sign-in)
-    #[arg(long)]
+    /// `sub login`, for the terminal sign-in of ACP clients: the protocol
+    /// can only add arguments to this command
+    #[arg(long, hide = true)]
     login: bool,
 }
 
@@ -54,7 +55,7 @@ pub struct InitArgs {
     agent: Option<String>,
 }
 
-/// `sub login`: the portal password gives the transcript key.
+/// `sub login`: signs in with the login string of the portal.
 #[derive(Args)]
 pub struct LoginArgs {
     /// Path to config.toml
@@ -122,16 +123,7 @@ fn config_path(given: Option<PathBuf>) -> PathBuf {
 pub async fn acp(args: AcpArgs) -> ! {
     let path = config_path(args.config);
     if args.login {
-        let (mut read, mut read_secret) = (prompt::line, prompt::secret);
-        let prompts = Prompts {
-            read: &mut read,
-            read_secret: &mut read_secret,
-        };
-        let signed_in = account::acp_login(&path, &mut io::stderr(), prompts).await;
-        match signed_in {
-            Ok(()) => std::process::exit(0),
-            Err(e) => fail("acp", e),
-        }
+        sign_in("acp", &path).await;
     }
     let agent = args.agent.unwrap_or_default();
     if let Some(name) = agent.strip_prefix(sub_host::cloud::PREFIX) {
@@ -220,6 +212,7 @@ pub async fn init(args: InitArgs) -> ! {
     let agent = args.agent.unwrap_or_default();
     let read = || config::read_client_file(&path).unwrap_or_else(|e| fail("init", e));
     let mut cfg = read();
+    let mut sync = None;
     let server = (!server.is_empty()).then_some(server);
     let token = (!token.is_empty()).then_some(token);
     if let Some(key) = token.as_ref() {
@@ -227,16 +220,14 @@ pub async fn init(args: InitArgs) -> ! {
         if let Err(e) = account::secret_url(selected, "/v1/me") {
             fail("init", e);
         }
-        if account::fetch_me(selected, &Secret::new(key))
-            .await
-            .is_err()
-        {
+        let Ok(me) = account::fetch_me(selected, &Secret::new(key)).await else {
             // Never print server-controlled data that may echo the API key.
             fail(
                 "init",
                 "could not verify the API key at /v1/me. Check the server address and key. Nothing was saved.",
             );
-        }
+        };
+        sync = Some(me.sync);
         // Verification may take seconds. Keep edits to other settings and
         // never pair a verified key with a different server.
         let current = read();
@@ -249,6 +240,9 @@ pub async fn init(args: InitArgs) -> ! {
         cfg = current;
     }
     cfg.override_identity(server, token);
+    if let Some(sync) = sync {
+        cfg.transcript.sync = sync;
+    }
     if !agent.is_empty() {
         cfg.default_agent = agent;
     }
@@ -259,40 +253,21 @@ pub async fn init(args: InitArgs) -> ! {
     std::process::exit(0)
 }
 
-/// Saves the transcript key the portal password derives, so the server can
-/// keep this user's transcripts encrypted. The password is not saved.
+/// Signs in with the login string pasted at the prompt, or on stdin; it
+/// holds a key, so it is never an argument.
 pub async fn login(args: LoginArgs) -> ! {
-    let path = config_path(args.config);
-    let config = config::load_client(&path).unwrap_or_else(|e| fail("login", e));
-    let check_identity = |current: &ClientConfig| {
-        if current.token != config.token || current.server != config.server {
-            fail(
-                "login",
-                "the active sign-in differs from the saved config. Remove server and token overrides or run `sub acp --login` first.",
-            );
-        }
-    };
-    check_identity(&config::read_client_file(&path).unwrap_or_else(|e| fail("login", e)));
-    let password = prompt::secret("Portal password: ")
-        .ok()
-        .filter(|p| !p.is_empty())
-        .map(Secret::new);
-    let Some(password) = password else {
-        eprintln!("{} login: no password read", prog());
-        std::process::exit(1)
-    };
-    let key = account::fetch_transcript_key(&config.server, &config.token, &password).await;
-    let key = key.unwrap_or_else(|e| fail("login", e));
-    if let Err(e) = config::update_client(&path, |c| {
-        check_identity(c);
-        c.transcript.key = key;
-    }) {
-        fail("login", e);
+    sign_in("login", &config_path(args.config)).await
+}
+
+async fn sign_in(command: &str, path: &Path) -> ! {
+    if let Err(e) = account::login(path, &mut io::stderr(), &mut prompt::secret).await {
+        fail(command, e);
     }
-    eprintln!(
-        "Transcript key saved to {}: this project's sessions now sync with the server.",
-        path.display()
-    );
+    for name in ["SUB2AGENT_SERVER", "SUB2AGENT_TOKEN"] {
+        if std::env::var_os(name).is_some_and(|v| !v.is_empty()) {
+            eprintln!("Note: {name} is set here and overrides the saved sign-in.");
+        }
+    }
     std::process::exit(0)
 }
 

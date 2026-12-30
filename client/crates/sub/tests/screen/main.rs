@@ -637,7 +637,10 @@ fn server(answers: Vec<(&'static str, Value)>) -> (String, Arc<Mutex<Vec<String>
                 }
             }
             let path = request.split(' ').nth(1).unwrap_or_default().to_string();
-            let (status, body) = match answers.iter().find(|(p, _)| path.starts_with(p)) {
+            let (status, body) = match answers
+                .iter()
+                .find(|(p, _)| path.starts_with(p) || request.starts_with(p))
+            {
                 Some((_, Value::String(why))) => ("403 Forbidden", why.clone()),
                 Some((_, answer)) => ("200 OK", answer.to_string()),
                 None => ("404 Not Found", String::new()),
@@ -727,38 +730,40 @@ fn the_account_says_what_is_missing() {
 
 #[test]
 fn cloud_sync_is_turned_on_with_the_password_and_off_again() {
-    let key = "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=";
-    let (address, requests) = server(vec![("/v1/transcript-key", json!({"key": key}))]);
+    let (address, requests) = server(vec![
+        ("POST /v1/sync", json!({"sync": true})),
+        ("DELETE /v1/sync", json!({"sync": false})),
+    ]);
     let mut app = App::mock(Value::Null);
     let file = configure(&app, &address);
     app.send("/settings");
     app.see("default_agent");
     app.keys(UP);
-    app.see("enter sign in");
+    app.see("enter turn on");
     app.keys("\rhunter2");
     app.see("•••••••");
     assert!(!app.text().contains("hunter2"), "{}", app.text());
     app.keys("\r");
     app.see("Saved cloud sync = on");
     let read = || std::fs::read_to_string(&file).expect("config");
-    assert!(read().contains(key), "{}", read());
-    assert!(!app.text().contains(&key[..8]), "{}", app.text());
+    assert!(read().contains("sync = true"), "{}", read());
     assert!(requests.lock().expect("lock")[0].ends_with(r#"{"password":"hunter2"}"#));
     app.keys("x");
     app.see("Saved cloud sync = off");
-    assert!(!read().contains(key), "{}", read());
+    assert!(read().contains("sync = false"), "{}", read());
+    assert_eq!(requests.lock().expect("lock").len(), 2);
 }
 
 #[test]
 fn a_refused_password_changes_nothing() {
-    let (address, _) = server(vec![("/v1/transcript-key", json!("wrong password"))]);
+    let (address, _) = server(vec![("/v1/sync", json!("wrong password"))]);
     let mut app = App::mock(Value::Null);
     let file = configure(&app, &address);
     let before = std::fs::read_to_string(&file).expect("config");
     app.send("/settings");
     app.see("default_agent");
     app.keys(UP);
-    app.see("enter sign in");
+    app.see("enter turn on");
     app.keys("\rnope\r");
     app.see("the password was refused");
     assert!(!app.text().contains("wrong password"));
@@ -775,7 +780,7 @@ fn settings_open_without_an_agent_and_scroll() {
     app.see("default_agent");
     app.keys(UP);
     app.see("cloud sync");
-    app.see("enter sign in");
+    app.see("enter turn on");
     app.keys(UP);
     app.keys("\r");
     app.see("Saved rewrite_tool_names = off");
@@ -821,7 +826,7 @@ fn settings_server_change_drops_prior_sign_in_before_contacting_new_server() {
     let mut app = App::mock(Value::Null);
     let path = configure(&app, "ws://127.0.0.1:1");
     let mut cfg = sub_wire::config::read_client_file(&path).expect("read");
-    cfg.transcript.key = sub_wire::Secret::new("prior-transcript-key");
+    cfg.transcript.sync = true;
     sub_wire::config::write_client(&path, &cfg).expect("write");
     app.send("/settings");
     app.see("default_agent");
@@ -829,7 +834,7 @@ fn settings_server_change_drops_prior_sign_in_before_contacting_new_server() {
     app.see("Saved server");
     let cfg = sub_wire::config::read_client_file(&path).expect("read");
     assert_eq!(cfg.server, address);
-    assert!(cfg.token.is_empty() && cfg.transcript.key.is_empty());
+    assert!(cfg.token.is_empty() && !cfg.transcript.sync);
     assert!(requests.lock().expect("lock").is_empty());
 }
 
@@ -855,7 +860,7 @@ fn settings_rotated_key_only_saves_after_verification_and_resets_cloud_sync() {
     let mut app = App::mock(Value::Null);
     let path = configure(&app, &address);
     let mut cfg = sub_wire::config::read_client_file(&path).expect("read");
-    cfg.transcript.key = sub_wire::Secret::new("previous-sync-key");
+    cfg.transcript.sync = true;
     sub_wire::config::write_client(&path, &cfg).expect("save");
     app.send("/settings");
     app.see("default_agent");
@@ -864,7 +869,7 @@ fn settings_rotated_key_only_saves_after_verification_and_resets_cloud_sync() {
     app.see("signed in");
     let after = sub_wire::config::read_client_file(&path).expect("read");
     assert_eq!(after.token.expose(), "sub_k_new_key");
-    assert!(after.transcript.key.is_empty());
+    assert!(!after.transcript.sync);
     let sent = requests.lock().expect("lock");
     assert_eq!(sent.len(), 1);
     assert!(
@@ -874,12 +879,35 @@ fn settings_rotated_key_only_saves_after_verification_and_resets_cloud_sync() {
     );
 }
 
+/// The token field takes the portal's login string too: server, key and
+/// sync state in one paste, the string never on the screen.
+#[test]
+fn settings_sign_in_with_a_pasted_login_string() {
+    let (address, requests) = server(vec![("/v1/me", json!({"user":"ann","sync":true}))]);
+    let login = sub_wire::login::Login {
+        server: address.clone(),
+        key: sub_wire::Secret::new("sub_k_pasted"),
+    };
+    let text = login.to_text().expect("text");
+    let mut app = App::mock(Value::Null);
+    let file = configure(&app, "ws://127.0.0.1:1");
+    app.send("/settings");
+    app.see("default_agent");
+    app.keys(DOWN);
+    app.keys(&format!("\r\x1b[200~{}\x1b[201~", text.expose()));
+    app.see("•••••••");
+    assert!(!app.text().contains("sublogin_ey"), "{}", app.text());
+    app.keys("\r");
+    app.see("signed in to");
+    let saved = sub_wire::config::read_client_file(&file).expect("read");
+    assert_eq!((saved.server, saved.token), (address, login.key));
+    assert!(saved.transcript.sync);
+    assert_eq!(requests.lock().expect("lock").len(), 1);
+}
+
 #[test]
 fn settings_never_sends_sync_password_for_an_overridden_sign_in() {
-    let (address, requests) = server(vec![(
-        "/v1/transcript-key",
-        json!({"key":"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="}),
-    )]);
+    let (address, requests) = server(vec![("/v1/sync", json!({"sync": true}))]);
     let dir = tempfile::tempdir().expect("dir");
     let mut app = App::mock_in(
         dir,
@@ -891,9 +919,9 @@ fn settings_never_sends_sync_password_for_an_overridden_sign_in() {
     app.send("/settings");
     app.see("default_agent");
     app.keys(UP);
-    app.see("enter sign in");
+    app.see("enter turn on");
     app.keys("\rprivate-password\r");
-    app.see("Not signed in: remove server and token overrides");
+    app.see("Not changed: remove server and token overrides");
     assert!(requests.lock().expect("lock").is_empty());
     assert_eq!(before, std::fs::read(&file).expect("read"));
 }
@@ -931,7 +959,7 @@ fn pending_settings_request(
             head.push_str(&line);
         }
         input.read_exact(&mut vec![0; size]).expect("body");
-        assert!(head.contains(if sync { "/v1/transcript-key" } else { "/v1/me" }));
+        assert!(head.contains(if sync { "/v1/sync" } else { "/v1/me" }));
         accepted.send(input.into_inner()).expect("socket");
     });
     (
@@ -952,15 +980,12 @@ fn answer_settings(mut socket: std::net::TcpStream, body: Value) {
 }
 
 #[test]
-fn settings_declines_a_transcript_key_if_the_account_changed_during_sign_in() {
+fn settings_declines_cloud_sync_if_the_account_changed_during_sign_in() {
     let mut app = App::mock(Value::Null);
     let (file, socket) = pending_settings_request(&mut app, true);
     configure(&app, "ws://127.0.0.1:1");
     let current = std::fs::read(&file).expect("read");
-    answer_settings(
-        socket,
-        json!({"key":"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="}),
-    );
+    answer_settings(socket, json!({"sync": true}));
     app.see("sign-in changed");
     assert_eq!(std::fs::read(file).expect("read"), current);
 }

@@ -1231,7 +1231,7 @@ impl State {
             let Some(scope) = crate::cloud::scope(&cfg) else {
                 return Err(RpcError::new(
                     AUTH_REQUIRED,
-                    "Run `sub acp --login` to sign in to sub2agent.",
+                    "Run `sub login` to sign in to sub2agent.",
                 ));
             };
             if self.conns.get(&conn).and_then(|c| c.cloud_scope.as_ref()) != Some(&scope) {

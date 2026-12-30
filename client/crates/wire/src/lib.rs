@@ -8,6 +8,7 @@ pub mod acp;
 pub mod config;
 pub mod crypto;
 pub mod json;
+pub mod login;
 pub mod privacy;
 pub mod proto;
 pub mod syncpolicy;

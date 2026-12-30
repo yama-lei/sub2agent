@@ -347,7 +347,7 @@ func runUser(args []string) {
 				log.Fatalf("make admin: %v", err)
 			}
 		}
-		fmt.Printf("Created user %s (id=%s)\nAPI key (the user can see it again in the portal, under My keys):\n  %s\n", *name, uid, rawKey)
+		fmt.Printf("Created user %s (id=%s)\nAPI key (the user can see it again in the portal, under API keys):\n  %s\n", *name, uid, rawKey)
 		if *email != "" {
 			pw := setOneTimePassword(cp, uid, *email)
 			fmt.Printf("Portal sign-in: %s with the one-time password %s (they set their own at first sign-in)\n", strings.ToLower(*email), pw)

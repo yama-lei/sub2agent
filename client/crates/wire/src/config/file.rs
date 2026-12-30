@@ -87,11 +87,11 @@ impl ClientConfig {
         if let Some(server) = server.filter(|s| *s != self.server) {
             self.server = server;
             self.token = Secret::default();
-            self.transcript.key = Secret::default();
+            self.transcript.sync = false;
         }
         if let Some(token) = token.filter(|v| v != self.token.expose()) {
             self.token = Secret::new(token);
-            self.transcript.key = Secret::default();
+            self.transcript.sync = false;
         }
     }
 }

@@ -52,7 +52,7 @@ const FULL: &[(&str, &str)] = &[
     ),
     (
         "hello",
-        r#"{"session_id":"s1","agent":"claude","model":"m[1m]","mode":"pty","tool_profile":"auto","cols":65535,"rows":40,"cwd":"/a <b> & c","os":"linux","shell":"bash","resume_id":"r1","steal":true,"last_server_seq":9,"env_meta":{"TZ":"UTC","A":"é\u2028"},"replaces":"s0","transcripts":{"key":"a2V5","project":"p","home":"/h","rewrite_tool_names":true,"files":[{"session_id":"s","subpath":"subagents/a.jsonl","size":10,"mtime":-5},{}]}}"#,
+        r#"{"session_id":"s1","agent":"claude","model":"m[1m]","mode":"pty","tool_profile":"auto","cols":65535,"rows":40,"cwd":"/a <b> & c","os":"linux","shell":"bash","resume_id":"r1","steal":true,"last_server_seq":9,"env_meta":{"TZ":"UTC","A":"é\u2028"},"replaces":"s0","transcripts":{"sync":true,"project":"p","home":"/h","rewrite_tool_names":true,"files":[{"session_id":"s","subpath":"subagents/a.jsonl","size":10,"mtime":-5},{}]}}"#,
     ),
     (
         "welcome",
@@ -109,7 +109,7 @@ const FULL: &[(&str, &str)] = &[
     ("file_staged", r#"{"remote_path":"/x","req_id":"r"}"#),
     (
         "me",
-        r#"{"user":"u","email":"e@x","admin":true,"daily_budget_usd":10,"spent_today_usd":0.1,"day_start":5,"agents":[{"name":"claude","allowed":true,"ready":false}]}"#,
+        r#"{"user":"u","email":"e@x","admin":true,"sync":true,"daily_budget_usd":10,"spent_today_usd":0.1,"day_start":5,"agents":[{"name":"claude","allowed":true,"ready":false}]}"#,
     ),
     (
         "usage_response",
@@ -122,15 +122,15 @@ const FULL: &[(&str, &str)] = &[
     ("quota_refresh", r#"{"agent":"claude","account":"a"}"#),
     (
         "plan_request",
-        r#"{"key":"k","agent":"a","project":"p","files":[{"session_id":"s","size":1,"mtime":2}]}"#,
+        r#"{"agent":"a","project":"p","files":[{"session_id":"s","size":1,"mtime":2}]}"#,
     ),
     (
         "plan_response",
-        r#"{"status":"key_stale","need":[{"session_id":"s","offset":1}]}"#,
+        r#"{"status":"on","need":[{"session_id":"s","offset":1}]}"#,
     ),
     (
         "append_request",
-        r#"{"key":"k","agent":"a","project":"p","session_id":"s","subpath":"x","offset":1,"encoding":"gzip","data_b64":"QQ=="}"#,
+        r#"{"agent":"a","project":"p","session_id":"s","subpath":"x","offset":1,"encoding":"gzip","data_b64":"QQ=="}"#,
     ),
     ("append_response", r#"{"offset":12}"#),
 ];
@@ -429,16 +429,16 @@ fn known_json_differences() {
         r#"{"tools":[]}"#
     );
     // The same object twice: Go merges, Rust takes the last.
-    let twice = r#"{"transcripts":{"key":"k"},"transcripts":{"home":"h"}}"#;
+    let twice = r#"{"transcripts":{"sync":true},"transcripts":{"home":"h"}}"#;
     assert!(
         go.text("json", "hello", twice)
             .unwrap()
-            .contains(r#""key":"k""#)
+            .contains(r#""sync":true"#)
     );
     assert!(
         !rewrite("hello", twice.as_bytes())
             .unwrap()
-            .contains(r#""key""#)
+            .contains(r#""sync":true"#)
     );
     // Raw JSON that is not UTF-8: Go copies the byte, Rust writes U+FFFD.
     let bytes = b"{\"payload\":\"\xff\"}";

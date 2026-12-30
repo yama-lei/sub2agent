@@ -678,7 +678,7 @@ impl State {
             let agent = self.live.get(sid).map(|s| s.agent.id.as_str());
             let agent = agent.unwrap_or_default();
             let action = if agent.starts_with(cloud::PREFIX) {
-                "run `sub acp --login` and reconnect"
+                "run `sub login` and reconnect"
             } else {
                 "sign in with the agent's own CLI, then retry"
             };

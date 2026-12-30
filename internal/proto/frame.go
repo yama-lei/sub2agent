@@ -108,10 +108,10 @@ type HelloPayload struct {
 }
 
 // TranscriptHello tells the server how to write transcripts in the
-// client's form and, with a key, which of the project's sessions the
+// client's form and, with sync on, which of the project's sessions the
 // client holds.
 type TranscriptHello struct {
-	Key              string `json:"key,omitempty"` // base64 KEK from `sub login`; empty: no cloud sync
+	Sync             bool   `json:"sync,omitempty"` // use the archive of the key that opened the connection
 	Project          string `json:"project,omitempty"`
 	Home             string `json:"home,omitempty"`
 	RewriteToolNames bool   `json:"rewrite_tool_names,omitempty"`
@@ -133,9 +133,8 @@ type TranscriptFile struct {
 
 // Transcript sync status in a welcome.
 const (
-	TranscriptsOn       = "on"
-	TranscriptsOff      = "off"       // no key, or the server keeps no archive
-	TranscriptsKeyStale = "key_stale" // the password changed: run `sub login`
+	TranscriptsOn  = "on"
+	TranscriptsOff = "off" // not asked for, or off for this login key
 )
 
 // TranscriptWelcome answers TranscriptHello: whether the archive is in

@@ -12,7 +12,7 @@ If `sub codex` opens Codex's own interface, use `sub --agent codex` for the buil
 
 Check that the server address is an HTTPS address the client can reach. The proxy should forward `/v1/*` and `/healthz` to the gateway and allow WebSocket upgrades on `/v1/session`. The client uses `/v1/me` to verify the key and list agents, so reaching `/healthz` alone is not enough to sign in.
 
-If authentication fails, check whether `SUB2AGENT_SERVER` or `SUB2AGENT_TOKEN` overrides your configuration. Run `sub acp --login` and enter the server address and a valid key from **API keys** again. If verification fails, your configuration stays as it was.
+If authentication fails, check whether `SUB2AGENT_SERVER` or `SUB2AGENT_TOKEN` overrides your configuration. Copy a valid login string from **API keys** in the portal, run `sub login` and paste it. If verification fails, your configuration stays as it was.
 
 ## An agent does not start
 
@@ -57,4 +57,4 @@ Check the working folder you started in and that the target is inside it or `add
 
 ## Sessions are missing on another device
 
-The encrypted archive carries history over. A new device cannot join another computer's Local Host. Configure an API key of the same portal user, run `sub login`, and open the project with the matching agent. If you recently changed your portal password, sign in again on the old device too. Keep your local session copies until everything is back.
+The encrypted archive carries history over. A new device cannot join another computer's Local Host. Sign in with a key of the same portal user, turn on **cloud sync** in `/settings`, and open the project with the matching agent. If you are told to confirm on a device that already syncs, an admin has reset your portal password: on the old device, press Enter on **cloud sync** in `/settings` and type the new password. Keep your local session copies until everything is back.

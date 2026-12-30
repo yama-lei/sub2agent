@@ -63,7 +63,7 @@
     else { & $exe init --server $Base }
     if ($LASTEXITCODE -ne 0) { throw 'sub2agent install: sub2agent init failed' }
   } else {
-    Write-Host "Next: sub2agent init --server $Base --token sub_k_..."
+    Write-Host "Next: sub login, and paste the login string from $Base"
   }
   Write-Host 'Run: sub claude'
 }

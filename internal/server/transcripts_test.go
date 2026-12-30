@@ -48,42 +48,57 @@ mkdir -p "$proj"
 	return p
 }
 
-// transcriptKey sets the test user's portal password and asks the
-// gateway for the transcript key, as `sub login` does.
-func transcriptKey(t *testing.T, srv *testServer, pass string) string {
+// syncOn sets the test user's portal password and turns cloud sync on for
+// their key with it, as a client does.
+func syncOn(t *testing.T, srv *testServer) {
 	t.Helper()
-	hash, err := password.Hash(pw)
+	setPassword(t, srv, pw)
+	postSync(t, srv, srv.Key, pw, http.StatusOK)
+}
+
+func setPassword(t *testing.T, srv *testServer, pass string) {
+	t.Helper()
+	hash, err := password.Hash(pass)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.CP.SetPasswordHash(context.Background(), srv.UserID, hash, false); err != nil {
 		t.Fatal(err)
 	}
-	return postTranscriptKey(t, srv, pass, http.StatusOK)
 }
 
-func postTranscriptKey(t *testing.T, srv *testServer, pass string, want int) string {
+// postSync asks for cloud sync; an empty password turns it off.
+func postSync(t *testing.T, srv *testServer, key, pass string, want int) {
 	t.Helper()
-	u := "http" + strings.TrimSuffix(strings.TrimPrefix(srv.URL, "ws"), "/v1/session") + "/v1/transcript-key"
-	body, _ := json.Marshal(map[string]string{"password": pass})
-	req, _ := http.NewRequest(http.MethodPost, u, bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+srv.Key)
+	u := "http" + strings.TrimSuffix(strings.TrimPrefix(srv.URL, "ws"), "/v1/session") + proto.SyncPath
+	method := http.MethodPost
+	if pass == "" {
+		method = http.MethodDelete
+	}
+	body, _ := json.Marshal(proto.SyncRequest{Password: pass})
+	req, _ := http.NewRequest(method, u, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != want {
-		t.Fatalf("transcript-key: status %d, want %d", resp.StatusCode, want)
+		t.Fatalf("sync: status %d, want %d", resp.StatusCode, want)
 	}
-	var out struct{ Key string }
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	return out.Key
+	if want != http.StatusOK {
+		return
+	}
+	var me proto.MeResponse
+	accountGet(t, srv, proto.MePath, key, http.StatusOK, &me)
+	if me.Sync != (pass != "") {
+		t.Fatalf("/v1/me says sync %v", me.Sync)
+	}
 }
 
-func syncHello(cwd, key string, files ...proto.TranscriptFile) proto.HelloPayload {
+func syncHello(cwd string, sync bool, files ...proto.TranscriptFile) proto.HelloPayload {
 	h := validHello("claude", cwd)
-	h.Transcripts = &proto.TranscriptHello{Key: key, Project: project, Home: "/home/tester", Files: files}
+	h.Transcripts = &proto.TranscriptHello{Sync: sync, Project: project, Home: "/home/tester", Files: files}
 	return h
 }
 
@@ -163,12 +178,12 @@ else
   printf '{"n":2,"mark":"%s","cwd":"%s"}\n' "$ok" "$(pwd -P)" >> "$f"
 fi`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	localCwd := filepath.Join(tmp, "proj")
 
 	// Machine 1: a new session.
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(localCwd, key))
+	rc.send(proto.FrameHello, syncHello(localCwd, true))
 	if w := welcomeOf(t, rc); w.Transcripts.Status != proto.TranscriptsOn {
 		t.Fatalf("status %q", w.Transcripts.Status)
 	}
@@ -181,7 +196,7 @@ fi`)
 
 	// Machine 2: holds nothing, resumes the session.
 	rc = srv.dialRaw(t)
-	h := syncHello(localCwd, key)
+	h := syncHello(localCwd, true)
 	h.ResumeID = sidA
 	rc.send(proto.FrameHello, h)
 	if w := welcomeOf(t, rc); len(w.Transcripts.Need) != 0 {
@@ -202,12 +217,12 @@ func TestLocalTailUploadedAndArchived(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	fake := fakeClaude(t, tmp, `[ -n "$sid" ] && printf '{"n":"remote","lines_seen":%s}\n' "$(wc -l < "$proj/$sid.jsonl")" >> "$proj/$sid.jsonl"`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	localCwd := filepath.Join(tmp, "proj")
 	local := []byte(`{"n":1,"cwd":"` + localCwd + `/a.go"}` + "\n" + `{"n":2}` + "\n")
 
 	rc := srv.dialRaw(t)
-	h := syncHello(localCwd, key, proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: time.Now().Unix()})
+	h := syncHello(localCwd, true, proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: time.Now().Unix()})
 	h.ResumeID = sidA
 	rc.send(proto.FrameHello, h)
 	w := welcomeOf(t, rc)
@@ -228,7 +243,7 @@ func TestLocalTailUploadedAndArchived(t *testing.T) {
 
 	// Another machine with nothing gets the whole session back.
 	rc = srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(localCwd, key))
+	rc.send(proto.FrameHello, syncHello(localCwd, true))
 	welcomeOf(t, rc)
 	sendPrelude(rc, nil)
 	if all := collectSyncs(t, rc, nil)[sidA]; all != string(local)+added {
@@ -245,17 +260,17 @@ func TestDivergedTranscriptSkipped(t *testing.T) {
 	fake := fakeClaude(t, tmp, `
 if [ -z "$sid" ]; then echo '{"n":1}' >> "$proj/`+sidA+`.jsonl"; else ls "$proj" > '`+seen+`'; fi`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	localCwd := filepath.Join(tmp, "proj")
 
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(localCwd, key))
+	rc.send(proto.FrameHello, syncHello(localCwd, true))
 	welcomeOf(t, rc)
 	sendPrelude(rc, nil)
 	collectSyncs(t, rc, nil)
 
 	rc = srv.dialRaw(t)
-	h := syncHello(localCwd, key, proto.TranscriptFile{SessionID: sidA, Size: 100, MTime: time.Now().Unix()})
+	h := syncHello(localCwd, true, proto.TranscriptFile{SessionID: sidA, Size: 100, MTime: time.Now().Unix()})
 	h.ResumeID = sidA
 	rc.send(proto.FrameHello, h)
 	w := welcomeOf(t, rc)
@@ -271,7 +286,7 @@ if [ -z "$sid" ]; then echo '{"n":1}' >> "$proj/`+sidA+`.jsonl"; else ls "$proj"
 
 	// The archive still holds the first machine's copy.
 	rc = srv.dialRaw(t)
-	h = syncHello(localCwd, key)
+	h = syncHello(localCwd, true)
 	h.ResumeID = sidA
 	rc.send(proto.FrameHello, h)
 	welcomeOf(t, rc)
@@ -288,11 +303,11 @@ func TestUnaskedTranscriptUploadRejected(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	argv := filepath.Join(tmp, "argv.txt")
 	srv := startTestServer(t, map[string]string{"claude": writeRecorder(t, tmp, "claude", argv)}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 
 	for _, sid := range []string{"../../../../../escape", sidA} {
 		rc := srv.dialRaw(t)
-		rc.send(proto.FrameHello, syncHello(tmp, key))
+		rc.send(proto.FrameHello, syncHello(tmp, true))
 		welcomeOf(t, rc)
 		// Within the prelude (a later one is ignored by the running session).
 		rc.send(proto.FrameTranscriptUpload, proto.TranscriptUploadPayload{
@@ -322,7 +337,7 @@ printf '"whole"}\n' >> "$proj/`+sidA+`.jsonl"
 sleep 1`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, ""))
+	rc.send(proto.FrameHello, syncHello(tmp, false))
 	welcomeOf(t, rc)
 	sendPrelude(rc, nil)
 	if got := collectSyncs(t, rc, nil)[sidA]; got != `{"part":"whole"}`+"\n" {
@@ -339,10 +354,10 @@ func TestTailFlushedBeforeShutdown(t *testing.T) {
 sleep 0.5
 echo '{"last":true}' >> "$proj/`+sidA+`.jsonl"`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	for i := 0; i < 3; i++ {
 		rc := srv.dialRaw(t)
-		rc.send(proto.FrameHello, syncHello(tmp, key))
+		rc.send(proto.FrameHello, syncHello(tmp, true))
 		welcomeOf(t, rc)
 		sendPrelude(rc, nil)
 		got := collectSyncs(t, rc, nil)
@@ -355,93 +370,122 @@ echo '{"last":true}' >> "$proj/`+sidA+`.jsonl"`)
 	}
 }
 
-// A key from before a password change opens nothing: the session runs
-// without sync and says why.
-func TestStaleTranscriptKeyDisablesSync(t *testing.T) {
+// A password change is the portal's business: a signed-in client keeps
+// syncing, where it used to be told to sign in again.
+func TestPasswordChangeDoesNotStopSync(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `echo '{}' >> "$proj/`+sidA+`.jsonl"`)}, nil)
-	key := transcriptKey(t, srv, pw)
-	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key))
-	welcomeOf(t, rc)
-	sendPrelude(rc, nil)
-	collectSyncs(t, rc, nil)
-
-	// The portal's password change: new hash, key rewrapped.
-	const pw2 = "a new password!"
-	ctx := context.Background()
-	hash, _ := password.Hash(pw2)
-	if err := srv.CP.SetPasswordHash(ctx, srv.UserID, hash, false); err != nil {
+	syncOn(t, srv)
+	run := func(want string) {
+		t.Helper()
+		rc := srv.dialRaw(t)
+		rc.send(proto.FrameHello, syncHello(tmp, true))
+		if w := welcomeOf(t, rc); w.Transcripts.Status != proto.TranscriptsOn {
+			t.Fatalf("status %q", w.Transcripts.Status)
+		}
+		sendPrelude(rc, nil)
+		if got := collectSyncs(t, rc, nil)[sidA]; got != want {
+			t.Fatalf("the archive gave %q, want %q", got, want)
+		}
+	}
+	run("{}\n")
+	setPassword(t, srv, "a new password!")
+	if err := srv.CP.RewrapTranscriptKey(context.Background(), srv.UserID, pw, "a new password!"); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.CP.RewrapTranscriptKey(ctx, srv.UserID, pw, pw2); err != nil {
-		t.Fatal(err)
-	}
-	rc = srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key))
-	if w := welcomeOf(t, rc); w.Transcripts.Status != proto.TranscriptsKeyStale {
-		t.Fatalf("status %q, want %q", w.Transcripts.Status, proto.TranscriptsKeyStale)
-	}
-	sendPrelude(rc, nil)
-	collectSyncs(t, rc, nil)
-
-	// `sub login` again: the archive survived the change.
-	key2 := postTranscriptKey(t, srv, pw2, http.StatusOK)
-	rc = srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key2))
-	if w := welcomeOf(t, rc); w.Transcripts.Status != proto.TranscriptsOn {
-		t.Fatalf("status %q after login", w.Transcripts.Status)
-	}
-	sendPrelude(rc, nil)
-	if got := collectSyncs(t, rc, nil)[sidA]; got != "{}\n{}\n" {
-		t.Fatalf("after the change the archive gave %q", got)
-	}
-}
-
-// An admin reset (old password unknown) starts the archive over, and the
-// unreadable old one is deleted.
-func TestAdminResetDropsTranscriptArchive(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `echo '{}' >> "$proj/`+sidA+`.jsonl"`)}, nil)
-	key := transcriptKey(t, srv, pw)
-	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key))
-	welcomeOf(t, rc)
-	sendPrelude(rc, nil)
-	collectSyncs(t, rc, nil)
-	userDir := filepath.Join(srv.Config.DataDir, "transcripts", srv.UserID)
-	if _, err := os.Stat(filepath.Join(userDir, "0")); err != nil {
-		t.Fatalf("no archive: %v", err)
-	}
-
+	run("{}\n{}\n")
+	// So does a reset, which drops the password's copy of the key.
 	if err := srv.CP.ResetTranscriptKey(context.Background(), srv.UserID); err != nil {
 		t.Fatal(err)
 	}
-	rc = srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key)) // the KEK still derives; a new archive key is made
-	if w := welcomeOf(t, rc); w.Transcripts.Status != proto.TranscriptsOn {
-		t.Fatalf("status %q", w.Transcripts.Status)
+	run("{}\n{}\n{}\n")
+}
+
+// Once no login opens the archive, a new one starts and the unreadable old
+// one is deleted.
+func TestLostArchiveIsDeleted(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `echo '{}' >> "$proj/`+sidA+`.jsonl"`)}, nil)
+	syncOn(t, srv)
+	run := func(sync bool) string {
+		t.Helper()
+		rc := srv.dialRaw(t)
+		rc.send(proto.FrameHello, syncHello(tmp, sync))
+		welcomeOf(t, rc)
+		sendPrelude(rc, nil)
+		return collectSyncs(t, rc, nil)[sidA]
 	}
-	sendPrelude(rc, nil)
-	if got := collectSyncs(t, rc, nil)[sidA]; got != "{}\n" {
-		t.Fatalf("after reset the client got %q, want only the new line", got)
+	run(true)
+	generations := func() []os.DirEntry {
+		dirs, _ := os.ReadDir(filepath.Join(srv.Config.DataDir, "transcripts", srv.UserID))
+		return dirs
 	}
-	if _, err := os.Stat(filepath.Join(userDir, "0")); !os.IsNotExist(err) {
-		t.Fatalf("old generation still on disk: %v", err)
+	before := generations()
+	if len(before) != 1 {
+		t.Fatalf("archives %v", before)
+	}
+	postSync(t, srv, srv.Key, "", http.StatusOK)
+	if err := srv.CP.ResetTranscriptKey(context.Background(), srv.UserID); err != nil {
+		t.Fatal(err)
+	}
+	postSync(t, srv, srv.Key, pw, http.StatusOK)
+	if got := run(true); got != "{}\n" {
+		t.Fatalf("the client got %q, want only the new line", got)
+	}
+	if after := generations(); len(after) != 1 || after[0].Name() == before[0].Name() {
+		t.Fatalf("archives %v, then %v", before, after)
 	}
 }
 
-func TestTranscriptKeyNeedsThePassword(t *testing.T) {
+// Sync belongs to one login key, wants the password, and archives only the
+// sessions that ask for it.
+func TestSyncIsPerLoginAndNeedsThePassword(t *testing.T) {
 	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, "")}, nil)
-	postTranscriptKey(t, srv, pw, http.StatusForbidden) // no portal password yet
-	k1 := transcriptKey(t, srv, pw)
-	postTranscriptKey(t, srv, "wrong", http.StatusForbidden)
-	if k2 := postTranscriptKey(t, srv, pw, http.StatusOK); k2 != k1 || len(k1) == 0 {
-		t.Fatalf("keys %q and %q: want the same, non-empty", k1, k2)
+	postSync(t, srv, srv.Key, pw, http.StatusForbidden) // no portal password yet
+	setPassword(t, srv, pw)
+	postSync(t, srv, srv.Key, "wrong", http.StatusForbidden)
+	postSync(t, srv, "sub_k_nobody", pw, http.StatusUnauthorized)
+	status := func(sync bool) string {
+		t.Helper()
+		rc := srv.dialRaw(t)
+		rc.send(proto.FrameHello, syncHello(tmp, sync))
+		w := welcomeOf(t, rc)
+		sendPrelude(rc, nil)
+		collectSyncs(t, rc, nil)
+		return w.Transcripts.Status
 	}
+	if s := status(true); s != proto.TranscriptsOff {
+		t.Fatalf("asked without sync: %q", s)
+	}
+	postSync(t, srv, srv.Key, pw, http.StatusOK)
+	if s := status(true); s != proto.TranscriptsOn {
+		t.Fatalf("asked with sync: %q", s)
+	}
+	if s := status(false); s != proto.TranscriptsOff {
+		t.Fatalf("not asked: %q", s)
+	}
+	postSync(t, srv, srv.Key, "", http.StatusOK)
+	if s := status(true); s != proto.TranscriptsOff {
+		t.Fatalf("switched off: %q", s)
+	}
+
+	// A login that still syncs hands the archive to a new password.
+	ctx := context.Background()
+	other, err := srv.CP.CreateAPIKey(ctx, srv.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postSync(t, srv, other, pw, http.StatusOK)
+	if err := srv.CP.ResetTranscriptKey(ctx, srv.UserID); err != nil {
+		t.Fatal(err)
+	}
+	postSync(t, srv, srv.Key, pw, http.StatusConflict)
+	postSync(t, srv, other, pw, http.StatusOK)
+	postSync(t, srv, srv.Key, pw, http.StatusOK)
 }
 
 func TestHelloRejectsBadTranscriptFields(t *testing.T) {
@@ -454,14 +498,13 @@ func TestHelloRejectsBadTranscriptFields(t *testing.T) {
 		"subpath escapes": func(th *proto.TranscriptHello) {
 			th.Files = []proto.TranscriptFile{{SessionID: sidA, Subpath: "../../x.jsonl"}}
 		},
-		"relative home":    func(th *proto.TranscriptHello) { th.Home = "home" },
-		"negative size":    func(th *proto.TranscriptHello) { th.Files = []proto.TranscriptFile{{SessionID: sidA, Size: -1}} },
-		"too many files":   func(th *proto.TranscriptHello) { th.Files = make([]proto.TranscriptFile, 5001) },
-		"key over a limit": func(th *proto.TranscriptHello) { th.Key = strings.Repeat("A", 200) },
+		"relative home":  func(th *proto.TranscriptHello) { th.Home = "home" },
+		"negative size":  func(th *proto.TranscriptHello) { th.Files = []proto.TranscriptFile{{SessionID: sidA, Size: -1}} },
+		"too many files": func(th *proto.TranscriptHello) { th.Files = make([]proto.TranscriptFile, 5001) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			rc := srv.dialRaw(t)
-			h := syncHello(tmp, "")
+			h := syncHello(tmp, false)
 			mutate(h.Transcripts)
 			rc.send(proto.FrameHello, h)
 			expectRejected(t, rc, "bad_request")
@@ -470,7 +513,7 @@ func TestHelloRejectsBadTranscriptFields(t *testing.T) {
 	assertNeverRan(t, argv)
 }
 
-// The whole loop with the real client: `sub login`'s key, a local session
+// The whole loop with the real client: sync turned on, a local session
 // uploaded and resumed natively in the sandbox, its new lines mirrored back
 // in this machine's form, and a second machine with no copy getting all of
 // it from the cloud.
@@ -482,18 +525,14 @@ f="$proj/$sid.jsonl"
 if grep -q "\"cwd\":\"$(pwd -P)\"" "$f"; then ok=RESUMED_IN_SANDBOX; else ok=NOT_RESUMED; fi
 printf '{"n":3,"mark":"%s","cwd":"%s"}\n' "$ok" "$(pwd -P)" >> "$f"`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	hash, _ := password.Hash(pw)
-	if err := srv.CP.SetPasswordHash(context.Background(), srv.UserID, hash, false); err != nil {
-		t.Fatal(err)
-	}
+	setPassword(t, srv, pw)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key, err := client.FetchTranscriptKey(ctx, srv.URL, srv.Key, pw)
-	if err != nil {
-		t.Fatal(err)
+	if err := client.EnableSync(ctx, srv.URL, srv.Key, "wrong"); err == nil {
+		t.Fatal("a wrong password turned sync on")
 	}
-	if _, err := client.FetchTranscriptKey(ctx, srv.URL, srv.Key, "wrong"); err == nil {
-		t.Fatal("a wrong password got a transcript key")
+	if err := client.EnableSync(ctx, srv.URL, srv.Key, pw); err != nil {
+		t.Fatal(err)
 	}
 
 	localCwd := filepath.Join(tmp, "proj")
@@ -503,7 +542,7 @@ printf '{"n":3,"mark":"%s","cwd":"%s"}\n' "$ok" "$(pwd -P)" >> "$f"`)
 		t.Setenv("HOME", home)
 		cfg := config.DefaultClient()
 		cfg.Server, cfg.Token = srv.URL, srv.Key
-		cfg.Transcript.Key, cfg.Transcript.MirrorLocal = key, true
+		cfg.Transcript.Sync, cfg.Transcript.MirrorLocal = true, true
 		pr, pwr, _ := os.Pipe()
 		defer pr.Close()
 		defer pwr.Close()
@@ -548,7 +587,8 @@ fi`
 		t.Fatal(err)
 	}
 	srv := startTestServer(t, map[string]string{"codex": fake}, nil)
-	h := syncHello("/work/project", transcriptKey(t, srv, pw))
+	syncOn(t, srv)
+	h := syncHello("/work/project", true)
 	h.Agent = "codex"
 	for i := 0; i < 2; i++ {
 		rc := srv.dialRaw(t)

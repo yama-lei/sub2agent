@@ -69,19 +69,23 @@ async fn reads_the_account_with_the_key() {
 }
 
 #[tokio::test]
-async fn the_transcript_key_is_checked_and_never_in_an_error() {
+async fn sync_is_on_only_when_the_server_says_so() {
     let password = Secret::new("pass");
-    let key = "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=";
-    let (api, requests) = serve("200 OK", &format!(r#"{{"key":"{key}"}}"#));
-    assert_eq!(api.transcript_key(&password).await.unwrap().expose(), key);
-    assert!(requests.recv().unwrap().ends_with(r#"{"password":"pass"}"#));
+    let (api, requests) = serve("200 OK", r#"{"sync":true}"#);
+    api.sync_on(password.clone()).await.unwrap();
+    let request = requests.recv().unwrap();
+    assert!(request.starts_with("POST /v1/sync "), "{request}");
+    assert!(request.ends_with(r#"{"password":"pass"}"#), "{request}");
+    let error = api.sync_off().await.unwrap_err();
+    assert!(matches!(error, ApiError::Answer(_)), "{error}");
+    assert!(requests.recv().unwrap().starts_with("DELETE /v1/sync "));
 
-    let (api, _requests) = serve("200 OK", r#"{"key":"c2hvcnQ="}"#);
-    let error = api.transcript_key(&password).await.unwrap_err();
-    assert!(!error.to_string().contains("c2hvcnQ"), "{error}");
-    let (api, _requests) = serve("200 OK", r#""topsecret""#);
-    let error = api.transcript_key(&password).await.unwrap_err();
-    assert!(!error.to_string().contains("topsecret"), "{error}");
+    let (api, _requests) = serve("200 OK", r#"{"sync":false}"#);
+    assert!(api.sync_on(password.clone()).await.is_err());
+    api.sync_off().await.unwrap();
+    let (api, _requests) = serve("409 Conflict", "pass");
+    let error = api.sync_on(password).await.unwrap_err();
+    assert!(matches!(error, ApiError::SyncElsewhere), "{error}");
 }
 
 #[test]
@@ -130,7 +134,7 @@ async fn verification_errors_never_echo_submitted_secrets() {
         let (api, _requests) = serve(code, "denied sub_k_secret and private_password");
         let verification = api.me().await.unwrap_err().to_string();
         let sync = api
-            .transcript_key(&Secret::new("private_password"))
+            .sync_on(Secret::new("private_password"))
             .await
             .unwrap_err()
             .to_string();

@@ -619,7 +619,7 @@ async fn a_conversation_comes_back_from_the_local_transcript() {
     let Some(server) = server::Server::start_config(&[agent], "8m", "2s", "none", "") else {
         return;
     };
-    // No transcript key: nothing is archived.
+    // No cloud sync: nothing is archived.
     let Some(mut c) = Cloud::with(server).await else {
         return;
     };
@@ -660,11 +660,11 @@ async fn a_conversation_comes_back_from_the_local_transcript() {
 }
 
 #[test]
-fn init_does_not_keep_old_secrets_or_save_an_unverified_identity() {
+fn init_does_not_keep_the_old_sync_or_save_an_unverified_identity() {
     let Some(server) = server() else { return };
     let config = server.path("client/config.toml");
     let mut cfg = server.config();
-    cfg.transcript.key = sub_wire::Secret::new("sensitive-old-key");
+    cfg.transcript.sync = true;
     config::write_client(&config, &cfg).unwrap();
     let init = |args: &[&str], token: &str| {
         Command::new(env!("CARGO_BIN_EXE_sub-next"))
@@ -688,40 +688,53 @@ fn init_does_not_keep_old_secrets_or_save_an_unverified_identity() {
     );
     let changed = config::read_client_file(&config).unwrap();
     assert!(changed.token.is_empty());
-    assert!(changed.transcript.key.is_empty());
+    assert!(!changed.transcript.sync);
     let valid = init(&["--server", &cfg.server], &server.key);
     assert!(valid.status.success(), "{valid:?}");
     let saved = config::read_client_file(&config).unwrap();
     assert_eq!(saved.token, cfg.token);
-    assert!(saved.transcript.key.is_empty());
+    assert!(!saved.transcript.sync);
     assert!(!String::from_utf8_lossy(&valid.stderr).contains(&server.key));
     assert!(!String::from_utf8_lossy(&valid.stdout).contains(&server.key));
 }
 
+/// The variables win over the saved sign-in: `sub login` still saves what
+/// was pasted, and says why the next command will not use it.
 #[test]
-fn login_never_saves_a_transcript_key_under_another_configured_identity() {
+fn login_says_when_the_environment_overrides_it() {
+    use std::io::Write;
     let Some(server) = server() else { return };
     let config = server.path("client/config.toml");
-    let mut cfg = server.config();
-    cfg.server = "https://example.invalid".into();
-    cfg.token = sub_wire::Secret::new("sub_k_other");
-    config::write_client(&config, &cfg).unwrap();
-    let mut login = Command::new(env!("CARGO_BIN_EXE_sub-next"))
-        .args(["login", "--config"])
-        .arg(&config)
-        .env("SUB2AGENT_SERVER", &server.url)
-        .env("SUB2AGENT_TOKEN", &server.key)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    let _ = writeln!(login.stdin.take().unwrap(), "{}", server.password);
-    let result = login.wait_with_output().unwrap();
-    assert!(!result.status.success(), "stored another identity's key");
-    let error = String::from_utf8_lossy(&result.stderr);
-    assert!(error.contains("override"), "{error}");
-    assert_eq!(config::read_client_file(&config).unwrap(), cfg);
+    let pasted = sub_wire::login::Login {
+        server: server.url.clone(),
+        key: sub_wire::Secret::new(server.key.clone()),
+    };
+    // As an ACP client's terminal sign-in runs it, and as a person does.
+    for command in [&["acp", "claude", "--login"][..], &["login"]] {
+        let _ = std::fs::remove_file(&config);
+        let mut login = Command::new(env!("CARGO_BIN_EXE_sub-next"))
+            .args(command)
+            .arg("--config")
+            .arg(&config)
+            .env("SUB2AGENT_SERVER", "https://example.invalid")
+            .env_remove("SUB2AGENT_TOKEN")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let text = pasted.to_text().unwrap();
+        writeln!(login.stdin.take().unwrap(), "{}", text.expose()).unwrap();
+        let result = login.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{said}");
+        assert!(said.contains("SUB2AGENT_SERVER is set here"), "{said}");
+        assert!(!said.contains(&server.key), "{said}");
+        let saved = config::read_client_file(&config).unwrap();
+        assert_eq!(
+            (saved.server, saved.token),
+            (server.url.clone(), pasted.key.clone())
+        );
+    }
 }
 
 /// Exercise the real sandbox too. Unlike the other harnesses this one can

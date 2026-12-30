@@ -50,7 +50,6 @@ pub struct Pusher {
     pub agent: String,
     server: String,
     token: Secret,
-    key: Secret,
     /// The project folder, absolute.
     pub cwd: PathBuf,
     /// `None`: the user's home.
@@ -63,14 +62,13 @@ impl Pusher {
         if config.token.is_empty() {
             return Err(NO_TOKEN.into());
         }
-        if config.transcript.key.is_empty() {
-            return Err("no transcript key: run `sub login` first".into());
+        if !config.transcript.sync {
+            return Err("cloud sync is off for this login: turn it on in /settings first".into());
         }
         Ok(Pusher {
             agent: "claude".into(),
             server: config.server.clone(),
             token: config.token.clone(),
-            key: config.transcript.key.clone(),
             cwd: absolute(cwd).map_err(|e| e.to_string())?,
             home: None,
         })
@@ -105,7 +103,6 @@ impl Pusher {
             .map(|f| (format!("{}/{}", f.session_id, f.subpath), f.clone()))
             .collect();
         let request = TranscriptsPlanRequest {
-            key: self.key.clone(),
             agent: self.agent.clone(),
             project: self.project(),
             files,
@@ -223,7 +220,6 @@ impl Pusher {
         gz.write_all(data).map_err(|e| e.to_string())?;
         let gz = gz.finish().map_err(|e| e.to_string())?;
         let request = TranscriptsAppendRequest {
-            key: self.key.clone(),
             agent: self.agent.clone(),
             project: self.project(),
             session_id: need.session_id.clone(),

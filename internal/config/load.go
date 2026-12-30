@@ -80,15 +80,15 @@ func LoadClient(path string) (ClientConfig, error) {
 		return cfg, err
 	}
 	// Environment overrides must not carry a token to another endpoint,
-	// or a transcript key to another sign-in.
+	// or cloud sync to another sign-in.
 	if v := os.Getenv("SUB2AGENT_SERVER"); v != "" && v != cfg.Server {
 		cfg.Server = v
 		cfg.Token = ""
-		cfg.Transcript.Key = ""
+		cfg.Transcript.Sync = false
 	}
 	if v := os.Getenv("SUB2AGENT_TOKEN"); v != "" && v != cfg.Token {
 		cfg.Token = v
-		cfg.Transcript.Key = ""
+		cfg.Transcript.Sync = false
 	}
 	if err := ValidateClient(cfg); err != nil {
 		return cfg, fmt.Errorf("client config %s: %w", path, err)

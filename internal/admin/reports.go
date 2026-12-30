@@ -533,7 +533,7 @@ func (s *Server) userKeys(w http.ResponseWriter, r *http.Request, _ string) {
 	}
 	out := make([]keyView, 0, len(list))
 	for _, k := range list {
-		out = append(out, keyView{k.ID, k.Name, k.Prefix, k.CreatedAt, when(k.LastUsedAt), k.Revealable})
+		out = append(out, keyView{k.ID, k.Name, k.Prefix, k.CreatedAt, when(k.LastUsedAt), k.Revealable, k.Sync})
 	}
 	writeJSON(w, map[string]any{"keys": out})
 }

@@ -171,6 +171,7 @@ func OpenSQLite(dsn string, box *crypto.Box) (*SQLiteProvider, error) {
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA busy_timeout=5000",
 		"PRAGMA foreign_keys=ON",
+		"PRAGMA secure_delete=ON", // a dropped key does not linger in the file
 	} {
 		if _, err := db.Exec(pragma); err != nil {
 			db.Close()
@@ -361,12 +362,13 @@ func (p *SQLiteProvider) Authenticate(ctx context.Context, bearerToken string) (
 	hash := crypto.HashAPIKey(bearerToken)
 	var keyID, userID, userStatus, agentsRaw, role string
 	var dailyBudget float64
+	var synced bool
 	err := p.db.QueryRowContext(ctx, `
-		SELECT k.id, u.id, u.status, u.allowed_agents, u.daily_budget_usd, u.role
+		SELECT k.id, u.id, u.status, u.allowed_agents, u.daily_budget_usd, u.role, k.transcript_dek != ''
 		FROM api_keys k
 		JOIN users u ON u.id = k.user_id
 		WHERE k.key_hash = ? AND k.revoked_at IS NULL
-	`, hash).Scan(&keyID, &userID, &userStatus, &agentsRaw, &dailyBudget, &role)
+	`, hash).Scan(&keyID, &userID, &userStatus, &agentsRaw, &dailyBudget, &role, &synced)
 	if err != nil || userStatus != "active" {
 		return nil, ErrUnauthorized
 	}
@@ -380,6 +382,7 @@ func (p *SQLiteProvider) Authenticate(ctx context.Context, bearerToken string) (
 		AllowedAgents: agents,
 		DailyBudget:   dailyBudget,
 		Admin:         role == "admin",
+		Sync:          synced,
 	}, nil
 }
 

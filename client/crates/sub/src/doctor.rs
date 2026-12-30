@@ -18,10 +18,7 @@ fn local(cfg: &ClientConfig) -> Vec<Agent> {
 }
 
 fn how_to_connect() -> String {
-    format!(
-        "{} init --server https://<your server> --token sub_k_...",
-        prog()
-    )
+    format!("{} login (paste the login string from your portal)", prog())
 }
 
 /// What to do about a cloud agent asked for without a server or key.
