@@ -61,6 +61,9 @@ func main() {
 				os.Exit(125)
 			}
 			return
+		case shim.CommandEditHook:
+			shim.RunEditHook(os.Args[2:], os.Stdin, os.Stdout)
+			return
 		case shim.CommandXclip:
 			if err := shim.RunXclip(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, err)

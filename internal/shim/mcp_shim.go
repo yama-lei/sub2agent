@@ -31,8 +31,9 @@ import (
 )
 
 const (
-	CommandMCP   = "_mcp-shim"
-	CommandXclip = "_xclip-shim"
+	CommandMCP      = "_mcp-shim"
+	CommandXclip    = "_xclip-shim"
+	CommandEditHook = "_edit-hook"
 )
 
 type rpcRequest struct {

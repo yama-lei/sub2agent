@@ -59,6 +59,7 @@ type Bridge struct {
 	mu      sync.Mutex
 	waiting map[string]chan callbackResponse
 	ended   bool
+	edits   func() bool // see AllowEdits
 }
 
 // NewBridge creates a per-session loopback callback server and writes its 0600 files.
@@ -136,6 +137,19 @@ func (b *Bridge) MCPArgs() []string {
 	return []string{CommandMCP, b.CallbackFile(), b.ToolsFile(), b.ListedFile()}
 }
 
+// EditHookArgs returns the subcommand + file argument of the edit hook.
+func (b *Bridge) EditHookArgs() []string {
+	return []string{CommandEditHook, b.CallbackFile()}
+}
+
+// AllowEdits has the edit hook let file changes through while ok says so.
+// Without it the hook always asks.
+func (b *Bridge) AllowEdits(ok func() bool) {
+	b.mu.Lock()
+	b.edits = ok
+	b.mu.Unlock()
+}
+
 // UpdateTools rewrites tools.json (used when tools sync before or during session).
 func (b *Bridge) UpdateTools(tools []proto.MCPToolDef) error {
 	raw, err := json.Marshal(tools)
@@ -168,11 +182,18 @@ func (b *Bridge) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	mcpPath := "/" + b.token + "/mcp"
 	clipPath := "/" + b.token + "/clip"
+	editsPath := "/" + b.token + "/edits"
 	switch {
 	case subtle.ConstantTimeCompare([]byte(r.URL.Path), []byte(mcpPath)) == 1:
 		b.serveMCP(w, r)
 	case subtle.ConstantTimeCompare([]byte(r.URL.Path), []byte(clipPath)) == 1:
 		b.serveClip(w, r)
+	case subtle.ConstantTimeCompare([]byte(r.URL.Path), []byte(editsPath)) == 1:
+		b.mu.Lock()
+		ok, ended := b.edits, b.ended
+		b.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(editsResponse{Allow: !ended && ok != nil && ok()})
 	default:
 		http.NotFound(w, r)
 	}

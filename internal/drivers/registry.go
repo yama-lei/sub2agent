@@ -526,7 +526,7 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 	// run_workflow, which runs model-written Python on the harness. A
 	// PreToolUse hook refuses every harness execution tool before any
 	// permission prompt, so a tenant at the terminal cannot approve one.
-	hb, _ := json.MarshalIndent(map[string]any{
+	hooks := map[string]any{
 		"sub2agent-harness-guard": map[string]any{
 			"enabled": true,
 			"PreToolUse": []any{map[string]any{
@@ -538,7 +538,30 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 				}},
 			}},
 		},
-	}, "", "  ")
+	}
+	var editModes []string
+	if in.Mode == proto.ModeACP && in.PermissionMode != yolo && len(in.EditHook) > 0 {
+		// agy's accept-edits and auto cover only its own file tools, which
+		// are denied here, and agy tells a hook nothing of the mode. So this
+		// one asks sub2agentd, which follows the mode over ACP. Under YOLO
+		// its "ask" would bring the prompts back.
+		editModes = []string{"accept-edits", "auto"}
+		hooks["sub2agent-edit-mode"] = map[string]any{
+			"enabled": true,
+			"PreToolUse": []any{map[string]any{
+				"matcher": agyEditToolMatcher,
+				"hooks": []any{map[string]any{
+					"type":    "command",
+					"command": shellJoin(in.EditHook) + ` || printf '%s\n' '{"decision":"ask"}'`,
+					"timeout": 10,
+				}},
+			}},
+		}
+	}
+	hb, err := json.MarshalIndent(hooks, "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	if err := os.WriteFile(filepath.Join(agDir, "hooks.json"), hb, 0o600); err != nil {
 		return nil, err
 	}
@@ -570,7 +593,7 @@ func (d *AgyDriver) Prepare(in PrepareInput) (*LaunchSpec, error) {
 			Args:    []string{"acp"},
 			Env:     map[string]string{"HOME": in.AccountHome},
 			WorkDir: in.ShadowDir,
-			ACP:     &ACPLaunch{ConfiguredMCP: true, Fresh: true},
+			ACP:     &ACPLaunch{ConfiguredMCP: true, Fresh: true, EditModes: editModes},
 		}, nil
 	}
 	settingsPath := filepath.Join(agDir, "sub2agent-settings.json")
@@ -722,6 +745,20 @@ func inlineTOMLArray(list []string) string {
 // agyHarnessToolMatcher names agy's built-in tools that read, write or
 // execute on the harness. Anchored, so mcp_remote_read_file is not matched.
 const agyHarnessToolMatcher = "^(run_command|run_workflow|read_file|write_file|edit_file)$"
+
+// agyEditToolMatcher names the remote tools that only change a file. The
+// remote shell is not one of them: it runs outside agy's own sandbox, on the
+// user's machine, so agy asks about it in every mode.
+const agyEditToolMatcher = "^mcp_remote_(Write|Edit)$"
+
+// shellJoin quotes argv for sh -c.
+func shellJoin(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(out, " ")
+}
 
 // agyAllowedTools lets agy run the read-only remote tools without asking.
 func agyAllowedTools() []string {

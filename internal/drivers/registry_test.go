@@ -549,3 +549,53 @@ func TestStartingModeReachesTheHarness(t *testing.T) {
 		}
 	}
 }
+
+// Under YOLO nothing asks, so a hook that says "ask" must not be there; and
+// the server knows the mode only over ACP.
+func TestAgyEditHookIsOnlyWhereTheModeIsKnown(t *testing.T) {
+	hook := []string{"/srv/it's here/sub2agentd", "_edit-hook", "/tmp/cb"}
+	for _, c := range []struct {
+		name string
+		mode proto.Mode
+		perm string
+		hook []string
+		want bool
+	}{
+		{"acp", proto.ModeACP, "", hook, true},
+		{"yolo", proto.ModeACP, yolo, hook, false},
+		{"terminal", proto.ModePTY, "", hook, false},
+		{"a session that must ask", proto.ModeACP, "", nil, false},
+	} {
+		home := t.TempDir()
+		shadow := t.TempDir()
+		spec, err := (&AgyDriver{}).Prepare(PrepareInput{
+			Mode: c.mode, PermissionMode: c.perm, EditHook: c.hook,
+			ShadowDir: shadow, AccountHome: home, MCPCommand: []string{"mcp"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(shadow, ".agents", "hooks.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(raw), "sub2agent-edit-mode"); got != c.want {
+			t.Errorf("%s: edit hook = %v", c.name, got)
+		}
+		if c.mode == proto.ModeACP && (len(spec.ACP.EditModes) > 0) != c.want {
+			t.Errorf("%s: edit modes = %v", c.name, spec.ACP.EditModes)
+		}
+		if !strings.Contains(string(raw), "sub2agent-harness-guard") {
+			t.Errorf("%s: the guard hook is gone", c.name)
+		}
+	}
+	if got := shellJoin(hook[:1]); got != `'/srv/it'\''s here/sub2agentd'` {
+		t.Errorf("quoted: %s", got)
+	}
+	re := regexp.MustCompile(agyEditToolMatcher)
+	for name, want := range map[string]bool{"mcp_remote_Edit": true, "mcp_remote_Write": true, "mcp_remote_Bash": false, "mcp_other_Edit": false, "mcp_remote_EditX": false} {
+		if re.MatchString(name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
+}

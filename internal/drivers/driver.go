@@ -32,6 +32,9 @@ type ACPLaunch struct {
 	// account signed in, so the agent's offers to load, resume or list
 	// sessions and to sign in are withdrawn.
 	Fresh bool
+	// EditModes are the permission modes in which the agent changes files
+	// without asking. The edit hook follows them.
+	EditModes []string
 }
 
 // PrepareInput supplies everything a Driver needs to configure a shadow dir.
@@ -43,6 +46,9 @@ type PrepareInput struct {
 	ShadowView  string
 	AccountHome string
 	MCPCommand  []string // e.g. [sub2agentd, "_mcp-shim", callbackFile, toolsFile, listedFile]
+	// EditHook, when set, is a command that says whether a remote tool may
+	// change a file unasked in the session's current permission mode.
+	EditHook []string // e.g. [sub2agentd, "_edit-hook", callbackFile]
 	// RemoteTools names the client tools the remote MCP server offers at
 	// launch, so a driver can declare them up front.
 	RemoteTools  []string

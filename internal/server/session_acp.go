@@ -38,6 +38,10 @@ func (s *Session) startACP(cmd *exec.Cmd, spec *drivers.LaunchSpec, mcpArgs []st
 		SessionMeta:   spec.ACP.SessionMeta,
 	}
 	s.acpFresh = spec.ACP.Fresh
+	if modes := spec.ACP.EditModes; len(modes) > 0 {
+		s.acpModes = &acp.Modes{}
+		s.bridge.AllowEdits(func() bool { return s.acpModes.AllIn(modes) })
+	}
 	switch spec.ACP.Translate {
 	case "":
 	case "codex":
@@ -98,6 +102,9 @@ func (s *Session) readACPLoop(out io.Reader) {
 				if s.native != nil {
 					line = s.nativeOutput(line)
 				}
+				if s.acpModes != nil {
+					s.acpModes.FromAgent(line)
+				}
 				if s.acpFresh {
 					line = acp.FreshAgent(line)
 				}
@@ -142,6 +149,9 @@ func (s *Session) toAgent(raw []byte) {
 	if s.codex != nil {
 		s.codex.FromClient(raw)
 	} else {
+		if s.acpModes != nil {
+			s.acpModes.FromClient(raw)
+		}
 		s.writeAgent(raw)
 	}
 }
