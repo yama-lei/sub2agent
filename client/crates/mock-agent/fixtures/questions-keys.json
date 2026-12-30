@@ -1,0 +1,20 @@
+{
+  "agent_info": {"title": "Fixture: questions-keys"},
+  "cancel_open_calls": true,
+  "turns": [
+    {
+      "match": "one",
+      "steps": [
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-one", "title": "Run ask_question", "kind": "other", "status": "in_progress", "rawInput": {"questions": [{"question": "Which language should the tool be written in?", "options": ["(Recommended) Go", "Rust", "TypeScript"], "is_multi_select": false}]}}},
+        {"elicitation": {"sessionId": "{{session_id}}", "mode": "form", "message": "The agent has a question.", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "Which language should the tool be written in?", "enum": ["(Recommended) Go", "Rust", "TypeScript"]}, "q0_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: Which language should the tool be written in?"}}}}, "on": {"accept": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-one", "status": "completed"}}, {"text": "The agent got {{elicitation}}"}], "decline": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-one", "status": "completed"}}, {"text": "The questions were skipped."}], "cancel": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-one", "status": "completed"}}, {"text": "The questions were closed."}]}}
+      ]
+    },
+    {
+      "match": "",
+      "steps": [
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "{{turn}}-ask", "title": "Run ask_question", "kind": "other", "status": "in_progress", "rawInput": {"questions": [{"question": "Which language should the tool be written in?", "options": ["(Recommended) Go", "Rust", "TypeScript"], "is_multi_select": false}, {"question": "它要支持哪些系统？", "options": ["Linux", "Windows", "macOS"], "is_multi_select": true}, {"question": "How should it be released?", "options": ["npm", "GitHub Release", "Both"], "is_multi_select": false}]}}},
+        {"elicitation": {"sessionId": "{{session_id}}", "mode": "form", "message": "The agent has 3 questions.", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "Which language should the tool be written in?", "enum": ["(Recommended) Go", "Rust", "TypeScript"]}, "q0_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: Which language should the tool be written in?"}, "q1": {"type": "array", "title": "它要支持哪些系统？", "items": {"type": "string", "enum": ["Linux", "Windows", "macOS"]}}, "q1_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: 它要支持哪些系统？"}, "q2": {"type": "string", "title": "How should it be released?", "enum": ["npm", "GitHub Release", "Both"]}, "q2_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: How should it be released?"}}}}, "on": {"accept": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}, {"text": "The agent got {{elicitation}}"}], "decline": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}, {"text": "The questions were skipped."}], "cancel": [{"update": {"sessionUpdate": "tool_call_update", "toolCallId": "{{turn}}-ask", "status": "completed"}}, {"text": "The questions were closed."}]}}
+      ]
+    }
+  ]
+}

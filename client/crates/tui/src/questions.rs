@@ -16,6 +16,8 @@ use crate::{blocks, composer, theme};
 
 /// How agents mark the answer they would pick.
 const RECOMMENDED: &str = "(Recommended)";
+/// The entry for an answer in the user's own words, while it is empty.
+const OWN_WORDS: &str = "Type something else…";
 /// Rows of a preview under the answers; Ctrl+O shows all of it.
 const PREVIEW_ROWS: usize = 12;
 
@@ -26,8 +28,8 @@ pub struct Questions {
     all: Vec<Question>,
     /// The question on the screen; after the last one, what was answered.
     step: usize,
-    /// Starts empty, so that a stray Enter answers nothing.
-    at: Option<usize>,
+    /// The entry with the focus.
+    at: usize,
     /// The preview is in the part that scrolls.
     unfolded: bool,
     /// Rows of the panel with each entry, and the entries in full view.
@@ -116,7 +118,7 @@ impl Questions {
             },
             all,
             step: 0,
-            at: None,
+            at: 0,
             unfolded: false,
             rows: Vec::new(),
             visible: 0..0,
@@ -144,17 +146,31 @@ impl Questions {
     }
 
     fn current(&self) -> Option<Entry> {
-        self.at.and_then(|at| self.entries().get(at).copied())
+        self.entries().get(self.at).copied()
     }
 
     fn go(&mut self, step: usize) {
         self.step = step;
         self.unfolded = false;
-        // Only a place to type may have the focus without being asked for.
-        self.at = match self.all.get(step) {
-            Some(question) if question.options.is_empty() => Some(0),
-            _ => None,
-        };
+        // At the answer that was given, or else at the first.
+        self.at = self.all.get(step).map_or(0, |question| {
+            let typed = !question.typed.text().trim().is_empty();
+            let chosen = question.options.iter().position(|option| option.chosen);
+            match chosen {
+                Some(chosen) => chosen,
+                None if typed => question.options.len(),
+                None => 0,
+            }
+        });
+    }
+
+    /// To the next or the previous question; the review is one of the stops.
+    fn turn(&mut self, forward: bool) {
+        let stops = self.last() + 1;
+        if stops > 1 {
+            let by = if forward { 1 } else { stops - 1 };
+            self.go((self.step + by) % stops);
+        }
     }
 
     fn last(&self) -> usize {
@@ -176,7 +192,7 @@ impl Questions {
         if let Some(own) = own
             && let Some(question) = self.all.get_mut(self.step)
         {
-            self.at = Some(own);
+            self.at = own;
             question.typed.insert(text);
             question.error = None;
         }
@@ -190,11 +206,11 @@ impl Questions {
             KeyCode::Char('o') if key.modifiers == KeyModifiers::CONTROL => {
                 self.unfolded = !self.unfolded;
             }
-            KeyCode::Down => self.at = Some(self.at.map_or(0, |at| (at + 1) % count)),
-            KeyCode::Up => self.at = Some(self.at.map_or(count - 1, |at| (at + count - 1) % count)),
-            KeyCode::Tab if self.step < self.last() => self.go(self.step + 1),
-            KeyCode::BackTab if self.step > 0 => self.go(self.step - 1),
-            KeyCode::Enter if plain => return self.pick(self.at?, false),
+            KeyCode::Down => self.at = (self.at + 1) % count,
+            KeyCode::Up => self.at = (self.at + count - 1) % count,
+            KeyCode::Tab => self.turn(true),
+            KeyCode::BackTab => self.turn(false),
+            KeyCode::Enter if plain => return self.pick(self.at, false),
             _ if typing => {
                 // The answer is one line; Ctrl+J and friends do nothing.
                 if !composer::is_newline(key)
@@ -207,9 +223,8 @@ impl Questions {
             KeyCode::Right if self.step < self.last() => self.go(self.step + 1),
             KeyCode::Left if self.step > 0 => self.go(self.step - 1),
             KeyCode::Char(' ') if plain => {
-                let at = self.at?;
                 if matches!(self.current(), Some(Entry::Option(_))) {
-                    return self.pick(at, false);
+                    return self.pick(self.at, false);
                 }
             }
             KeyCode::Char(c @ '1'..='9') if plain => return self.click(c),
@@ -238,7 +253,7 @@ impl Questions {
         if !self.visible.contains(&index) {
             return None;
         }
-        self.at = Some(index);
+        self.at = index;
         let last = self.last();
         let Some(question) = self.all.get_mut(self.step) else {
             return match entry {
@@ -262,7 +277,7 @@ impl Questions {
             }
             Entry::Own if direct || question.typed.text().trim().is_empty() => return None,
             Entry::Own if question.many.is_some() => {
-                self.at = Some(index + 1);
+                self.at = index + 1;
                 return None;
             }
             Entry::Own => {
@@ -324,15 +339,15 @@ impl Questions {
                 .into_iter()
                 .enumerate()
             {
-                let focused = at == Some(index);
+                let focused = at == index;
                 let start = panel.answers.len();
                 panel
                     .answers
                     .extend(entry(index, None, label, focused, muted, width));
                 self.rows.push(start..panel.answers.len());
             }
-            panel.focus = at.map(|at| self.rows[at].end - 1);
-            panel.help = "↑/↓ or a number to choose · ← to go back · esc to cancel".to_string();
+            panel.focus = self.rows.get(at).map(|rows| rows.end - 1);
+            panel.help = help(&["↑/↓ to choose", "enter to confirm"], true, width);
             return panel;
         };
         if !panel.detail.is_empty() {
@@ -348,7 +363,7 @@ impl Questions {
         let rows = &mut panel.answers;
         rows.push(Line::default());
         for (index, kind) in entries.iter().enumerate() {
-            let focused = at == Some(index);
+            let focused = at == index;
             let start = rows.len();
             match *kind {
                 Entry::Option(option) => {
@@ -382,17 +397,28 @@ impl Questions {
                         } else {
                             " ".repeat(usize::from(indent))
                         };
-                        let text = question.typed.text()[range].to_string();
-                        let style = style(focused, muted);
+                        let mut text = question.typed.text()[range].to_string();
+                        let lead_style = style(focused, muted);
+                        let mut style = lead_style;
+                        if question.typed.is_empty() {
+                            text = crate::view::cut(OWN_WORDS, field);
+                            style = theme::DIM;
+                        }
                         rows.push(Line::from(vec![
-                            Span::styled(lead, style),
+                            Span::styled(lead, lead_style),
                             Span::styled(text, style),
                         ]));
                     }
                 }
                 Entry::Own => {
-                    let label = "Type something else…";
-                    rows.extend(entry(index, mark(many, false), label, false, muted, width));
+                    rows.extend(entry(
+                        index,
+                        mark(many, false),
+                        OWN_WORDS,
+                        false,
+                        muted,
+                        width,
+                    ));
                 }
                 Entry::Next => {
                     let label = if several { "Next" } else { "Submit" };
@@ -420,7 +446,7 @@ impl Questions {
         }
         let previews = question.previews(width);
         if !previews.is_empty() {
-            let shown = match at.and_then(|at| entries.get(at)) {
+            let shown = match entries.get(at) {
                 Some(Entry::Option(option)) => previews.get(*option).cloned().unwrap_or_default(),
                 _ => Vec::new(),
             };
@@ -441,13 +467,12 @@ impl Questions {
                 rows.extend(shown);
             }
         }
-        let own = entries.contains(&Entry::Own);
-        panel.help = help(
-            at.and_then(|at| entries.get(at).copied()),
-            many,
-            several,
-            own,
-        );
+        let keys: &[&str] = match entries.get(at) {
+            Some(Entry::Own) => &["type your answer", "enter to confirm"],
+            Some(Entry::Option(_)) if many => &["↑/↓ to move", "space to choose"],
+            _ => &["↑/↓ to choose", "enter to confirm"],
+        };
+        panel.help = help(keys, several, width);
         panel
     }
 
@@ -508,23 +533,27 @@ impl Questions {
     }
 }
 
-fn help(at: Option<Entry>, many: bool, several: bool, own: bool) -> String {
-    let mut help = match at {
-        Some(Entry::Own) => "type your answer · enter to go on".to_string(),
-        _ if many => "↑/↓ to move · space or a number to choose".to_string(),
-        _ => "↑/↓ or a number to choose · enter to confirm".to_string(),
+/// What the keys do, in as many words as fit.
+fn help(keys: &[&str], several: bool, width: u16) -> String {
+    let join = |questions: &str| {
+        let mut parts = keys.to_vec();
+        if several {
+            parts.push(questions);
+        }
+        parts.push("esc to cancel");
+        parts.join(" · ")
     };
-    if own && !matches!(at, Some(Entry::Own)) {
-        help.push_str(" · or just type");
+    let long = join("tab/shift+tab for the next/previous question");
+    if columns(&long) <= width {
+        return long;
     }
-    if several {
-        help.push_str(match at {
-            Some(Entry::Own) => " · tab next question",
-            _ => " · ←/→ questions",
-        });
+    let short = join("tab next question");
+    if columns(&short) <= width {
+        return short;
     }
-    help.push_str(" · esc to cancel");
-    help
+    // Moving around first: that is what cannot be guessed.
+    let questions = if several { "tab next · " } else { "" };
+    format!("{questions}{}", keys.join(" · ")).replace(" to ", " ")
 }
 
 fn style(focused: bool, muted: bool) -> Style {
@@ -815,7 +844,11 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part}: {text}");
         }
-        assert_eq!(press(&mut asked, &[Enter]), None, "nothing is selected yet");
+        assert!(text.contains("❯ 1. Three"), "{text}");
+        assert_eq!(
+            sent(press(&mut asked, &[Enter])),
+            json!({"question_0": "3"})
+        );
         assert_eq!(
             sent(press(&mut asked, &[Char('2')])),
             json!({"question_0": "4"})
@@ -859,7 +892,7 @@ mod tests {
         press(&mut asked, &[Left, BackTab]);
         assert!(screen(&mut asked).contains("☒ Crab"));
         press(&mut asked, &[Char('1'), Char('4')]);
-        press(&mut asked, &[Enter, Down]);
+        press(&mut asked, &[Enter]);
         assert_eq!(
             sent(press(&mut asked, &[Enter])),
             json!({"question_0": "3", "question_2": ["kelp"], "question_2_custom": "x",
@@ -877,15 +910,12 @@ mod tests {
             {"const": "b", "title": "B", "_meta": preview("two\nrows")}]}}),
         )
         .expect("questions");
-        let before = screen(&mut asked);
-        assert!(!before.contains("one"));
-        press(&mut asked, &[Down]);
         let one = screen(&mut asked);
         assert!(one.contains("│ one"), "{one}");
         press(&mut asked, &[Down]);
         let two = screen(&mut asked);
         assert!(two.contains("│ rows") && !two.contains("one"), "{two}");
-        assert_eq!(before.lines().count(), two.lines().count());
+        assert_eq!(one.lines().count(), two.lines().count());
     }
 
     /// What `agy acp` sends: the question is the title, the field for own

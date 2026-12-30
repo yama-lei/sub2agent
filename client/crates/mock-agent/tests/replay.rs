@@ -112,7 +112,12 @@ async fn every_fixture_plays_to_the_end() {
         played += 1;
         // These ask; `the_questions_go_on_with_the_answers` and the screen
         // tests of `sub` play them.
-        if path.ends_with("gallery-questions.json") || path.ends_with("gallery-agy.json") {
+        let asks = [
+            "gallery-questions.json",
+            "gallery-agy.json",
+            "questions-keys.json",
+        ];
+        if asks.iter().any(|name| path.ends_with(name)) {
             continue;
         }
         let cancel: Option<fn(&acp::SessionUpdate) -> bool> =
@@ -142,7 +147,7 @@ async fn every_fixture_plays_to_the_end() {
         let all = json!(turn.updates).to_string();
         assert!(!all.contains("{{"), "{name}: a placeholder is left");
     }
-    assert_eq!(played, 17);
+    assert_eq!(played, 18);
 }
 
 #[tokio::test]
