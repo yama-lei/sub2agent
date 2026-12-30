@@ -39,18 +39,26 @@ const GEMINI: Logo = &[
 ];
 const OPENCODE: Logo = &[("█▀▀▀█", "     "), ("█   █", "     "), ("█▄▄▄█", "     ")];
 
-/// The logo of an agent's id or of the program that runs it.
-pub fn of(name: &str) -> Option<Logo> {
-    Some(match name {
-        "claude" | "claude-code" | "claude-code-acp" | "claude-agent-acp" => CLAUDE,
-        "codex" | "codex-acp" => CODEX,
-        "agy" | "antigravity" => ANTIGRAVITY,
-        "omp" | "oh-my-pi" => OMP,
-        "pi" | "pi-acp" => PI,
-        "gemini" => GEMINI,
-        "opencode" => OPENCODE,
+/// An agent we know, by its id or by the program that runs it.
+#[derive(Clone, Copy)]
+pub struct Known {
+    /// Its key in Herdr's table of programs, which gives it an icon there.
+    pub herdr: &'static str,
+    pub logo: Logo,
+}
+
+pub fn of(name: &str) -> Option<Known> {
+    let (herdr, logo) = match name {
+        "claude" | "claude-code" | "claude-code-acp" | "claude-agent-acp" => ("claude", CLAUDE),
+        "codex" | "codex-acp" => ("codex", CODEX),
+        "agy" | "antigravity" => ("antigravity", ANTIGRAVITY),
+        "omp" | "oh-my-pi" => ("omp", OMP),
+        "pi" | "pi-acp" => ("pi", PI),
+        "gemini" => ("gemini", GEMINI),
+        "opencode" => ("opencode", OPENCODE),
         _ => return None,
-    })
+    };
+    Some(Known { herdr, logo })
 }
 
 pub fn width(logo: Logo) -> u16 {
@@ -93,7 +101,7 @@ mod tests {
     #[test]
     fn every_logo_is_a_block_of_at_most_three_rows_with_a_colour_per_cell() {
         for name in ["claude", "codex", "agy", "omp", "pi", "gemini", "opencode"] {
-            let logo = of(name).expect(name);
+            let logo = of(name).expect(name).logo;
             assert!((2..=3).contains(&logo.len()), "{name}");
             for (cells, colors) in logo {
                 assert_eq!(crate::editor::columns(cells), width(logo), "{name}");

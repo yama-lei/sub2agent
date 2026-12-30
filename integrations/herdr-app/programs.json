@@ -11,7 +11,8 @@
       "run": [
         "sub"
       ],
-      "icon": "icons/sub2agent-shades.svg"
+      "icon": "icons/agent.svg",
+      "tint": true
     }
   }
 }
