@@ -1,5 +1,5 @@
-use sub_wire::crypto::{KEY_SIZE, KeyBox, derive_key};
-use sub_wire::{Base64, Secret};
+use sub_wire::Base64;
+use sub_wire::crypto::{KEY_SIZE, KeyBox};
 
 use crate::go::{self, Answer, Go, Request};
 
@@ -65,33 +65,5 @@ fn both_refuse_changed_data() {
     for short in [&sealed[..1], &sealed[..12], &sealed[..27]] {
         assert!(rust.open(short).is_err());
         assert!(ask(&mut go, "open", short, b"").is_err());
-    }
-}
-
-#[test]
-fn the_password_gives_the_same_key() {
-    let Some(mut go) = go::start() else {
-        return;
-    };
-    for (password, salt) in [
-        ("correct horse battery", &b"0123456789abcdef"[..]),
-        ("", b"8 bytes!"),
-        ("p\u{e4}ssw\u{f6}rd \u{65e5}\u{672c}", &[0xff; 32]),
-    ] {
-        let want = go
-            .ask(&Request {
-                op: "derive",
-                data: Base64::encode(password),
-                extra: Base64::encode(salt),
-                ..Request::default()
-            })
-            .unwrap()
-            .bytes();
-        let key = derive_key(&Secret::new(password), salt).unwrap();
-        assert_eq!(key.expose(), Base64::encode(&want).as_str());
-        // The key is usable as the configuration holds it.
-        let sealed = KeyBox::from_base64(&key).unwrap().seal(b"x").unwrap();
-        let box_ = KeyBox::new(want.as_slice().try_into().unwrap());
-        assert_eq!(box_.open(&sealed).unwrap(), b"x");
     }
 }

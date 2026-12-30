@@ -13,8 +13,9 @@ import (
 var (
 	// ErrKeyNotFound: no such key, or not the asker's.
 	ErrKeyNotFound = errors.New("controlplane: key not found")
-	// ErrKeyNotStored: the key predates stored keys; only its hash is kept.
-	ErrKeyNotStored = errors.New("controlplane: this key was made before keys were kept; make a new one")
+	// ErrKeyNotStored: only the key's hash is kept, because it opens the
+	// transcript archive or predates stored keys.
+	ErrKeyNotStored = errors.New("controlplane: only this key's hash is kept; make a new one")
 )
 
 // APIKeySummary is what a user sees of one of their keys.
@@ -24,6 +25,7 @@ type APIKeySummary struct {
 	Prefix     string
 	CreatedAt  time.Time
 	LastUsedAt time.Time
+	Sync       bool // it opens the transcript archive (EnableSync)
 	Revealable bool // the key itself is kept (sealed) and can be shown again
 }
 
@@ -63,7 +65,7 @@ func (p *SQLiteProvider) CreateKey(ctx context.Context, userID, name string) (id
 // ListKeys lists userID's working (unrevoked) keys, oldest first.
 func (p *SQLiteProvider) ListKeys(ctx context.Context, userID string) ([]APIKeySummary, error) {
 	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, name, key_prefix, created_at, COALESCE(last_used_at, 0), key_enc IS NOT NULL
+		SELECT id, name, key_prefix, created_at, COALESCE(last_used_at, 0), transcript_dek != '', key_enc IS NOT NULL
 		FROM api_keys WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, err
@@ -73,7 +75,7 @@ func (p *SQLiteProvider) ListKeys(ctx context.Context, userID string) ([]APIKeyS
 	for rows.Next() {
 		var k APIKeySummary
 		var created, used int64
-		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &created, &used, &k.Revealable); err != nil {
+		if err := rows.Scan(&k.ID, &k.Name, &k.Prefix, &created, &used, &k.Sync, &k.Revealable); err != nil {
 			return nil, err
 		}
 		k.CreatedAt = time.Unix(created, 0)
@@ -106,10 +108,10 @@ func (p *SQLiteProvider) RevealKey(ctx context.Context, userID, keyID string) (s
 	return string(b), nil
 }
 
-// RevokeKey revokes userID's own key keyID and forgets its sealed copy.
+// RevokeKey revokes userID's own key keyID and forgets its sealed copies.
 func (p *SQLiteProvider) RevokeKey(ctx context.Context, userID, keyID string) error {
 	res, err := p.db.ExecContext(ctx,
-		`UPDATE api_keys SET revoked_at = ?, key_enc = NULL WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+		`UPDATE api_keys SET revoked_at = ?, key_enc = NULL, transcript_dek = '' WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
 		time.Now().Unix(), keyID, userID)
 	if err != nil {
 		return err

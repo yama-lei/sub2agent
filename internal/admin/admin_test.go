@@ -346,6 +346,80 @@ func TestUserSignsInToOwnKeysButNotAdminPages(t *testing.T) {
 	}
 }
 
+// Cloud sync is ticked when a key is made, wants the password, and makes the
+// server forget the key; turning it off leaves the key working.
+func TestKeyWithCloudSync(t *testing.T) {
+	p, _, userKey := newPortal(t)
+	if code, out := p.do("POST", "/admin/api/login", asAlice); code != 200 {
+		t.Fatalf("user login = %d %v", code, out)
+	}
+	ctx := context.Background()
+	mk := func(pw string) (int, map[string]any) {
+		return p.do("POST", "/admin/api/keys", map[string]any{"name": "laptop", "sync": true, "current_password": pw})
+	}
+	if code, _ := mk("not it"); code != http.StatusForbidden {
+		t.Fatalf("a wrong password made a synced key: %d", code)
+	}
+	code, out := mk(alicePW)
+	raw, _ := out["api_key"].(string)
+	id, _ := out["id"].(string)
+	if code != 200 || out["sync"] != true {
+		t.Fatalf("new key = %d %v", code, out["error"])
+	}
+	synced := func(key string) bool {
+		t.Helper()
+		pr, err := p.store.Authenticate(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pr.Sync
+	}
+	if !synced(raw) || synced(userKey) {
+		t.Fatal("cloud sync is on for the wrong key")
+	}
+	list := func() map[string]any {
+		t.Helper()
+		_, out := p.do("GET", "/admin/api/keys", nil)
+		for _, k := range out["keys"].([]any) {
+			if k := k.(map[string]any); k["id"] == id {
+				return k
+			}
+		}
+		t.Fatalf("no key %s in %v", id, out)
+		return nil
+	}
+	if k := list(); k["sync"] != true || k["revealable"] != false {
+		t.Fatalf("synced key = %v", k)
+	}
+	if code, _ := p.do("POST", "/admin/api/keys/"+id+"/reveal", map[string]any{}); code != http.StatusConflict {
+		t.Fatalf("revealed a synced key: %d", code)
+	}
+
+	// After a reset only a key that syncs can open the archive, and a
+	// refused key is not left behind.
+	pr, _ := p.store.Authenticate(ctx, raw)
+	if err := p.store.ResetTranscriptKey(ctx, pr.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := mk(alicePW); code != http.StatusConflict {
+		t.Fatalf("a key after a reset = %d", code)
+	}
+	_, out = p.do("GET", "/admin/api/keys", nil)
+	if n := len(out["keys"].([]any)); n != 2 {
+		t.Fatalf("%d keys, want 2", n)
+	}
+
+	if code, _ := p.do("DELETE", "/admin/api/keys/"+id+"/sync", map[string]any{}); code != 200 {
+		t.Fatalf("turning sync off = %d", code)
+	}
+	if synced(raw) || list()["sync"] != false {
+		t.Fatal("cloud sync is still on")
+	}
+	if code, _ := p.do("DELETE", "/admin/api/keys/nope/sync", map[string]any{}); code != http.StatusNotFound {
+		t.Fatalf("unknown key = %d", code)
+	}
+}
+
 // Taking an admin's role away shuts the admin pages to a session already
 // open.
 func TestAdminRoleRemovedTakesEffectAtOnce(t *testing.T) {

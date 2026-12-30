@@ -10,7 +10,6 @@ const (
 // TranscriptsPlanRequest lists local files; the answer names the ones the
 // archive has less of.
 type TranscriptsPlanRequest struct {
-	Key     string           `json:"key"`
 	Agent   string           `json:"agent"`
 	Project string           `json:"project"`
 	Files   []TranscriptFile `json:"files"`
@@ -27,7 +26,6 @@ type TranscriptsPlanResponse struct {
 // Offset bytes long. Only whole lines are kept: the answer's Offset is the
 // archive's new size, where the next request starts.
 type TranscriptsAppendRequest struct {
-	Key       string `json:"key"`
 	Agent     string `json:"agent"`
 	Project   string `json:"project"`
 	SessionID string `json:"session_id"`

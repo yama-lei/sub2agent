@@ -121,9 +121,9 @@ pub struct ProjectConfig {
 pub struct TranscriptConfig {
     pub mirror_local: bool,
     pub rewrite_tool_names: bool,
-    /// The base64 transcript key `sub login` derives from the portal
-    /// password; empty: no cloud sync.
-    pub key: Secret,
+    /// This login syncs with the server's archive. The key that opens the
+    /// archive stays there; the server has the last word.
+    pub sync: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,7 +211,7 @@ impl Default for ClientConfig {
             transcript: TranscriptConfig {
                 mirror_local: true,
                 rewrite_tool_names: true,
-                key: Secret::default(),
+                sync: false,
             },
             terminal: TerminalConfig {
                 predict: Predict::Adaptive,

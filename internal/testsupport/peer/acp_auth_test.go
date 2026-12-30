@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -153,80 +150,6 @@ func TestACPSessionNewWithoutTokenNeedsAuth(t *testing.T) {
 		if e == nil || e["code"] != float64(CodeAuthRequired) {
 			t.Fatalf("session/new %d: want auth required, got %v", id, e)
 		}
-	}
-}
-
-// meServer answers GET /v1/me for one good key.
-func meServer(t *testing.T, good string) *httptest.Server {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/me" {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer "+good {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		_, _ = w.Write([]byte(`{"user":"alice","admin":false,"daily_budget_usd":0,"spent_today_usd":0,"day_start":0,"agents":[]}`))
-	}))
-	t.Cleanup(ts.Close)
-	return ts
-}
-
-func lineSecrets(lines ...string) func(string) (string, error) {
-	return func(string) (string, error) {
-		if len(lines) == 0 {
-			return "", io.EOF
-		}
-		s := lines[0]
-		lines = lines[1:]
-		return s, nil
-	}
-}
-
-// TestACPLoginRejectedKeyKeepsConfig: a key the server refuses is never
-// saved, and the config that was there stays as it was.
-func TestACPLoginRejectedKeyKeepsConfig(t *testing.T) {
-	ts := meServer(t, "sub_k_good_key_0123456789")
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := config.UpdateClient(path, func(c *config.ClientConfig) { c.Server = ts.URL; c.Token = "sub_k_old" }); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := os.ReadFile(path)
-	err := ACPLogin(context.Background(), LoginOptions{ConfigPath: path, Out: io.Discard, Read: lineSecrets("", "sub_k_wrong_key_0123456789")})
-	if err == nil {
-		t.Fatal("a refused key should fail the login")
-	}
-	after, _ := os.ReadFile(path)
-	if string(before) != string(after) {
-		t.Fatalf("config changed after a refused key:\n%s", after)
-	}
-}
-
-// TestACPLoginSavesVerifiedKey: a verified key is written, and a change of
-// identity drops the transcript key derived for the old one (§13.7).
-func TestACPLoginSavesVerifiedKey(t *testing.T) {
-	ts := meServer(t, "sub_k_good_key_0123456789")
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := config.UpdateClient(path, func(c *config.ClientConfig) {
-		c.Server = "https://old.example.com"
-		c.Token = "sub_k_old"
-		c.Transcript.Key = "b2xkLWtleQ"
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := ACPLogin(context.Background(), LoginOptions{ConfigPath: path, Out: io.Discard, Read: lineSecrets(ts.URL, "sub_k_good_key_0123456789")}); err != nil {
-		t.Fatalf("login: %v", err)
-	}
-	got, err := config.ReadClientFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Server != ts.URL || got.Token != "sub_k_good_key_0123456789" {
-		t.Fatalf("saved server=%q token=%q", got.Server, got.Token)
-	}
-	if got.Transcript.Key != "" {
-		t.Fatal("the transcript key of the old server must not survive a server switch")
 	}
 }
 

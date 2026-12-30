@@ -72,7 +72,7 @@ if [ -n "${SUB2AGENT_TOKEN:-}" ]; then
     "$DIR/sub2agent" init --server "$BASE"
   fi
 else
-  say "Next: $DIR/sub2agent init --server $BASE --token sub_k_..."
+  say "Next: $DIR/sub login, and paste the login string from $BASE"
 fi
 
 case ":$PATH:" in

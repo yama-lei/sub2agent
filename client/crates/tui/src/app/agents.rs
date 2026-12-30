@@ -160,7 +160,7 @@ impl Agents {
     fn list(&self) -> (Vec<AgentChoice>, Option<String>) {
         let mut all = Vec::new();
         let note = match (&self.found, self.cloud.is_some() && self.server) {
-            (_, false) => Some("Local agents only · sub init to connect".to_string()),
+            (_, false) => Some("Local agents only · sub login to connect".to_string()),
             (None, true) => Some(LOOKING.to_string()),
             (Some(Ok(cloud)), true) => {
                 all.extend(cloud.iter().cloned());
@@ -676,7 +676,7 @@ impl App {
 
 /// What to do when no agent can start.
 fn nothing_starts() -> String {
-    "No agent can start here. Run sub init to connect or install a local ACP agent.".to_string()
+    "No agent can start here. Run sub login to connect or install a local ACP agent.".to_string()
 }
 
 #[cfg(test)]

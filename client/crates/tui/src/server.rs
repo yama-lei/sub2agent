@@ -13,7 +13,7 @@ pub struct Reading {
     pub me: Result<MeResponse, ApiError>,
 }
 
-/// Reads config.toml anew, since `/settings` or `sub init` may have
+/// Reads config.toml anew, since `/settings` or `sub login` may have
 /// changed it, then asks the server who the key belongs to.
 pub async fn read(wait: Duration) -> Result<Reading, String> {
     let path = config::default_client_path().map_err(|e| e.to_string())?;
@@ -41,8 +41,8 @@ pub async fn read(wait: Duration) -> Result<Reading, String> {
 /// Why the server's agents cannot be listed, with what helps.
 pub fn why(error: &ApiError) -> String {
     match error {
-        ApiError::NoServer => "no server is set (sub init)".to_string(),
-        ApiError::NoKey => "no API key is set (sub init)".to_string(),
+        ApiError::NoServer => "no server is set (sub login)".to_string(),
+        ApiError::NoKey => "no API key is set (sub login)".to_string(),
         error => crate::choices::one_line(&error.to_string()),
     }
 }

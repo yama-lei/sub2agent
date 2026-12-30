@@ -34,9 +34,7 @@ pub(super) fn client(config: &ClientConfig) -> String {
     out.section("transcript");
     out.boolean("mirror_local", config.transcript.mirror_local);
     out.boolean("rewrite_tool_names", config.transcript.rewrite_tool_names);
-    if !config.transcript.key.is_empty() {
-        out.string("key", config.transcript.key.expose());
-    }
+    out.boolean("sync", config.transcript.sync);
 
     out.section("terminal");
     out.string("predict", config.terminal.predict.as_str());

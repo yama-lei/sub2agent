@@ -214,8 +214,8 @@ impl Server {
         self.listens();
     }
 
-    /// `sub2agentd user password`: a new one-time password, which also
-    /// drops the user's transcript key, as a reset in the portal does.
+    /// `sub2agentd user password`: a new one-time password, as a
+    /// reset in the portal gives.
     pub fn reset_password(&mut self) {
         let program = binary().unwrap();
         let made = run(Command::new(program)

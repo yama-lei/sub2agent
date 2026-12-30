@@ -128,9 +128,8 @@ git diff | sub --agent claude -p "检查这份改动" --output-format json
 
 | 命令 | 用途 |
 | --- | --- |
-| `sub acp --login` | 在终端输入服务地址和 API key，验证通过后保存。 |
-| `sub init --server https://agent.example.com` | 写入服务地址。若提供 `SUB2AGENT_TOKEN` 或 `--token`，先验证密钥。可用 `--agent` 设置默认 Agent。 |
-| `sub login` | 用门户密码取得会话归档密钥。密码不会写入配置。 |
+| `sub login` | 粘贴门户给出的登录串，验证通过后保存服务地址和密钥。也可以从标准输入传入一行。登录串不会出现在命令行参数中。 |
+| `sub init --server https://agent.example.com` | 供脚本使用：写入服务地址。若提供 `SUB2AGENT_TOKEN` 或 `--token`，先验证密钥。可用 `--agent` 设置默认 Agent。 |
 | `sub sync [ID...]` | 上传当前项目中归档缺少的本地会话记录。默认使用 Claude，其他 Agent 请指定 `--agent codex`、`--agent pi` 或 `--agent omp`。可用 `--cwd` 选择项目。默认先列出计划并询问，`--yes` 跳过确认。 |
 | `sub mcp serve` | 把当前文件夹共享给你在门户里允许的[外部 Agent](/guide/external-agents)，按 Ctrl-C 结束。默认只读，`--allow-write` 允许写文件，`--allow-shell` 再允许执行命令。`--cwd` 选择文件夹，`--name` 设置门户里显示的机器名。 |
 

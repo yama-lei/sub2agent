@@ -41,6 +41,7 @@ pub fn likely_secret(text: &str) -> bool {
     // Match prefixes at word boundaries, so "task-123" stays available.
     const PREFIXES: &[&str] = &[
         "sub_k_",
+        "sublogin_",
         "sk-",
         "ghp_",
         "github_pat_",

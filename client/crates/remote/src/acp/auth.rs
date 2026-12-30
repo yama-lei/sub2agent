@@ -30,7 +30,7 @@ fn login_method(terminal: bool) -> Value {
             "type": "terminal",
             "id": LOGIN_METHOD_ID,
             "name": "Sign in to sub2agent",
-            "description": "Enter your sub2agent server and API key in a terminal.",
+            "description": "Paste the login string from your sub2agent portal in a terminal.",
             "args": [LOGIN_FLAG],
             "env": {},
         });
@@ -38,14 +38,13 @@ fn login_method(terminal: bool) -> Value {
     json!({
         "id": LOGIN_METHOD_ID,
         "name": "Sign in to sub2agent",
-        "description": "Run `sub acp --login` in a terminal, then retry.",
+        "description": "Run `sub login` in a terminal, then retry.",
     })
 }
 
 /// The message for protected work without a usable key.
 pub fn setup_hint(path: Option<&Path>) -> String {
-    let mut message =
-        "Authentication required: sign in to sub2agent. Run `sub acp --login`".to_string();
+    let mut message = "Authentication required: sign in to sub2agent. Run `sub login`".to_string();
     if let Some(path) = path {
         message += &format!(" (writes {})", path.display());
     }

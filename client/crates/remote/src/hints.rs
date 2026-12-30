@@ -25,8 +25,8 @@ pub fn check_configured(config: &ClientConfig, path: Option<&Path>) -> Result<()
     }
     Err(Error::Setup(format!(
         "not set up yet: {} has no API key.
-  Sign in to your sub2agent portal and run the install command it shows, or run:
-    sub init --server https://<your server> --token sub_k_...
+  Copy the login string from your sub2agent portal (API keys), then run:
+    sub login
   (SUB2AGENT_SERVER and SUB2AGENT_TOKEN also work.)",
         file_name(path)
     )))
@@ -47,8 +47,8 @@ pub(crate) fn explain_dial(
         Failure::Status(status @ (401 | 403)) => {
             let message = format!(
                 "the server at {url} rejected the API key (HTTP {status}).
-  The key may be mistyped, revoked or expired. Get a new one from your portal, then:
-    sub init --token sub_k_..."
+  The key may be mistyped, revoked or expired. Get a new login string from your portal, then:
+    sub login"
             );
             return Error::Dial {
                 status: Some(*status),
@@ -59,8 +59,8 @@ pub(crate) fn explain_dial(
         Failure::Status(404) => {
             let message = format!(
                 "{url} has no sub2agent gateway (HTTP 404).
-  Check the \"server\" address in {file}; set it with:
-    sub init --server https://<your server>"
+  Check the \"server\" address in {file}, or sign in again with the portal's login string:
+    sub login"
             );
             return Error::Dial {
                 status,
@@ -122,8 +122,8 @@ pub(crate) fn explain_dial(
     }
     let message = format!(
         "cannot reach the server at {url} ({reason}).
-  Is the address right? It is \"server\" in {file}; change it with:
-    sub init --server https://<your server>
+  Is the address right? It is \"server\" in {file}. To sign in to another one:
+    sub login
   If it is right, the server is down or a network, proxy or firewall is in the way.{direct}"
     );
     Error::Dial {

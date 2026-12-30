@@ -4,19 +4,19 @@
 use serde::{Deserialize, Serialize};
 
 use super::{empty, string_enum};
-use crate::secret::{Base64, Secret};
+use crate::secret::Base64;
 
 pub const TRANSCRIPTS_PLAN_PATH: &str = "/v1/transcripts/plan";
 pub const TRANSCRIPTS_APPEND_PATH: &str = "/v1/transcripts/append";
 
-/// How to write transcripts in the client's form and, with a key, which of
+/// How to write transcripts in the client's form and, with sync on, which of
 /// the project's sessions the client holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranscriptHello {
-    /// The base64 KEK from `sub login`; empty: no cloud sync.
-    #[serde(skip_serializing_if = "Secret::is_empty")]
-    pub key: Secret,
+    /// Use the archive of the key that opened the connection.
+    #[serde(skip_serializing_if = "empty")]
+    pub sync: bool,
     #[serde(skip_serializing_if = "empty")]
     pub project: String,
     #[serde(skip_serializing_if = "empty")]
@@ -48,10 +48,8 @@ string_enum! {
     /// Transcript sync status in a welcome.
     TranscriptStatus {
         On = "on",
-        /// No key, or the server keeps no archive.
+        /// Not asked for, off for this login, or the server keeps no archive.
         Off = "off",
-        /// The password changed: run `sub login`.
-        KeyStale = "key_stale",
     }
 }
 
@@ -130,7 +128,6 @@ pub struct TranscriptUploadPayload {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranscriptsPlanRequest {
-    pub key: Secret,
     pub agent: String,
     pub project: String,
     pub files: Vec<TranscriptFile>,
@@ -149,7 +146,6 @@ pub struct TranscriptsPlanResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TranscriptsAppendRequest {
-    pub key: Secret,
     pub agent: String,
     pub project: String,
     pub session_id: String,

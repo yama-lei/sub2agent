@@ -31,20 +31,20 @@ func gz(t *testing.T, b []byte) string {
 }
 
 // archiveFirstLine makes a session holding {"n":1} in the archive.
-func archiveFirstLine(t *testing.T, srv *testServer, cwd, key string) {
+func archiveFirstLine(t *testing.T, srv *testServer, cwd string) {
 	t.Helper()
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(cwd, key))
+	rc.send(proto.FrameHello, syncHello(cwd, true))
 	welcomeOf(t, rc)
 	sendPrelude(rc, nil)
 	collectSyncs(t, rc, nil)
 }
 
 // archived returns what a fresh machine resuming sid gets back.
-func archived(t *testing.T, srv *testServer, cwd, key, sid string) string {
+func archived(t *testing.T, srv *testServer, cwd, sid string) string {
 	t.Helper()
 	rc := srv.dialRaw(t)
-	h := syncHello(cwd, key)
+	h := syncHello(cwd, true)
 	h.ResumeID = sid
 	rc.send(proto.FrameHello, h)
 	welcomeOf(t, rc)
@@ -52,7 +52,7 @@ func archived(t *testing.T, srv *testServer, cwd, key, sid string) string {
 	return collectSyncs(t, rc, nil)[sid]
 }
 
-// The first session after `sub login` sent the project's whole local
+// The first session with cloud sync sent the project's whole local
 // history (79 MB) before the CLI started, over a 3 Mbit/s link: the
 // keepalive starved and the session was lost. A local session the archive
 // has never seen is now uploaded only when it is the one being resumed.
@@ -60,7 +60,7 @@ func TestLocalOnlySessionsNotUploadedAtStart(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `true`)}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	now := time.Now().Unix()
 	files := []proto.TranscriptFile{
 		{SessionID: sidA, Size: 5 << 20, MTime: now},
@@ -68,14 +68,14 @@ func TestLocalOnlySessionsNotUploadedAtStart(t *testing.T) {
 	}
 
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(tmp, key, files...))
+	rc.send(proto.FrameHello, syncHello(tmp, true, files...))
 	if w := welcomeOf(t, rc); len(w.Transcripts.Need)+len(w.Transcripts.Later) != 0 {
 		t.Fatalf("asked for local-only sessions: need %+v later %+v", w.Transcripts.Need, w.Transcripts.Later)
 	}
 	rc.c.Close()
 
 	rc = srv.dialRaw(t)
-	h := syncHello(tmp, key, files...)
+	h := syncHello(tmp, true, files...)
 	h.ResumeID = sidB
 	rc.send(proto.FrameHello, h)
 	w := welcomeOf(t, rc)
@@ -103,13 +103,13 @@ if [ -z "$sid" ]; then
   cp "$proj/`+sidA+`.jsonl" '`+seen+`'
 fi`)
 	srv := startTestServer(t, map[string]string{"claude": fake}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	cwd := filepath.Join(tmp, "proj")
-	archiveFirstLine(t, srv, cwd, key)
+	archiveFirstLine(t, srv, cwd)
 
 	local := []byte("{\"n\":1}\n{\"n\":\"local2\"}\n")
 	rc := srv.dialRaw(t)
-	rc.send(proto.FrameHello, syncHello(cwd, key, proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: time.Now().Unix()}))
+	rc.send(proto.FrameHello, syncHello(cwd, true, proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: time.Now().Unix()}))
 	w := welcomeOf(t, rc)
 	if len(w.Transcripts.Need) != 0 || len(w.Transcripts.Later) != 1 || w.Transcripts.Later[0].Offset != 8 {
 		t.Fatalf("need %+v later %+v, want the tail later", w.Transcripts.Need, w.Transcripts.Later)
@@ -123,7 +123,7 @@ fi`)
 	if b, _ := os.ReadFile(seen); string(b) != string(local) {
 		t.Fatalf("sandbox file %q, want %q", b, local)
 	}
-	if got := archived(t, srv, cwd, key, sidA); got != string(local) {
+	if got := archived(t, srv, cwd, sidA); got != string(local) {
 		t.Fatalf("archive %q, want %q", got, local)
 	}
 }
@@ -134,10 +134,10 @@ func TestClientLeavingBeforeLaunchReleasesLease(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `true`)}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	for i := 0; i < 3; i++ {
 		rc := srv.dialRaw(t)
-		h := syncHello(tmp, key, proto.TranscriptFile{SessionID: sidA, Size: 1 << 20, MTime: time.Now().Unix()})
+		h := syncHello(tmp, true, proto.TranscriptFile{SessionID: sidA, Size: 1 << 20, MTime: time.Now().Unix()})
 		h.ResumeID = sidA
 		rc.send(proto.FrameHello, h)
 		if w := welcomeOf(t, rc); len(w.Transcripts.Need) != 1 {
@@ -172,7 +172,7 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `true`)}, nil)
-	key := transcriptKey(t, srv, pw)
+	syncOn(t, srv)
 	home := filepath.Join(tmp, "home")
 	cwd := filepath.Join(tmp, "proj")
 	dir := filepath.Join(home, ".claude", "projects", tools.ClaudeProjectKey(cwd))
@@ -185,7 +185,7 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := client.NewPusher(config.ClientConfig{Server: srv.URL, Token: srv.Key, Transcript: config.TranscriptConfig{Key: key}}, cwd)
+	p, err := client.NewPusher(config.ClientConfig{Server: srv.URL, Token: srv.Key, Transcript: config.TranscriptConfig{Sync: true}}, cwd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 
 	// A stale offset is refused with the archive's length.
 	u := "http" + strings.TrimSuffix(strings.TrimPrefix(srv.URL, "ws"), "/v1/session") + proto.TranscriptsAppendPath
-	raw, _ := json.Marshal(proto.TranscriptsAppendRequest{Key: key, Agent: "claude", Project: tools.ClaudeProjectKey(cwd),
+	raw, _ := json.Marshal(proto.TranscriptsAppendRequest{Agent: "claude", Project: tools.ClaudeProjectKey(cwd),
 		SessionID: sidB, Offset: 0, DataB64: base64.StdEncoding.EncodeToString([]byte("{\"dup\":1}\n"))})
 	req, _ := http.NewRequest(http.MethodPost, u, bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+srv.Key)
@@ -220,7 +220,7 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 	}
 
 	// A machine with nothing resumes the whole session, complete lines only.
-	hello := syncHello(cwd, key)
+	hello := syncHello(cwd, true)
 	hello.Transcripts.Project = tools.ClaudeProjectKey(cwd)
 	rc := srv.dialRaw(t)
 	hello.ResumeID = sidB
@@ -233,15 +233,16 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 }
 
 // `sub --resume` of a conversation whose transcript was on this machine
-// failed with "Resource not found" when `sub login` had never been run (or
-// the password had changed since): the server asked for no upload without
+// failed with "Resource not found" when cloud sync was off: the server asked for no upload without
 // an archive. Resuming needs only the local file, which is then placed in
 // this one sandbox and never archived.
 func TestLocalSessionResumesWithoutArchive(t *testing.T) {
-	stale := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
-	for _, tc := range []struct{ name, key, status string }{
-		{"no key", "", proto.TranscriptsOff},
-		{"stale key", stale, proto.TranscriptsKeyStale},
+	for _, tc := range []struct {
+		name string
+		sync bool
+	}{
+		{"not asked for", false},
+		{"switched off", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -250,14 +251,9 @@ func TestLocalSessionResumesWithoutArchive(t *testing.T) {
 			srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `
 cp "$proj/$sid.jsonl" '`+seen+`'
 echo '{"n":2}' >> "$proj/$sid.jsonl"`)}, nil)
-			// The archive exists, under another key than the stale one.
-			kek, _ := base64.StdEncoding.DecodeString(transcriptKey(t, srv, pw))
-			if _, _, err := srv.CP.TranscriptDEK(context.Background(), srv.UserID, kek); err != nil {
-				t.Fatal(err)
-			}
 			local := []byte("{\"n\":1}\n")
 			now := time.Now().Unix()
-			h := syncHello(tmp, tc.key,
+			h := syncHello(tmp, tc.sync,
 				proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: now},
 				proto.TranscriptFile{SessionID: sidB, Size: 100, MTime: now})
 			h.ResumeID = sidA
@@ -274,7 +270,7 @@ echo '{"n":2}' >> "$proj/$sid.jsonl"`)}, nil)
 			rc = srv.dialRaw(t)
 			rc.send(proto.FrameHello, h)
 			w := welcomeOf(t, rc)
-			if w.Transcripts.Status != tc.status || len(w.Transcripts.Later) != 0 ||
+			if w.Transcripts.Status != proto.TranscriptsOff || len(w.Transcripts.Later) != 0 ||
 				len(w.Transcripts.Need) != 1 || w.Transcripts.Need[0].SessionID != sidA {
 				t.Fatalf("welcome %+v, want only the resumed session", w.Transcripts)
 			}

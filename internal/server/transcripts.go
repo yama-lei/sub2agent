@@ -31,21 +31,17 @@ import (
 )
 
 // Transcript cloud sync (dev-docs/spec.md §7): the server keeps each
-// user's transcripts encrypted under a key only the user's password
-// opens, places a project's recent ones where the harness looks for them,
+// user's transcripts encrypted under a key only the user's login keys and
+// password open, places a project's recent ones where the harness looks for them,
 // and streams what the harness writes back in the client's form.
 
-// TranscriptKeys is a control plane that keeps users' transcript archive
-// keys; controlplane's SQLiteProvider is one.
+// TranscriptKeys is a control plane that keeps the keys of users'
+// transcript archives; controlplane's SQLiteProvider is one.
 type TranscriptKeys interface {
-	TranscriptDEK(ctx context.Context, userID string, kek []byte) ([]byte, int, error)
-}
-
-// TranscriptKeyIssuer is a control plane that can derive a user's
-// transcript key from their portal password.
-type TranscriptKeyIssuer interface {
 	PasswordHash(ctx context.Context, userID string) (string, error)
-	TranscriptKEK(ctx context.Context, userID, pw string) ([]byte, error)
+	EnableSync(ctx context.Context, userID, keyID, raw, pw string) error
+	DisableSync(ctx context.Context, userID, keyID string) error
+	TranscriptDEK(ctx context.Context, userID, keyID, raw string) ([]byte, int, error)
 }
 
 const (
@@ -72,9 +68,6 @@ func archiveAgent(name string) bool {
 func validTranscriptHello(t *proto.TranscriptHello) error {
 	if t == nil {
 		return nil
-	}
-	if len(t.Key) > 128 {
-		return fmt.Errorf("key too long")
 	}
 	if t.Project != "" && !projectKeyRe.MatchString(t.Project) {
 		return fmt.Errorf("project %q is not a project key", t.Project)
@@ -175,11 +168,10 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// openTranscripts sets up hello's transcript sync. Sync off (no key, a
-// stale key, no archive) never fails the session: its transcripts are
+// openTranscripts sets up hello's transcript sync. Sync off never fails the session: its transcripts are
 // still mirrored to the client, just not archived, and only the session
 // being resumed is mounted, from the client's copy.
-func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *proto.HelloPayload, shadowDir, accountHome string) *transcripts {
+func (g *Gateway) openTranscripts(ctx context.Context, p *controlplane.Principal, token string, hello *proto.HelloPayload, shadowDir, accountHome string) *transcripts {
 	t := &transcripts{
 		agent:   hello.Agent,
 		status:  proto.TranscriptsOff,
@@ -199,9 +191,12 @@ func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *pro
 		return t
 	}
 	t.resume = hello.ResumeID
-	box, userDir, status := g.archiveKey(ctx, userID, th.Key)
+	var box *crypto.Box
+	var userDir string
+	if th.Sync {
+		box, userDir = g.archiveKey(ctx, p, token)
+	}
 	if box == nil {
-		t.status = status
 		if th.ResumeLocal {
 			t.planLocal(th.Files)
 		}
@@ -237,34 +232,30 @@ func (t *transcripts) history() bool {
 	return t != nil && (t.box != nil || t.mounted)
 }
 
-// archiveKey opens a user's archive with the key `sub login` saved. It
-// returns the box and the archive's directory for the current generation,
-// or nil and the status to report (off, or key_stale).
-func (g *Gateway) archiveKey(ctx context.Context, userID, keyB64 string) (*crypto.Box, string, string) {
+// archiveKey opens the archive of p's user with the login key token, which
+// authenticated p. It returns the box and the archive's directory for the
+// current generation, or nil when the key does not sync.
+func (g *Gateway) archiveKey(ctx context.Context, p *controlplane.Principal, token string) (*crypto.Box, string) {
 	keys, ok := g.cp.(TranscriptKeys)
-	if !ok || keyB64 == "" || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
-		return nil, "", proto.TranscriptsOff
+	if !ok || !p.Sync || g.cfg.DataDir == "" || !storageIDRe.MatchString(p.UserID) {
+		return nil, ""
 	}
-	kek, err := base64.StdEncoding.DecodeString(keyB64)
-	if err != nil || len(kek) != crypto.KeySize {
-		return nil, "", proto.TranscriptsKeyStale
-	}
-	dek, gen, err := keys.TranscriptDEK(ctx, userID, kek)
-	if errors.Is(err, controlplane.ErrTranscriptKeyStale) {
-		return nil, "", proto.TranscriptsKeyStale
+	dek, gen, err := keys.TranscriptDEK(ctx, p.UserID, p.KeyID, token)
+	if errors.Is(err, controlplane.ErrSyncOff) {
+		return nil, ""
 	}
 	if err != nil {
-		log.Printf("transcripts: user %s: archive key: %v", userID, err)
-		return nil, "", proto.TranscriptsOff
+		log.Printf("transcripts: user %s: archive key: %v", p.UserID, err)
+		return nil, ""
 	}
 	box, err := crypto.NewBox(dek)
 	if err != nil {
-		log.Printf("transcripts: user %s: archive key: %v", userID, err)
-		return nil, "", proto.TranscriptsOff
+		log.Printf("transcripts: user %s: archive key: %v", p.UserID, err)
+		return nil, ""
 	}
-	userDir := filepath.Join(g.cfg.DataDir, "transcripts", userID)
+	userDir := filepath.Join(g.cfg.DataDir, "transcripts", p.UserID)
 	dropOtherGenerations(userDir, gen)
-	return box, filepath.Join(userDir, strconv.Itoa(gen)), proto.TranscriptsOn
+	return box, filepath.Join(userDir, strconv.Itoa(gen))
 }
 
 // dropOtherGenerations deletes archives a key reset made unreadable.
@@ -828,30 +819,37 @@ func (s *Session) tailPass() {
 	}
 }
 
-// handleTranscriptKey is POST /v1/transcript-key, what `sub login` calls:
-// given the user's portal password, it returns their transcript key.
-func (g *Gateway) handleTranscriptKey(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+// handleSync turns cloud sync on (POST, with the portal password) or off
+// (DELETE) for the login key that authenticates the request.
+func (g *Gateway) handleSync(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	token := bearer(r)
 	principal, err := g.cp.Authenticate(r.Context(), token)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	iss, ok := g.cp.(TranscriptKeyIssuer)
+	keys, ok := g.cp.(TranscriptKeys)
 	if !ok || g.cfg.DataDir == "" {
 		http.Error(w, "this server keeps no transcripts", http.StatusNotFound)
 		return
 	}
-	var in struct {
-		Password string `json:"password"`
+	if r.Method == http.MethodDelete {
+		if err := keys.DisableSync(r.Context(), principal.UserID, principal.KeyID); err != nil {
+			internalError(w, "sync", err)
+			return
+		}
+		writeJSON(w, proto.SyncResponse{})
+		return
 	}
+	var in proto.SyncRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil || in.Password == "" {
 		http.Error(w, "want {\"password\": ...}", http.StatusBadRequest)
 		return
 	}
-	hash, err := iss.PasswordHash(r.Context(), principal.UserID)
+	hash, err := keys.PasswordHash(r.Context(), principal.UserID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		internalError(w, "sync", err)
 		return
 	}
 	if hash == "" {
@@ -863,14 +861,16 @@ func (g *Gateway) handleTranscriptKey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "wrong password", http.StatusForbidden)
 		return
 	}
-	kek, err := iss.TranscriptKEK(r.Context(), principal.UserID, in.Password)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+	err = keys.EnableSync(r.Context(), principal.UserID, principal.KeyID, token, in.Password)
+	if errors.Is(err, controlplane.ErrSyncElsewhere) {
+		http.Error(w, "your password was reset: enter the new one on a device that already syncs first", http.StatusConflict)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{"key": base64.StdEncoding.EncodeToString(kek)})
+	if err != nil {
+		internalError(w, "sync", err)
+		return
+	}
+	writeJSON(w, proto.SyncResponse{Sync: true})
 }
 
 // Keep the memory cost of checking a rewritten native record bounded.

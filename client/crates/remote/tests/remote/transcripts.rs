@@ -1,10 +1,9 @@
-//! Transcripts kept by the server, with a transcript key: what a session
+//! Transcripts kept by the server, with cloud sync on: what a session
 //! mounts, uploads and writes back. The names are those of the Go tests
 //! they follow (internal/server/transcripts_test.go, transcripts_lean_test.go).
 
 use std::path::{Path, PathBuf};
 
-use sub_remote::account::fetch_transcript_key;
 use sub_remote::push::Pusher;
 use sub_remote::{End, Event, Options, connect};
 use sub_wire::Secret;
@@ -34,13 +33,13 @@ pub fn claude(body: &str) -> String {
     format!("{FAKE_CLAUDE}{body}").replace("SID_A", SID_A)
 }
 
-/// The server's settings with the transcript key of the user's password.
-pub async fn with_key(server: &Server) -> ClientConfig {
+/// The server's settings, cloud sync turned on with the user's password.
+pub async fn with_sync(server: &Server) -> ClientConfig {
     let mut config = server.config();
     let password = Secret::new(server.password.clone());
-    config.transcript.key = fetch_transcript_key(&server.url, &config.token, &password)
-        .await
-        .unwrap();
+    let api = sub_api::Api::new(&config).unwrap();
+    api.sync_on(password).await.unwrap();
+    config.transcript.sync = true;
     config
 }
 
@@ -96,7 +95,7 @@ else:
     let Some(server) = Server::start(&[pty("claude", &script)]) else {
         return;
     };
-    let config = with_key(&server).await;
+    let config = with_sync(&server).await;
 
     let first = machine(&server, "home1");
     let local = first.cwd.display().to_string();
@@ -128,7 +127,7 @@ if sid:
     let Some(server) = Server::start(&[pty("claude", &script)]) else {
         return;
     };
-    let config = with_key(&server).await;
+    let config = with_sync(&server).await;
     let mut here = machine(&server, "home1");
     let local = format!(
         "{{\"n\":1,\"cwd\":\"{}/a.go\"}}\n{{\"n\":2}}\n",
@@ -149,7 +148,7 @@ if sid:
     assert_eq!(read(&file2), format!("{local}{added}"));
 }
 
-/// The first session after `sub login` sent the project's whole local
+/// The first session with cloud sync on sent the project's whole local
 /// history before the CLI started, and a slow link lost the session. A
 /// local session the archive has never seen is uploaded only when it is
 /// the one being resumed.
@@ -158,7 +157,7 @@ async fn local_only_sessions_not_uploaded_at_start() {
     let Some(server) = Server::start(&[pty("claude", &claude(""))]) else {
         return;
     };
-    let config = with_key(&server).await;
+    let config = with_sync(&server).await;
     let here = machine(&server, "home1");
     for sid in [SID_A, SID_B] {
         let file = session_file(&here, sid);
@@ -186,35 +185,36 @@ async fn local_only_sessions_not_uploaded_at_start() {
     assert_eq!(left, [SID_A, SID_B]);
 }
 
-/// A key from before a password reset is stale once the new password's
-/// key holds the archive: the session says to run `sub login`, and the
-/// new key keeps syncing.
+/// Resetting the password used to stop the sync of every machine. A login
+/// that syncs opens the archive by itself; one whose sync was turned off
+/// on the server is told so.
 #[tokio::test(flavor = "multi_thread")]
-async fn stale_transcript_key_disables_sync() {
+async fn a_password_reset_keeps_sync_and_turning_it_off_is_told() {
     let script = claude("add('SID_A', '{}')");
     let Some(mut server) = Server::start(&[pty("claude", &script)]) else {
         return;
     };
-    let old = with_key(&server).await;
-    let watch = run(&old, machine(&server, "home1")).await;
+    let config = with_sync(&server).await;
+    let watch = run(&config, machine(&server, "home1")).await;
     assert!(watch.notices.is_empty(), "{:?}", watch.notices);
 
     server.reset_password();
-    let new = with_key(&server).await;
-    let watch = run(&new, machine(&server, "home2")).await;
+    let again = machine(&server, "home2");
+    let file = session_file(&again, SID_A);
+    let watch = run(&config, again).await;
     assert!(watch.notices.is_empty(), "{:?}", watch.notices);
+    assert!(read(&file).starts_with("{}\n"), "{:?}", read(&file));
 
-    let watch = run(&old, machine(&server, "home3")).await;
-    let stale = "transcript key is out of date (password changed?): run `sub login`";
+    sub_api::Api::new(&config)
+        .unwrap()
+        .sync_off()
+        .await
+        .unwrap();
+    let watch = run(&config, machine(&server, "home3")).await;
+    let off = "cloud sync is off for this login on the server";
     assert!(
-        watch.notices.iter().any(|n| n.contains(stale)),
+        watch.notices.iter().any(|n| n.contains(off)),
         "{:?}",
         watch.notices
     );
-
-    let again = machine(&server, "home4");
-    let file = session_file(&again, SID_A);
-    let watch = run(&new, again).await;
-    assert!(watch.notices.is_empty(), "{:?}", watch.notices);
-    assert!(read(&file).starts_with("{}\n"), "{:?}", read(&file));
 }

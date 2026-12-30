@@ -56,14 +56,14 @@ fn server_lines(read: &Result<Reading, String>) -> Vec<Line<'static>> {
             pair("User", one_line(&me.user)),
             pair("API key", "valid"),
         ],
-        Err(ApiError::NoServer) => vec![pair("Server", "not set (sub init)")],
+        Err(ApiError::NoServer) => vec![pair("Server", "not set (sub login)")],
         Err(ApiError::Address(why)) => {
             vec![pair("Server", format!("not valid: {}", one_line(why)))]
         }
         Err(ApiError::Clear(_)) => {
             vec![address(), pair("Reachable", "not checked · HTTPS required")]
         }
-        Err(ApiError::NoKey) => vec![address(), pair("API key", "not set (sub init)")],
+        Err(ApiError::NoKey) => vec![address(), pair("API key", "not set (sub login)")],
         Err(ApiError::Connect(why)) => vec![
             address(),
             pair("Reachable", format!("no: {}", one_line(why))),
@@ -71,7 +71,7 @@ fn server_lines(read: &Result<Reading, String>) -> Vec<Line<'static>> {
         Err(ApiError::KeyRefused) => vec![
             address(),
             pair("Reachable", "yes"),
-            pair("API key", "refused (sub init)"),
+            pair("API key", "refused (sub login)"),
         ],
         Err(error) => vec![
             address(),

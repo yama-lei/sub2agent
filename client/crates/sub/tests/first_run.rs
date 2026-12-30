@@ -42,7 +42,7 @@ fn print_without_a_server_says_how_to_connect() {
     let out = sub(dir.path(), &["-p", "hello"]);
     let err = text(&out.stderr);
     assert_eq!(out.status.code(), Some(3), "{err}");
-    assert!(err.contains("sub init --server"), "{err}");
+    assert!(err.contains("sub login"), "{err}");
     assert!(!err.contains("/login"), "{err}");
 
     program(dir.path(), "codex");
@@ -59,7 +59,7 @@ fn doctor_says_what_is_missing_and_how_to_get_it() {
     let out = sub(dir.path(), &["doctor"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{shown}");
-    for want in ["sub init --server", "npm install -g @openai/codex", "bash"] {
+    for want in ["sub login", "npm install -g @openai/codex", "bash"] {
         assert!(shown.contains(want), "{want} missing: {shown}");
     }
 

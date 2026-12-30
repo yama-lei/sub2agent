@@ -276,10 +276,10 @@ th.num{text-align:right}
       <section id="keysPage" class="hidden">
         <div class="card">
           <div class="hd"><h2>API keys</h2><button class="btn pri" id="addKey">+ New key</button></div>
-          <div class="tw"><table><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th></th></tr></thead>
+          <div class="tw"><table><thead><tr><th>Name</th><th>Key</th><th>Cloud sync</th><th>Created</th><th>Last used</th><th></th></tr></thead>
           <tbody id="keyRows"></tbody></table></div>
         </div>
-        <p class="sub" style="margin-top:12px">Keys are for the sub2agent client; you sign in here with your email and password. A key works on any number of machines. <b>Use key</b> gives the command that installs the client with it, or switches a machine to it. Revoke a key you no longer trust; machines using it stop working.</p>
+        <p class="sub" style="margin-top:12px">Keys are for the sub2agent client; you sign in here with your email and password. A key works on any number of machines. <b>Login string</b> gives the text to paste into <code>sub login</code>: it holds this server and the key. Revoke a key you no longer trust; machines using it stop working.</p>
       </section>
       <section id="accountPage" class="hidden" style="max-width:640px"></section>
       <section id="accountsPage" class="hidden">
@@ -1047,10 +1047,15 @@ async function loadSystem() {
 // the address clients reach this server at
 function serverURL() { return (me && me.server_url) || location.origin; }
 const CMD = {
-  unix: (k) => "curl -fsSL " + serverURL() + "/install.sh | " + (k ? "SUB2AGENT_TOKEN=" + k + " " : "") + "sh",
-  win: (k) => (k ? "$env:SUB2AGENT_TOKEN='" + k + "'; " : "") + "irm " + serverURL() + "/install.ps1 | iex",
-  init: (k) => "sub2agent init --server " + serverURL() + " --token " + (k || "sub_k_…"),
+  unix: () => "curl -fsSL " + serverURL() + "/install.sh | sh",
+  win: () => "irm " + serverURL() + "/install.ps1 | iex",
+  login: "sub login",
 };
+// one word that `sub login` takes: this server and a key
+function loginString(raw) {
+  const bytes = new TextEncoder().encode(JSON.stringify({server: serverURL(), key: raw}));
+  return "sublogin_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 function cmdBox(text) {
   return h("div", {class: "cmd"}, h("pre", {}, text), h("button", {class: "btn sm", onclick: () => copy(text)}, "Copy"));
 }
@@ -1080,8 +1085,8 @@ async function renderGuide() {
   const install = me.downloads ? [
     h("p", {}, "You only need the small sub2agent client. The agents (Claude Code, Codex, …) and their accounts run on this server; you install none of them."),
     osTabs([
-      ["macOS / Linux", () => h("div", {}, cmdBox(CMD.unix("")), h("div", {class: "sub"}, "Installs to ~/.local/bin as sub2agent and sub. Needs curl or wget."))],
-      ["Windows (PowerShell)", () => h("div", {}, cmdBox(CMD.win("")), h("div", {class: "sub"}, "Installs to %LOCALAPPDATA%\\Programs\\sub2agent as sub2agent.exe and sub.exe, and adds it to your PATH. Open a new terminal afterwards."))],
+      ["macOS / Linux", () => h("div", {}, cmdBox(CMD.unix()), h("div", {class: "sub"}, "Installs to ~/.local/bin as sub2agent and sub. Needs curl or wget."))],
+      ["Windows (PowerShell)", () => h("div", {}, cmdBox(CMD.win()), h("div", {class: "sub"}, "Installs to %LOCALAPPDATA%\\Programs\\sub2agent as sub2agent.exe and sub.exe, and adds it to your PATH. Open a new terminal afterwards."))],
     ]),
     h("p", {style: "margin-top:12px"}, "Rather download it yourself? Each file is checked against ", h("a", {href: "/download/SHA256SUMS", target: "_blank", rel: "noopener"}, "SHA256SUMS"), "."),
     dl,
@@ -1090,11 +1095,10 @@ async function renderGuide() {
     h("div", {class: "card hero"}, h("h2", {}, "Welcome, " + me.name), h("p", {}, "Run real Claude Code, Codex and Antigravity sessions from your own terminal. The agent runs here; it reads, edits and runs commands in your project, on your machine, after you approve.")),
     h("div", {class: "card"}, h("div", {class: "bd"},
       step(1, "Install the client", ...install),
-      step(2, "Connect it with your key",
-        h("p", {}, "Open ", h("a", {href: "#keys", onclick: (e) => { e.preventDefault(); go("keys"); }}, "API keys"), " and press ", h("b", {}, "Use key"),
-          ": it gives you one command that installs the client and sets your key, or sets the key on a machine that has the client. By hand:"),
-        cmdBox(CMD.init("")),
-        h("div", {class: "sub"}, "This writes ~/.config/sub2agent/config.toml (on Windows, under your user folder), readable only by you. Run it again with another key to switch; your other settings stay.")),
+      step(2, "Sign in",
+        h("p", {}, "Open ", h("a", {href: "#keys", onclick: (e) => { e.preventDefault(); go("keys"); }}, "API keys"), " and copy a ", h("b", {}, "login string"), ". Then run this and paste it:"),
+        cmdBox(CMD.login),
+        h("div", {class: "sub"}, "This writes ~/.config/sub2agent/config.toml (on Windows, under your user folder), readable only by you. Run it again with another login string to switch; your other settings stay.")),
       step(3, "Run an agent in your project",
         h("p", {}, "In your project folder, run ", h("code", {}, "sub"), " to choose an agent. To open its native terminal directly, use one of these commands."),
         cmdBox(myAgents().map((a) => "sub " + a + (AGENTS[a] ? "        # " + AGENTS[a].label : "")).join("\n")),
@@ -1156,48 +1160,77 @@ async function loadKeys() {
     h("td", {}, k.name ? h("div", {style: "font-weight:600"}, k.name) : h("div", {class: "sub", style: "font-weight:600"}, "Unnamed key"),
       h("div", {class: "sub mono"}, k.id)),
     h("td", {}, h("span", {class: "mono"}, k.prefix + "…")),
+    h("td", {}, k.sync ? h("span", {class: "pill ok"}, h("span", {class: "dot"}), "on") : h("span", {class: "sub"}, "off")),
     h("td", {}, ago(k.created_at)),
     h("td", {}, k.last_used_at ? ago(k.last_used_at) : h("span", {class: "sub"}, "never")),
     h("td", {}, h("div", {class: "acts"},
-      h("button", {class: "btn sm pri", onclick: () => useKey(k)}, "Use key"),
+      h("button", {class: "btn sm pri", onclick: () => useKey(k)}, "Login string"),
       h("details", {class: "more"}, h("summary", {class: "btn sm", title: "More"}, "⋯"),
-        h("div", {class: "menu"}, h("button", {onclick: () => renameKey(k)}, "Rename"), h("button", {class: "danger", onclick: () => revokeKey(k)}, "Revoke"))))))) :
-    [h("tr", {}, h("td", {colspan: 5, class: "empty"}, "No keys."))]));
+        h("div", {class: "menu"}, h("button", {onclick: () => renameKey(k)}, "Rename"),
+          k.sync ? h("button", {onclick: () => stopSync(k)}, "Turn cloud sync off") : null,
+          h("button", {class: "danger", onclick: () => revokeKey(k)}, "Revoke"))))))) :
+    [h("tr", {}, h("td", {colspan: 6, class: "empty"}, "No keys."))]));
 }
 async function useKey(k) {
+  if (k.sync) {
+    openModal("Login string", h("div", {class: "note warn"}, "This key opens your synced conversations, so the server doesn't keep it: its login string was shown once, when it was made. For another machine, make a new key."),
+      [h("button", {class: "btn", onclick: closeModal}, "Close"), h("button", {class: "btn pri", onclick: () => { closeModal(); newKey(); }}, "Make a new key")]);
+    return;
+  }
   let raw;
   try { raw = (await api("POST", "/keys/" + encodeURIComponent(k.id) + "/reveal", {})).api_key; }
   catch (e) {
     if (e.message === "signed out") return;
-    openModal("Use key", h("div", {class: "note warn"}, e.message),
+    openModal("Login string", h("div", {class: "note warn"}, e.message),
       [h("button", {class: "btn", onclick: closeModal}, "Close"), h("button", {class: "btn pri", onclick: () => { closeModal(); newKey(); }}, "Make a new key")]);
     return;
   }
   showKey(k.name || "unnamed key", raw);
 }
-function showKey(name, raw) {
-  const panes = [];
+function showKey(name, raw, sync) {
+  const then = h("p", {class: "sub"}, "Then run this and paste the login string:");
+  const panes = [["Already installed", () => h("div", {}, h("p", {class: "sub"}, "Run this and paste the login string. Your other settings stay."), cmdBox(CMD.login))]];
   if (me.downloads) {
-    panes.push(["macOS / Linux", () => h("div", {}, h("p", {class: "sub"}, "Installs the client and sets this key, in one go:"), cmdBox(CMD.unix(raw)))]);
-    panes.push(["Windows", () => h("div", {}, h("p", {class: "sub"}, "In PowerShell; installs the client and sets this key:"), cmdBox(CMD.win(raw)))]);
+    panes.unshift(
+      ["macOS / Linux", () => h("div", {}, h("p", {class: "sub"}, "Install the client:"), cmdBox(CMD.unix()), then, cmdBox(CMD.login))],
+      ["Windows", () => h("div", {}, h("p", {class: "sub"}, "Install the client, in PowerShell:"), cmdBox(CMD.win()), then, cmdBox(CMD.login))]);
   }
-  panes.push(["Already installed", () => h("div", {}, h("p", {class: "sub"}, "Switches this machine to this key (and this server); your other settings stay:"), cmdBox(CMD.init(raw)))]);
-  panes.push(["Key only", () => h("div", {}, h("p", {class: "sub"}, "For SUB2AGENT_TOKEN or another tool:"), cmdBox(raw))]);
-  openModal("Use “" + name + "”", h("div", {},
-    h("div", {class: "note warn"}, "This command holds your key. Run it on your own machine; don't paste it anywhere shared."),
+  panes.push(["Key only", () => h("div", {}, h("p", {class: "sub"}, "For CI: set SUB2AGENT_SERVER to ", h("span", {class: "mono"}, serverURL()), " and SUB2AGENT_TOKEN to this key."), cmdBox(raw))]);
+  openModal("Login string for “" + name + "”", h("div", {},
+    h("div", {class: "note warn"}, "It holds your key: paste it only into sub login on your own machine." + (sync ? " It opens your synced conversations and is shown only now." : "")),
+    h("div", {style: "margin:12px 0"}, cmdBox(loginString(raw))),
     osTabs(panes, "usekey"),
-    h("div", {class: "sub", style: "margin-top:10px"}, "Then, in your project: ", h("span", {class: "mono"}, "sub " + myAgents()[0]))),
+    h("div", {class: "sub", style: "margin-top:10px"}, "Then, in your project: ", h("span", {class: "mono"}, "sub"))),
     [h("button", {class: "btn pri", onclick: closeModal}, "Done")]);
 }
 function newKey() {
   const name = h("input", {class: "in", placeholder: "laptop, work desktop, …", maxlength: 64});
+  const pw = h("input", {class: "in", type: "password", autocomplete: "current-password"});
+  const pwRow = h("div", {class: "field hidden"}, h("label", {}, "Your portal password"), pw, h("div", {class: "hint"}, "It unlocks your archive for this key."));
+  const sync = h("input", {type: "checkbox", onchange: () => { pwRow.classList.toggle("hidden", !sync.checked); if (sync.checked) pw.focus(); }});
   const create = h("button", {class: "btn pri", onclick: async () => {
-    try { const r = await api("POST", "/keys", {name: name.value}); closeModal(); loadKeys(); showKey(name.value || "new key", r.api_key); }
-    catch (e) { toast(e.message, true); }
+    create.disabled = true;
+    try {
+      const r = await api("POST", "/keys", sync.checked ? {name: name.value, sync: true, current_password: pw.value} : {name: name.value});
+      closeModal(); loadKeys(); showKey(name.value || "new key", r.api_key, r.sync);
+    } catch (e) { fail(e); }
+    create.disabled = false;
   }}, "Create");
-  openModal("New key", h("div", {}, h("div", {class: "field"}, h("label", {}, "Name"), name, h("div", {class: "hint"}, "To tell your keys apart, e.g. the machine it's for."))),
+  openModal("New key", h("div", {},
+    h("div", {class: "field"}, h("label", {}, "Name"), name, h("div", {class: "hint"}, "To tell your keys apart, e.g. the machine it's for.")),
+    h("div", {class: "field"}, h("label", {style: "display:flex;gap:8px;align-items:center"}, sync, "Sync conversations to this server"),
+      h("div", {class: "hint"}, "Keeps whole conversations here, encrypted, including the files and command output the agent read, so you can continue them on your other machines. You can turn it on later in sub's Settings.")),
+    pwRow),
     [h("button", {class: "btn", onclick: closeModal}, "Cancel"), create]);
   setTimeout(() => name.focus(), 0);
+}
+function stopSync(k) {
+  const ok = h("button", {class: "btn pri", onclick: async () => {
+    try { await api("DELETE", "/keys/" + encodeURIComponent(k.id) + "/sync", {}); closeModal(); toast("Cloud sync is off for this key"); loadKeys(); }
+    catch (e) { fail(e); }
+  }}, "Turn off");
+  openModal("Turn cloud sync off", h("div", {}, "Machines signed in with ", h("b", {}, k.name || k.prefix + "…"), " stop syncing conversations. They keep working, and what is already synced stays for your other keys."),
+    [h("button", {class: "btn", onclick: closeModal}, "Cancel"), ok]);
 }
 $("#addKey").onclick = newKey;
 function renameKey(k) {
@@ -1556,7 +1589,7 @@ function resetPassword(u) {
     catch (e) { if (e.message !== "signed out") toast(e.message, true); }
   }}, "Reset");
   openModal("Reset " + u.name + "'s password", h("div", {},
-    h("p", {class: "sub", style: "margin-top:0"}, "They get a one-time password, are signed out everywhere, and set their own at their next sign-in. Their API keys keep working."),
+    h("p", {class: "sub", style: "margin-top:0"}, "They get a one-time password, are signed out everywhere, and set their own at their next sign-in. Their API keys keep working. Their synced conversations stay with the keys that already sync; you can't open them."),
     h("div", {class: "field"}, h("label", {}, "One-time password"), pw)),
     [h("button", {class: "btn", onclick: closeModal}, "Cancel"), ok]);
 }

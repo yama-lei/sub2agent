@@ -243,10 +243,10 @@ fn tui_fields_are_optional_and_unknown_settings_are_not_dropped() {
     assert!(error.contains("tui.notifiy"), "{error}");
 }
 #[test]
-fn environment_identity_switch_never_inherits_transcript_secrets() {
+fn environment_identity_switch_never_inherits_cloud_sync() {
     let dir = Dir::new();
     let path =
-        dir.file("server = \"wss://one\"\ntoken = \"sub_k_one\"\n[transcript]\nkey = \"secret\"\n");
+        dir.file("server = \"wss://one\"\ntoken = \"sub_k_one\"\n[transcript]\nsync = true\n");
     let load = |server: &str, key: &str| {
         load_client_with(&path, |name| match name {
             "SUB2AGENT_SERVER" => Some(server.into()),
@@ -257,12 +257,21 @@ fn environment_identity_switch_never_inherits_transcript_secrets() {
     };
     let switched = load("wss://two", "");
     assert!(switched.token.is_empty());
-    assert!(switched.transcript.key.is_empty());
+    assert!(!switched.transcript.sync);
     let switched = load("", "sub_k_two");
-    assert!(switched.transcript.key.is_empty());
+    assert!(!switched.transcript.sync);
     assert_eq!(switched.token.expose(), "sub_k_two");
-    assert_eq!(
-        load("wss://one", "sub_k_one").transcript.key.expose(),
-        "secret"
-    );
+    assert!(load("wss://one", "sub_k_one").transcript.sync);
+}
+
+/// A config of an older version holds the archive's key: it still loads,
+/// syncs nothing, and the next write leaves the key out.
+#[test]
+fn a_transcript_key_of_an_older_version_is_dropped() {
+    let dir = Dir::new();
+    let path = dir.file("token = \"sub_k_one\"\n[transcript]\nkey = \"old-secret\"\n");
+    let config = read_client_file(&path).unwrap();
+    assert!(!config.transcript.sync);
+    update_client(&path, |c| c.default_agent = "codex".into()).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("old-secret"));
 }

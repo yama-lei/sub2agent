@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use server::{Server, pty};
+use sub_wire::Secret;
+use sub_wire::login::Login;
 
 const SID_A: &str = "0b9c4f7e-1d2a-4c55-9a8e-3f1e2d3c4b5a";
 const SID_B: &str = "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
@@ -97,36 +99,22 @@ fn said(output: &Output, program: &Path) -> String {
     text(&output.stderr).replace(&format!("{name} "), "PROG ")
 }
 
-fn init_and_login(machine: &Machine, program: &Path, server: &Server, config: &Path) {
+fn login(machine: &Machine, program: &Path, server: &Server, config: &Path) {
     let config_arg = config.to_str().unwrap();
-    let init = machine.run(
-        program,
-        &["init", "--config", config_arg, "--server", &server.url],
-        "",
-    );
-    assert!(init.status.success(), "{}", text(&init.stderr));
-    let wrote = format!("Wrote 0600 client config to {config_arg}\n");
-    assert_eq!(text(&init.stdout), wrote);
-    // The key by itself, as a user pastes it.
-    let token = ["--token", &server.key];
-    let init = machine.run(
-        program,
-        &[&["init", "--config", config_arg][..], &token].concat(),
-        "",
-    );
-    assert!(init.status.success(), "{}", text(&init.stderr));
-
-    let login = machine.run(
-        program,
-        &["login", "--config", config_arg],
-        &format!("{}\n", server.password),
-    );
+    let text_in = Login {
+        server: server.url.clone(),
+        key: Secret::new(server.key.clone()),
+    };
+    let pasted = format!("{}\n", text_in.to_text().unwrap().expose());
+    let login = machine.run(program, &["login", "--config", config_arg], &pasted);
     assert!(login.status.success(), "{}", text(&login.stderr));
     assert_eq!(
         text(&login.stderr),
         format!(
-            "Portal password: Transcript key saved to {config_arg}: \
-             this project's sessions now sync with the server.\n"
+            "Login string from the portal (sublogin_...): \
+             Signed in to {} as tester. Saved to {config_arg}.\n\
+             Cloud sync is on: the server keeps this machine's sessions, encrypted.\n",
+            server.url
         )
     );
     let mode = std::fs::metadata(config).unwrap().permissions().mode() & 0o777;
@@ -134,16 +122,22 @@ fn init_and_login(machine: &Machine, program: &Path, server: &Server, config: &P
 }
 
 #[test]
-fn separate_profiles_share_the_archive_key_and_skip_duplicate_uploads() {
+fn separate_profiles_share_the_archive_and_skip_duplicate_uploads() {
     let script = "import sys\n";
     let Some(server) = Server::start(&[pty("claude", script)]) else {
         return;
     };
     let rust = rust_client();
+    let api = sub_api::Api::new(&server.config()).unwrap();
+    let password = Secret::new(server.password.clone());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(api.sync_on(password))
+        .unwrap();
 
     let first = Machine::new(&server, "first");
     let first_config = first.home.join("first.toml");
-    init_and_login(&first, rust, &server, &first_config);
+    login(&first, rust, &server, &first_config);
     first.session(SID_A, "fix the parser");
     let listed = first.sync(rust, &first_config, false);
     assert!(!listed.status.success());
@@ -155,12 +149,7 @@ fn separate_profiles_share_the_archive_key_and_skip_duplicate_uploads() {
 
     let second = Machine::new(&server, "second");
     let second_config = second.home.join("second.toml");
-    init_and_login(&second, rust, &server, &second_config);
-    let keys = [&first_config, &second_config].map(|p| sub_wire::config::load_client(p).unwrap());
-    assert_eq!(
-        keys[0].transcript.key, keys[1].transcript.key,
-        "one password, one key"
-    );
+    login(&second, rust, &server, &second_config);
     second.session(SID_B, "add a test");
     let pushed = second.sync(rust, &second_config, true);
     assert!(pushed.status.success(), "{}", text(&pushed.stderr));
@@ -171,9 +160,9 @@ fn separate_profiles_share_the_archive_key_and_skip_duplicate_uploads() {
     );
 }
 
-/// Login reads no password from an empty stdin and changes nothing.
+/// Login reads nothing from an empty stdin and changes nothing.
 #[test]
-fn login_without_a_password_keeps_the_config() {
+fn login_without_a_login_string_keeps_the_config() {
     let Some(server) = Server::start(&[pty("claude", "import sys\n")]) else {
         return;
     };
@@ -192,7 +181,7 @@ fn login_without_a_password_keeps_the_config() {
     assert_eq!(login.status.code(), Some(1));
     assert_eq!(
         said(&login, program),
-        "Portal password: PROG login: no password read\n"
+        "Login string from the portal (sublogin_...): PROG login: sign-in cancelled: EOF\n"
     );
     assert_eq!(std::fs::read(&config).unwrap(), before);
 }
