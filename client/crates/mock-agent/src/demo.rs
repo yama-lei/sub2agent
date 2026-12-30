@@ -239,6 +239,10 @@ fn edit_steps(id: &str, cwd: &Path, auto_approve: bool) -> Vec<Step> {
         return steps;
     }
     let failed = tool_update(id, status(acp::ToolCallStatus::Failed));
+    let stopped = update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(id.to_string(), status(acp::ToolCallStatus::Failed))
+            .meta(crate::turn::interrupted()),
+    ));
     let on = BTreeMap::from([
         ("allow_once".to_string(), applied.clone()),
         ("allow_always".to_string(), applied),
@@ -246,7 +250,7 @@ fn edit_steps(id: &str, cwd: &Path, auto_approve: bool) -> Vec<Step> {
             "reject_once".to_string(),
             vec![failed.clone(), text("\n\nOK, I left demo.txt alone.")],
         ),
-        ("cancelled".to_string(), vec![failed]),
+        ("cancelled".to_string(), vec![stopped]),
     ]);
     let fields = acp::ToolCallUpdateFields::new()
         .title(title)

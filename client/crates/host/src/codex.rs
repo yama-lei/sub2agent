@@ -441,10 +441,13 @@ impl CodexBridge {
                 let v = result(&r);
                 let thread = text(&v, "/thread/id");
                 for turn in v["thread"]["turns"].as_array().into_iter().flatten() {
+                    let ended = text(turn, "/status");
                     for item in turn["items"].as_array().into_iter().flatten() {
-                        for done in [false, true] {
-                            out.updates(self.agents.item(thread, item, done, true));
-                        }
+                        out.updates(self.agents.item(thread, item, false, true));
+                        out.updates(match items::cut_short(item, ended) {
+                            Some(update) => vec![(thread.to_string(), update)],
+                            None => self.agents.item(thread, item, true, true),
+                        });
                         match text(item, "/type") {
                             "exitedReviewMode" => out.update(
                                 thread,
@@ -467,6 +470,12 @@ impl CodexBridge {
                             }
                             _ => {}
                         }
+                    }
+                    if ended == "interrupted" {
+                        let turn = json!({ "com.subagent/turn": { "stopReason": "cancelled" } });
+                        let update =
+                            json!({ "sessionUpdate": "session_info_update", "_meta": turn });
+                        out.update(thread, update);
                     }
                 }
                 self.setup(thread, &v, out);

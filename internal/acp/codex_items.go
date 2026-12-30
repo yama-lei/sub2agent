@@ -69,6 +69,19 @@ func (it *codexItem) endedBadly() bool {
 	return it.Status == "failed" || it.Status == "declined" || it.Status == "interrupted" || given(it.Error)
 }
 
+// cutShort is the end of an item that a resumed thread still calls running,
+// although its turn was interrupted or failed. It is nil for any other item.
+func (it *codexItem) cutShort(turn string) map[string]any {
+	if it.Status != "inProgress" || turn != "interrupted" && turn != "failed" {
+		return nil
+	}
+	u := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": it.ID, "status": "failed"}
+	if turn == "interrupted" {
+		u["_meta"] = map[string]any{aboutTool: map[string]any{"stopped": true}}
+	}
+	return u
+}
+
 // sessionUpdate is an update for the editor, and its session.
 type sessionUpdate struct {
 	session string

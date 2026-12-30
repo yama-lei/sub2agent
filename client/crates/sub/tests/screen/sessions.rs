@@ -245,3 +245,32 @@ fn farewell_never_prints_arbitrary_agent_arguments() {
         app.text()
     );
 }
+
+/// After reopening, the stopped edit was "failed" and nothing said why.
+#[test]
+fn an_interrupted_turn_still_says_so_after_resuming() {
+    let mut app = App::mock(Value::Null);
+    app.send("edit it");
+    app.question("Do you want to make this change?");
+    app.keys(ESC);
+    app.see("Interrupted.");
+    app.see("○ Edit demo.txt");
+    app.keys("/clear\r");
+    app.gone("Interrupted.");
+    app.send("hello");
+    app.see("You said: hello");
+    app.gone("Working");
+    app.keys("/resume\r");
+    app.see("Resume a conversation");
+    app.keys("edit");
+    app.see("1 of 2");
+    app.keys("\r");
+    app.see("● You said: edit it");
+    app.see("○ Edit demo.txt");
+    app.see("Interrupted.");
+    let text = app.text();
+    assert!(
+        !text.contains("failed") && !text.contains("[Request"),
+        "{text}"
+    );
+}

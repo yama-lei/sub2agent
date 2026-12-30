@@ -93,6 +93,8 @@ pub struct ToolCall {
     pub time: Time,
     /// The exit code, if the agent reported one apart from the output.
     pub exit_code: Option<i32>,
+    /// If it failed, then because the user stopped it: see `stopped()`.
+    pub stopped: bool,
     /// What the user answered to the question this call asked.
     pub asked: Option<Asked>,
 }
@@ -152,12 +154,19 @@ impl ToolCall {
             said: Vec::new(),
             time: Time::default(),
             exit_code: None,
+            stopped: false,
             asked: None,
         }
     }
 
     pub fn finished(&self) -> bool {
         tools::is_finished(self.status)
+    }
+
+    /// It did not finish because the user stopped it. The protocol has no
+    /// status for that, so agents call it failed.
+    pub fn stopped(&self) -> bool {
+        self.stopped && self.status == acp::ToolCallStatus::Failed
     }
 
     /// This call or one of its subagent's.

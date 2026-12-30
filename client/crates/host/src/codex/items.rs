@@ -211,6 +211,21 @@ fn ended_badly(item: &Value) -> bool {
         || item.get("error").is_some_and(|error| !error.is_null())
 }
 
+/// The end of an item that a resumed thread still calls running, although its
+/// turn was interrupted or failed.
+pub fn cut_short(item: &Value, turn: &str) -> Option<Value> {
+    if text(item, "/status") != "inProgress" || !matches!(turn, "interrupted" | "failed") {
+        return None;
+    }
+    let id = text(item, "/id");
+    let mut update =
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed" });
+    if turn == "interrupted" {
+        update["_meta"] = about(&[("stopped", true.into())]);
+    }
+    Some(update)
+}
+
 /// A tool-like thread item as an ACP tool call.
 fn tool_update(item: &Value, done: bool) -> Option<Value> {
     let id = text(item, "/id");

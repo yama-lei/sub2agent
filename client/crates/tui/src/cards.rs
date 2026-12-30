@@ -51,7 +51,7 @@ enum State {
     Failed,
     /// Some calls of a group failed.
     Mixed,
-    /// Neither: the user skipped it.
+    /// Neither: the user skipped or stopped it.
     Open,
 }
 
@@ -92,9 +92,10 @@ impl View<'_> {
         self.width.saturating_sub(2).max(1)
     }
 
-    /// Went well and is not unfolded: one row says enough.
+    /// Went well, or the user stopped it, and is not unfolded: one row says
+    /// enough.
     fn quiet(self, card: &Card) -> bool {
-        !self.expanded && card.state == State::Done
+        !self.expanded && matches!(card.state, State::Done | State::Open)
     }
 
     fn call(self, call: &ToolCall) -> Card {
@@ -163,9 +164,7 @@ impl View<'_> {
     fn card(self, call: &ToolCall, verb: &str, subject: &str) -> Card {
         let state = state(call);
         let mut facts = Vec::new();
-        if state == State::Failed {
-            facts.push(Span::styled("failed", theme::ERROR));
-        }
+        facts.extend(ending_of(state));
         facts.extend(self.took(&[call]));
         Card {
             state,
@@ -213,7 +212,8 @@ impl View<'_> {
         }
         let keep = match card.state {
             State::Failed => FAILED_ROWS,
-            State::Running => RUNNING_ROWS,
+            // Of what the user stopped, what was on the screen stays.
+            State::Running | State::Open => RUNNING_ROWS,
             _ => {
                 // Says that there is something to unfold.
                 let lines = run.output.trim().lines().count();
@@ -248,7 +248,7 @@ impl View<'_> {
             [one] if one.new.is_empty() && !fragments => "Delete",
             _ => "Edit",
         };
-        let failed = call.status == acp::ToolCallStatus::Failed;
+        let failed = state(call) == State::Failed;
         let mut card = match files.as_slice() {
             [] => self.card(call, &one_line(&call.title), ""),
             [(path, parts)] => {
@@ -362,12 +362,14 @@ impl View<'_> {
                 let (verb, now) = what(call);
                 subject.push_str(&format!(" · {verb} {now}"));
             }
+            let stopped = stopped(calls);
             let mut facts: Vec<_> = failures(failed).into_iter().collect();
+            facts.extend(stops(stopped));
             facts.extend(self.took(calls));
             Card {
                 state: match running {
                     Some(_) => State::Running,
-                    None => ended(failed, calls.len()),
+                    None => ended(failed, stopped, calls.len()),
                 },
                 verb: if running.is_some() {
                     "Exploring"
@@ -440,9 +442,7 @@ impl View<'_> {
 
     fn agent_facts(self, call: &ToolCall) -> Vec<Span<'static>> {
         let mut facts = Vec::new();
-        if state(call) == State::Failed {
-            facts.push(Span::styled("failed", theme::ERROR));
-        }
+        facts.extend(ending_of(state(call)));
         if !call.children.is_empty() {
             facts.push(Span::raw(count(call.children.len(), "tool", "tools")));
         }
@@ -539,7 +539,9 @@ impl View<'_> {
                 calls.len()
             )));
         }
+        let stopped = stopped(calls);
         facts.extend(failures(failed));
+        facts.extend(stops(stopped));
         facts.extend(self.took(calls));
         let inner = self.inner();
         let mut body = Vec::new();
@@ -571,7 +573,7 @@ impl View<'_> {
         }
         Card {
             state: match running {
-                0 => ended(failed, calls.len()),
+                0 => ended(failed, stopped, calls.len()),
                 _ => State::Running,
             },
             verb: count(calls.len(), "agent", "agents"),
@@ -823,14 +825,16 @@ impl Card {
 fn state(call: &ToolCall) -> State {
     match call.status {
         acp::ToolCallStatus::Completed => State::Done,
+        acp::ToolCallStatus::Failed if call.stopped() => State::Open,
         acp::ToolCallStatus::Failed => State::Failed,
         _ => State::Running,
     }
 }
 
-/// How a group ended of which this many calls failed.
-fn ended(failed: usize, calls: usize) -> State {
+/// How a group ended of which this many calls failed or were stopped.
+fn ended(failed: usize, stopped: usize, calls: usize) -> State {
     match failed {
+        0 if stopped > 0 => State::Open,
         0 => State::Done,
         _ if failed == calls => State::Failed,
         _ => State::Mixed,
@@ -940,6 +944,23 @@ fn tool_name(title: &str) -> String {
 
 fn failures(failed: usize) -> Option<Span<'static>> {
     (failed > 0).then(|| Span::styled(format!("{failed} failed"), theme::ERROR))
+}
+
+fn stopped(calls: &[&ToolCall]) -> usize {
+    calls.iter().filter(|call| call.stopped()).count()
+}
+
+fn stops(stopped: usize) -> Option<Span<'static>> {
+    (stopped > 0).then(|| Span::styled(format!("{stopped} stopped"), theme::DIM))
+}
+
+/// What a call says of its end unless it went well.
+fn ending_of(state: State) -> Option<Span<'static>> {
+    match state {
+        State::Failed => Some(Span::styled("failed", theme::ERROR)),
+        State::Open => Some(Span::styled("stopped", theme::DIM)),
+        _ => None,
+    }
 }
 
 fn count(count: usize, one: &str, many: &str) -> String {

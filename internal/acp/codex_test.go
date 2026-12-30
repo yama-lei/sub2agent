@@ -460,3 +460,35 @@ func TestCodexQuestionsKeepTheirAnswersAndDescriptions(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A command that the user had stopped came back as done. The Rust bridge
+// plays the same file in client/crates/host/src/codex_tests.rs.
+func TestResumedCodexThreadTellsWhatWasStopped(t *testing.T) {
+	raw, err := os.ReadFile("testdata/codex_replay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name  string
+		Turns json.RawMessage
+		ACP   []any
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases) == 0 {
+		t.Fatal(err, len(cases))
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			r := newCodexRig()
+			r.b.replay("th1", json.RawMessage(`{"thread":{"id":"th1","turns":`+string(c.Turns)+`}}`))
+			var got []any
+			for _, m := range r.toClient {
+				var p struct{ Update any }
+				_ = json.Unmarshal(m.Params, &p)
+				got = append(got, p.Update)
+			}
+			if !reflect.DeepEqual(got, c.ACP) {
+				t.Errorf("\n got %v\nwant %v", got, c.ACP)
+			}
+		})
+	}
+}

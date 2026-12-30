@@ -84,6 +84,13 @@ struct Echo {
     seen: usize,
 }
 
+/// Why a turn ended early.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    User,
+    Fault,
+}
+
 impl Session {
     pub fn new(session_id: acp::SessionId) -> Self {
         Self {
@@ -356,7 +363,7 @@ impl Session {
 
     pub fn prompt_failed(&mut self, message: &str) {
         if self.awaits_prompt_id() {
-            self.end_turn(true);
+            self.end_turn(Some(Cause::Fault));
             self.notice(
                 NoticeLevel::Error,
                 format!("The message could not be sent: {message}"),
@@ -476,6 +483,11 @@ impl Session {
                 }
                 let running = status.running();
                 let ended = status.last_outcome.as_deref() == Some("end_turn");
+                let cause = match status.last_outcome.as_deref() {
+                    Some("end_turn") => None,
+                    Some("cancelled") => Some(Cause::User),
+                    _ => Some(Cause::Fault),
+                };
                 let previous = self.host.replace(status);
                 // Our own requests always get PromptFinished. In particular
                 // an idle snapshot must not end a freshly submitted prompt.
@@ -486,7 +498,7 @@ impl Session {
                         && previous.is_some_and(|s| s.running())
                         && self.turn_active()
                     {
-                        self.end_turn(!ended);
+                        self.end_turn(cause);
                         if ended {
                             return self.resume_queue();
                         }
@@ -537,7 +549,7 @@ impl Session {
                 }
             }
             AgentEvent::Exited { reason, stderr } => {
-                self.end_turn(true);
+                self.end_turn(Some(Cause::Fault));
                 self.phase = Phase::Exited;
                 self.loading = None;
                 self.interactions.clear();
@@ -589,7 +601,7 @@ impl Session {
         let cancelling = self.phase == Phase::Cancelling;
         let notice = match &result {
             Ok(acp::StopReason::EndTurn) => None,
-            Ok(acp::StopReason::Cancelled) => Some((NoticeLevel::Info, "Interrupted.".into())),
+            Ok(acp::StopReason::Cancelled) => Some((NoticeLevel::Info, INTERRUPTED.into())),
             Ok(acp::StopReason::MaxTokens) => Some((
                 NoticeLevel::Warning,
                 "The agent stopped: the token limit was reached.".into(),
@@ -607,11 +619,16 @@ impl Session {
                 "The agent stopped for an unknown reason.".into(),
             )),
             Err(err) if cancelling && err.code == AcpError::REQUEST_CANCELLED => {
-                Some((NoticeLevel::Info, "Interrupted.".into()))
+                Some((NoticeLevel::Info, INTERRUPTED.into()))
             }
             Err(err) => Some((NoticeLevel::Error, error_text(err))),
         };
-        self.end_turn(cancelling || matches!(result, Err(_) | Ok(acp::StopReason::Cancelled)));
+        self.end_turn(match &result {
+            _ if cancelling => Some(Cause::User),
+            Ok(acp::StopReason::Cancelled) => Some(Cause::User),
+            Ok(_) => None,
+            Err(_) => Some(Cause::Fault),
+        });
         if let Some((level, text)) = notice {
             self.notice(level, text);
         }
@@ -640,24 +657,11 @@ impl Session {
         }
     }
 
-    /// Back to idle. An `aborted` turn also stops what it left running.
-    fn end_turn(&mut self, aborted: bool) {
+    /// Back to idle. A turn that was cut short also ends what it left running.
+    fn end_turn(&mut self, cut: Option<Cause>) {
         self.close_stream();
-        if aborted {
-            for block in &mut self.blocks[self.turn_start..] {
-                if let BlockKind::Tool(tool) = &mut block.kind {
-                    let mut stop = |tool: &mut ToolCall| {
-                        if !tool.finished() {
-                            // The protocol has no status for "cancelled".
-                            tool.status = acp::ToolCallStatus::Failed;
-                            tool.time.pass(true, self.now);
-                            block.rev += 1;
-                        }
-                    };
-                    stop(tool);
-                    tool.children.iter_mut().for_each(stop);
-                }
-            }
+        if let Some(cause) = cut {
+            self.end_calls(cause);
             for (index, running) in self.compactions.values_mut() {
                 if std::mem::take(running) {
                     set_notice(
@@ -671,6 +675,31 @@ impl Session {
         self.phase = Phase::Idle;
         self.prompt = None;
         self.echo = None;
+    }
+
+    /// Ends the calls that the turn left running.
+    fn end_calls(&mut self, cause: Cause) {
+        for block in &mut self.blocks[self.turn_start..] {
+            if let BlockKind::Tool(tool) = &mut block.kind {
+                let mut end = |tool: &mut ToolCall| {
+                    if !tool.finished() {
+                        tool.status = acp::ToolCallStatus::Failed;
+                        tool.stopped = cause == Cause::User;
+                        tool.time.pass(true, self.now);
+                        block.rev += 1;
+                    }
+                };
+                end(tool);
+                tool.children.iter_mut().for_each(end);
+            }
+        }
+    }
+
+    /// The replayed history says that the user interrupted this turn.
+    fn replayed_interruption(&mut self) {
+        self.close_stream();
+        self.end_calls(Cause::User);
+        self.notice(NoticeLevel::Info, INTERRUPTED);
     }
 
     fn load_finished(&mut self, result: Result<acp::LoadSessionResponse, AcpError>) -> Vec<Effect> {
@@ -757,6 +786,12 @@ impl Session {
             acp::SessionUpdate::SessionInfoUpdate(update) => {
                 patch(&mut self.title, update.title);
                 patch(&mut self.updated_at, update.updated_at);
+                let turn = update.meta.as_ref();
+                let turn = turn.and_then(|meta| meta.get("com.subagent/turn"));
+                let reason = turn.and_then(|turn| turn.get("stopReason")?.as_str());
+                if self.loading.is_some() && reason == Some("cancelled") {
+                    self.replayed_interruption();
+                }
             }
             acp::SessionUpdate::UsageUpdate(mut update) => {
                 // Not mentioning the cost does not make it unknown again.
@@ -807,6 +842,9 @@ impl Session {
             return;
         }
         let mut text = block_text(chunk.content);
+        if self.loading.is_some() && CLAUDE_INTERRUPTED.contains(&text.trim()) {
+            return self.replayed_interruption();
+        }
         if let Some(echo) = &mut self.echo {
             let rest = &echo.text[echo.seen..];
             if rest.starts_with(&text) {
@@ -991,8 +1029,12 @@ impl Session {
             },
             None => tool,
         };
-        let known = tool.time;
+        let (known, over) = (tool.time, tool.finished());
         let mut changed = change(tool);
+        // Agents report what they stopped for the user as failed.
+        if self.phase == Phase::Cancelling && !over && tool.finished() {
+            tool.stopped = true;
+        }
         // A replay arrives at once, whatever the calls once took.
         if self.loading.is_none() {
             tool.time.pass(tool.finished(), self.now);
@@ -1131,6 +1173,12 @@ impl Session {
     }
 }
 
+const INTERRUPTED: &str = "Interrupted.";
+/// How Claude Code writes down an interruption, as a message of the user.
+const CLAUDE_INTERRUPTED: [&str; 2] = [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+];
 const COMPACTION_CANCELLED: &str = "Compaction was cancelled.";
 
 fn interaction_id(interaction: &Interaction) -> PendingRequestId {
