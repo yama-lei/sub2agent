@@ -12,8 +12,8 @@ mod write;
 
 pub use error::ConfigError;
 pub use file::{
-    CUSTOM_STATE_DIR, client_state_dir, default_client_path, load_client, load_client_with,
-    read_client_file, update_client, write_client,
+    CUSTOM_STATE_DIR, MACHINE_ID_FILE, client_state_dir, default_client_path, load_client,
+    load_client_with, machine_id, read_client_file, update_client, write_client,
 };
 
 use std::collections::{BTreeMap, BTreeSet};

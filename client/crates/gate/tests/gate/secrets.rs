@@ -287,3 +287,58 @@ fn shell_tools_never_inherit_sub2agent_credentials() {
     let output = run(&rt, "Bash", json!({"command":script})).unwrap();
     assert_eq!(output, "cleared");
 }
+
+/// `sub mcp serve` promises agents only the served folder, but the gate held
+/// only writing to it: every other file of the user could be read.
+#[test]
+fn a_confined_runtime_reads_only_the_workspace() {
+    let home = Home::new(&[
+        ("proj/src/in.txt", "INSIDE"),
+        ("notes/out.txt", "OUTSIDE-SECRET"),
+        ("project-two/out.txt", "OUTSIDE-SECRET"),
+    ]);
+    home.link("proj/file-link", "../notes/out.txt");
+    home.link("proj/dir-link", "../notes");
+    let outside = home.path.join("notes/out.txt");
+    // Without it the agent reads what the user can, as before.
+    assert!(read(&home.runtime(Shell::Deny), &outside).is_ok());
+
+    let rt = home.runtime(Shell::Deny).confined();
+    assert!(read(&rt, "src/in.txt").unwrap().contains("INSIDE"));
+    // Plain text, not a regular expression: without ripgrep the search is
+    // literal, and both searches must be held to the folder.
+    let found = run(&rt, "Grep", json!({"pattern": "SIDE"})).unwrap();
+    assert!(
+        found.contains("INSIDE") && !found.contains("SECRET"),
+        "{found}"
+    );
+    assert!(
+        run(&rt, "Glob", json!({"pattern": "**/*.txt"}))
+            .unwrap()
+            .contains("in.txt")
+    );
+    for path in [
+        outside.to_str().unwrap(),
+        "~/notes/out.txt",
+        "../notes/out.txt",
+        "../project-two/out.txt",
+        "file-link",
+        "dir-link/out.txt",
+        "/proc/self/cwd/../notes/out.txt",
+        "/etc/hostname",
+    ] {
+        let got = read(&rt, path);
+        assert!(got.is_err(), "{path}: {got:?}");
+    }
+    for path in ["~", "..", "/", "dir-link", "../notes"] {
+        for (tool, pattern) in [("Grep", "OUTSIDE"), ("Glob", "**/*.txt")] {
+            let (Ok(out) | Err(out)) = run(&rt, tool, json!({"pattern": pattern, "path": path}));
+            assert!(
+                !out.contains("SECRET") && !out.contains("out.txt"),
+                "{tool} {path}: {out}"
+            );
+        }
+    }
+    let (Ok(out) | Err(out)) = run(&rt, "Glob", json!({"pattern": "../notes/*"}));
+    assert!(!out.contains("out.txt"), "{out}");
+}

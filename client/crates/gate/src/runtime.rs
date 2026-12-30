@@ -153,6 +153,13 @@ impl Runtime {
         })
     }
 
+    /// Holds reading and searching to the workspace too. Without this the
+    /// agent may read what the user can, except what is denied.
+    pub fn confined(mut self) -> Runtime {
+        self.gate.confine();
+        self
+    }
+
     pub fn gate(&self) -> &Gate {
         &self.gate
     }

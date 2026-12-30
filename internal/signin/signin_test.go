@@ -325,7 +325,7 @@ func TestCodexRenewalOnlyWhenDue(t *testing.T) {
 	}
 }
 
-func TestAntigravityGoogleOAuthRequiresClientSecret(t *testing.T) {
+func TestAgyRenewalSkippedWithoutClientSecret(t *testing.T) {
 	const envName = "SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET"
 	t.Setenv(envName, "")
 	store := openStore(t)
@@ -335,18 +335,155 @@ func TestAntigravityGoogleOAuthRequiresClientSecret(t *testing.T) {
 	}))
 	defer srv.Close()
 	m := testManager(t, store, Endpoints{GoogleToken: srv.URL})
-	if _, err := m.Start("agy", MethodGoogle, Options{}); err == nil || !strings.Contains(err.Error(), envName) {
-		t.Errorf("Google sign-in error = %v, want a configuration error for %s", err, envName)
-	}
 	stored := controlplane.StoredSignIn{Agent: "agy", Credentials: map[string][]byte{
-		AgyTokenFile: []byte(`{"token":{"refresh_token":"test-refresh"}}`),
+		AgyTokenFile: []byte(`{"token":{"refresh_token":"test-refresh","expiry":"2000-01-01T00:00:00Z"}}`),
 	}}
-	if _, err := m.Renewer(true)(context.Background(), stored); err == nil || !strings.Contains(err.Error(), envName) {
-		t.Errorf("Google refresh error = %v, want a configuration error for %s", err, envName)
+	creds, err := m.Renewer(true)(context.Background(), stored)
+	if err != nil || creds != nil {
+		t.Fatalf("Google refresh without secret = %v, %v; want nil, nil", creds, err)
 	}
 }
 
-// fakeGoogle is Google's token and userinfo endpoints.
+// fakeAgy is `agy acp --login` as far as the portal sees it: it prints a
+// Google OAuth URL, reads an authorization code or full callback URL on
+// stdin, and saves .gemini/antigravity-cli/antigravity-oauth-token in $HOME.
+const fakeAgy = `#!/bin/sh
+[ "$1 $2" = "acp --login" ] || { echo "bad args: $*"; exit 2; }
+[ -n "$HTTPS_PROXY" ] || { echo "no proxy"; exit 2; }
+[ -z "$DBUS_SESSION_BUS_ADDRESS" ] || { echo "leaked dbus"; exit 2; }
+cat <<'OUT'
+Open this link in a browser to log in with Google:
+
+  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=openid&state=st
+
+Then paste the authorization code, or the full URL of the page you land on, and press Enter:
+OUT
+read answer
+case "$answer" in
+  g-code|"https://antigravity.google/oauth-callback?state=st&code=g-code")
+    mkdir -p "$HOME/.gemini/antigravity-cli"
+    printf '{"token":{"access_token":"ya29.a","refresh_token":"1//g-refresh","expiry":"2099-01-01T00:00:00Z","expires_in":3599,"token_type":"Bearer"},"auth_method":"consumer","id_token_email":"Agy.User@example.com"}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+    ;;
+  *)
+    echo "login failed: invalid authorization code"
+    exit 1
+    ;;
+esac
+`
+
+func TestAgyCLISignInWorksWithoutClientSecret(t *testing.T) {
+	t.Setenv(antigravityClientSecretEnv, "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/should-not-leak")
+	dir := t.TempDir()
+	agy := filepath.Join(dir, "agy")
+	browser := filepath.Join(dir, "browser")
+	if err := os.WriteFile(agy, []byte(fakeAgy), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(browser, []byte("#!/bin/sh\nprintf %s \"$1\" > \"$"+OpenedURLEnv+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t)
+	m := testManager(t, store, DefaultEndpoints)
+	m.AgyBin, m.Browser, m.ScratchDir = agy, browser, filepath.Join(dir, "scratch")
+
+	// Rejected input keeps the error surfaced and cleans up scratch.
+	st, err := m.Start("agy", "", Options{Name: "team agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(st.URL, "https://accounts.google.com/o/oauth2/auth?") || st.Paste != "code-or-address" {
+		t.Fatalf("started = %+v", st)
+	}
+	if _, err := m.Submit(st.ID, "bad\nline"); err == nil {
+		t.Fatal("multiline input was accepted")
+	}
+	if st, err = m.Submit(st.ID, "wrong-code"); err == nil || st.State != "failed" || !strings.Contains(st.Error, "invalid authorization code") {
+		t.Fatalf("bad code = %+v, %v", st, err)
+	}
+
+	// Both a bare code and a full callback URL succeed.
+	for _, answer := range []string{"g-code", "https://antigravity.google/oauth-callback?state=st&code=g-code"} {
+		st, err := m.Start("agy", MethodGoogle, Options{Name: "team agy"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err = m.Submit(st.ID, answer)
+		if err != nil || st.State != "done" || st.Email != "Agy.User@example.com" {
+			t.Fatalf("submit %q = %+v, %v", answer, st, err)
+		}
+		a := accountByID(t, store, st.Account)
+		if a.Name != "team agy" || a.Agent != "agy" || a.Method != MethodGoogle {
+			t.Fatalf("account = %+v", a)
+		}
+		s, _ := store.SignInOf(context.Background(), st.Account)
+		var tok agyStored
+		if err := json.Unmarshal(s.Credentials[AgyTokenFile], &tok); err != nil || tok.Token["refresh_token"] != "1//g-refresh" ||
+			tok.Email != "Agy.User@example.com" || tok.Token["expiry"] == nil {
+			t.Fatalf("token file = %s (%v)", s.Credentials[AgyTokenFile], err)
+		}
+	}
+
+	// All scratch HOME dirs are deleted after exit.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		left, _ := os.ReadDir(m.ScratchDir)
+		if len(left) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("scratch left behind: %v", left)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestAgyCLISignInPrefersBrowserOpenedURL(t *testing.T) {
+	t.Setenv(antigravityClientSecretEnv, "")
+	dir := t.TempDir()
+	agy := filepath.Join(dir, "agy")
+	browser := filepath.Join(dir, "browser")
+	script := `#!/bin/sh
+echo "https://accounts.google.com/o/oauth2/auth?short=1"
+sleep 0.1
+"$BROWSER" "https://accounts.google.com/o/oauth2/auth?full=1&state=st"
+read answer
+[ "$answer" = "g-code" ] || exit 1
+mkdir -p "$HOME/.gemini/antigravity-cli"
+printf '{"token":{"access_token":"ya29.a","refresh_token":"1//r"},"id_token_email":"b@example.com"}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+`
+	if err := os.WriteFile(agy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(browser, []byte("#!/bin/sh\nprintf %s \"$1\" > \"$"+OpenedURLEnv+"\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t)
+	m := testManager(t, store, DefaultEndpoints)
+	m.AgyBin, m.Browser, m.ScratchDir = agy, browser, filepath.Join(dir, "scratch")
+	st, err := m.Start("agy", MethodGoogle, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.URL != "https://accounts.google.com/o/oauth2/auth?full=1&state=st" {
+		t.Fatalf("URL = %s, want browser-opened full link", st.URL)
+	}
+	if st, err := m.Submit(st.ID, "g-code"); err != nil || st.State != "done" || st.Email != "b@example.com" {
+		t.Fatalf("submit = %+v, %v", st, err)
+	}
+}
+
+func TestAgyCLISignInMissingBinary(t *testing.T) {
+	t.Setenv(antigravityClientSecretEnv, "")
+	m := testManager(t, openStore(t), DefaultEndpoints)
+	m.AgyBin = filepath.Join(t.TempDir(), "does-not-exist")
+	if _, err := m.Start("agy", MethodGoogle, Options{}); err == nil || !strings.Contains(err.Error(), "agy") {
+		t.Fatalf("missing agy err = %v", err)
+	}
+}
+
+// fakeGoogle is Google's token and userinfo endpoints for testing optional
+// server-side renewal when SUB2AGENTD_ANTIGRAVITY_CLIENT_SECRET is set.
 func fakeGoogle(t *testing.T, refuseRefresh bool) Endpoints {
 	const testSecret = "antigravity-test"
 	t.Setenv(antigravityClientSecretEnv, testSecret)
@@ -357,14 +494,7 @@ func fakeGoogle(t *testing.T, refuseRefresh bool) Endpoints {
 			http.Error(w, `{"error":"invalid_client"}`, http.StatusUnauthorized)
 			return
 		}
-		switch r.PostForm.Get("grant_type") {
-		case "authorization_code":
-			if r.PostForm.Get("code") != "g-code" || r.PostForm.Get("code_verifier") == "" {
-				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
-				return
-			}
-			fmt.Fprint(w, `{"access_token":"ya29.a","refresh_token":"1//g-refresh","expires_in":3599,"token_type":"Bearer"}`)
-		case "refresh_token":
+		if r.PostForm.Get("grant_type") == "refresh_token" {
 			if refuseRefresh {
 				w.WriteHeader(http.StatusBadRequest)
 				fmt.Fprint(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`)
@@ -373,51 +503,27 @@ func fakeGoogle(t *testing.T, refuseRefresh bool) Endpoints {
 			fmt.Fprint(w, `{"access_token":"ya29.b","expires_in":3599,"token_type":"Bearer"}`)
 		}
 	})
-	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer ya29.a" {
-			http.Error(w, "no", http.StatusUnauthorized)
-			return
-		}
-		fmt.Fprint(w, `{"email":"Agy.User@example.com"}`)
-	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return Endpoints{GoogleAuthorize: "https://accounts.example/auth", GoogleToken: srv.URL + "/token", GoogleUserInfo: srv.URL + "/userinfo"}
 }
 
-func TestGoogleSignInStoresAgyTokenFile(t *testing.T) {
+func TestAgyRenewalWithClientSecret(t *testing.T) {
 	store := openStore(t)
 	m := testManager(t, store, fakeGoogle(t, false))
-	st, err := m.Start("agy", "", Options{Name: "team agy"})
+	in, err := importAgy([]byte(`{"token":{"access_token":"ya29.a","refresh_token":"1//g-refresh","expiry":"2000-01-01T00:00:00Z"},"id_token_email":"Agy.User@example.com"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, _ := url.Parse(st.URL)
-	q := u.Query()
-	redirect, err := url.Parse(q.Get("redirect_uri"))
-	if err != nil || redirect.Hostname() != "localhost" || redirect.Path != "/oauth-callback" ||
-		q.Get("access_type") != "offline" || q.Get("code_challenge_method") != "S256" || !strings.Contains(q.Get("scope"), "cclog") {
-		t.Fatalf("authorize URL = %s", st.URL)
+	in.Agent, in.Method = "agy", MethodGoogle
+	id, _, err := store.SaveSignIn(context.Background(), controlplane.SaveSignInParams{SignedIn: in})
+	if err != nil {
+		t.Fatal(err)
 	}
-	st, err = m.Submit(st.ID, q.Get("redirect_uri")+"?state="+q.Get("state")+"&code=g-code&scope=x")
-	if err != nil || st.State != "done" || st.Email != "Agy.User@example.com" {
-		t.Fatalf("submit = %+v, %v", st, err)
-	}
-	a := accountByID(t, store, st.Account)
-	if a.Name != "team agy" || a.Agent != "agy" || a.Method != MethodGoogle {
-		t.Fatalf("account = %+v", a)
-	}
-	s, _ := store.SignInOf(context.Background(), st.Account)
-	var tok agyStored
-	if err := json.Unmarshal(s.Credentials[AgyTokenFile], &tok); err != nil || tok.Token["refresh_token"] != "1//g-refresh" ||
-		tok.Email != "Agy.User@example.com" || tok.Token["expiry"] == nil {
-		t.Fatalf("token file = %s (%v)", s.Credentials[AgyTokenFile], err)
-	}
-	// due: renewed before a session, the refresh token kept
-	if due, _ := agyRenewDue(s.Credentials[AgyTokenFile], time.Now().Add(time.Hour)); !due {
+	if due, _ := agyRenewDue(in.Credentials[AgyTokenFile], time.Now()); !due {
 		t.Fatal("an expiring agy token isn't due")
 	}
-	creds, err := store.RenewSignIn(context.Background(), st.Account, m.Renewer(true))
+	creds, err := store.RenewSignIn(context.Background(), id, m.Renewer(true))
 	if err != nil || !strings.Contains(string(creds[AgyTokenFile]), "ya29.b") || !strings.Contains(string(creds[AgyTokenFile]), "1//g-refresh") {
 		t.Fatalf("renewed = %s, %v", creds[AgyTokenFile], err)
 	}

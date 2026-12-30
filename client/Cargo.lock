@@ -3181,6 +3181,7 @@ dependencies = [
  "crossterm",
  "portable-pty",
  "rcgen",
+ "rustix",
  "rustls",
  "serde_json",
  "sub-host",

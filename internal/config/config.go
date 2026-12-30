@@ -158,8 +158,16 @@ type ServerConfig struct {
 	QuotaAfterUse string `toml:"quota_after_use"`
 	// Workspace configures cloud workspaces in the portal.
 	Workspace WorkspaceConfig `toml:"workspace"`
+	// MCP configures the public endpoint for external agents.
+	MCP MCPConfig `toml:"mcp"`
 	// GitHub configures the portal's GitHub integration.
 	GitHub GitHubConfig `toml:"github"`
+}
+
+// MCPConfig configures <public_url>/mcp, where external agents use what a
+// user allowed them: agent sessions and machines.
+type MCPConfig struct {
+	Enabled bool `toml:"enabled"`
 }
 
 // WorkspaceConfig configures cloud workspaces: server-side checkouts the

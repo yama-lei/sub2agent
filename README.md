@@ -104,6 +104,7 @@ Read it online in [English](https://yama-lei.github.io/sub2agent/en/) or [中文
 | [Quick start](docs/en/guide/quickstart.md) | [快速开始](docs/guide/quickstart.md) |
 | [Self-hosting](docs/en/guide/self-host.md) | [自建服务](docs/guide/self-host.md) |
 | [Cloud workspaces](docs/en/guide/cloud-workspaces.md) (agents on a GitHub repository, in the browser) | [云端工作区](docs/guide/cloud-workspaces.md) |
+| [External agents over MCP](docs/en/guide/external-agents.md) (let Claude, ChatGPT or Cursor use your sessions and machines) | [连接外部 Agent](docs/guide/external-agents.md) |
 | [CLI commands](docs/en/reference/cli.md) | [CLI 命令](docs/reference/cli.md) |
 | [Configuration](docs/en/reference/configuration.md) | [配置文件](docs/reference/configuration.md) |
 

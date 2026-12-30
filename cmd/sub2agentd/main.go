@@ -22,6 +22,7 @@ import (
 	"github.com/yama-lei/sub2agent/internal/controlplane"
 	"github.com/yama-lei/sub2agent/internal/crypto"
 	"github.com/yama-lei/sub2agent/internal/install"
+	"github.com/yama-lei/sub2agent/internal/mcphub"
 	"github.com/yama-lei/sub2agent/internal/password"
 	"github.com/yama-lei/sub2agent/internal/sandbox"
 	"github.com/yama-lei/sub2agent/internal/server"
@@ -166,6 +167,9 @@ func runServe(args []string) {
 	if b := cfg.Binaries["claude"]; b != "" {
 		m.ClaudeBin = b
 	}
+	if b := cfg.Binaries["agy"]; b != "" {
+		m.AgyBin = b
+	}
 	if exe, err := os.Executable(); err == nil {
 		m.Browser = exe
 	}
@@ -183,6 +187,24 @@ func runServe(args []string) {
 	if cfg.PublicURL != "" {
 		if publicURL, err = install.CheckPublicURL(cfg.PublicURL); err != nil {
 			log.Fatalf("%v", err)
+		}
+	}
+	// Machines connect to the gateway, external agents to the portal.
+	var hub *mcphub.Hub
+	mcpOff := "The MCP endpoint is off. Set [mcp] enabled = true and public_url in the server's config.toml."
+	if cfg.MCP.Enabled {
+		// Fail closed, but keep serving everything else.
+		if cfg.Admin.Listen == "" {
+			err = errors.New("it needs the portal ([admin] listen)")
+		} else {
+			hub, err = mcphub.New(mcphub.Options{PublicURL: publicURL, Store: cp, Version: version,
+				Proxy: server.HostProxyURL(), ClientAddr: admin.ClientAddr, Keepalive: cfg.KeepaliveInterval()})
+		}
+		if err != nil {
+			log.Printf("sub2agentd: WARNING: the MCP endpoint is off: %v", err)
+			mcpOff = "The MCP endpoint could not start; see the server log."
+		} else {
+			gw.Machines = hub.ServeMachine
 		}
 	}
 	var downloads *install.Server
@@ -227,6 +249,14 @@ func runServe(args []string) {
 				log.Printf("sub2agentd: cloud workspaces at /workspace")
 			}
 		}
+		portal.MCPOff = mcpOff
+		if hub != nil {
+			if workspaces != nil {
+				hub.Sessions = workspaces
+			}
+			portal.MCP = hub
+			log.Printf("sub2agentd: MCP endpoint at %s/mcp", publicURL)
+		}
 		adminSrv = &http.Server{
 			Addr:              cfg.Admin.Listen,
 			Handler:           portal.Handler(),
@@ -248,6 +278,9 @@ func runServe(args []string) {
 		stopBg()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if hub != nil {
+			hub.Close()
+		}
 		if adminSrv != nil {
 			_ = adminSrv.Shutdown(ctx)
 		}

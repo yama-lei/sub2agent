@@ -35,6 +35,10 @@ const (
 	FrameMCPResult    FrameType = "mcp_result"
 	FrameMCPCancel    FrameType = "mcp_cancel"
 
+	// Machine link of "sub mcp serve" (GET /v1/machine, dev-docs/spec.md §13.20)
+	FrameMachineHello FrameType = "machine_hello"
+	FrameMachineReady FrameType = "machine_ready"
+
 	// Transcript mirroring & local-first resume channel
 	FrameTranscriptSync   FrameType = "transcript_sync"
 	FrameTranscriptUpload FrameType = "transcript_upload"
@@ -221,6 +225,27 @@ type MCPCallPayload struct {
 	CallID    string          `json:"call_id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+	// From names the external agent, on a machine link only.
+	From string `json:"from,omitempty"`
+}
+
+// MachinePath is where "sub mcp serve" connects.
+const MachinePath = "/v1/machine"
+
+// MachineHelloPayload offers one folder of a user's machine to the agents
+// they connected. Level is "read", "write" or "shell".
+type MachineHelloPayload struct {
+	MachineID string `json:"machine_id"`
+	Name      string `json:"name"`
+	OS        string `json:"os"`
+	Folder    string `json:"folder"`
+	Level     string `json:"level"`
+	Version   string `json:"version"`
+}
+
+// MachineReadyPayload answers machine_hello.
+type MachineReadyPayload struct {
+	ID string `json:"id"`
 }
 
 // MCPResultPayload returns the local tool execution result to the server shim.

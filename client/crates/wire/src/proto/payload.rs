@@ -68,4 +68,6 @@ payloads! {
     ClipResp(ClipRespPayload),
     FileStage(FileStagePayload),
     FileStaged(FileStagedPayload),
+    MachineHello(MachineHelloPayload),
+    MachineReady(MachineReadyPayload),
 }

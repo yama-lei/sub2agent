@@ -108,7 +108,7 @@ home = "/home/dev"
 | `listen` | Listen address of the gateway. |
 | `data_dir` | Data folder. Defaults to `~/.local/share/sub2agent`. |
 | `client_dir` | Folder with the binaries from `make clients`. Empty turns downloads off. |
-| `public_url` | The external HTTP(S) origin the portal uses in install and connection commands. |
+| `public_url` | The external HTTP(S) origin, used in the portal's install and connection commands and for the MCP endpoint. |
 | `[database].dsn` | Path of the SQLite file. Check it when you change the data folder. |
 | `[security].master_key_file` | Path of the master encryption key. You can also provide the key with `SUB2AGENTD_MASTER_KEY`. |
 | `[admin].listen` | Listen address of the portal. Empty turns the portal off. |
@@ -117,4 +117,5 @@ home = "/home/dev"
 | `[binaries]` | Executable name or path of each agent CLI. |
 | `[acp_binaries]` | Executables for agents that need an external ACP adapter. |
 | `[workspace]` | [Cloud workspaces](/en/guide/cloud-workspaces) in the browser: `enabled`, `client_bin`, `max_running` (default 4), `idle_timeout` (default `10m`), `trusted_hosts`. |
+| `[mcp]` | `enabled = true` turns on the [MCP endpoint for external agents](/en/guide/external-agents). Off by default. Needs an HTTPS `public_url` and the portal. |
 | `[github]` | GitHub integration: `client_id` (device flow), `webhook_secret`, `api_url`, `web_url`. |

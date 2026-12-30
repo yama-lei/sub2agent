@@ -6,7 +6,8 @@
 //
 //   - codex: ChatGPT's device code (as `codex login --device-auth`), or
 //     the browser sign-in under Codex's own OAuth client;
-//   - agy: Google's sign-in under Antigravity's OAuth client;
+//   - agy: Antigravity's own `agy acp --login`, run by the server in a
+//     scratch HOME;
 //   - claude: Claude Code's own `claude auth login`, run by the server in
 //     a scratch config dir, or a `claude setup-token` token;
 //   - codex and claude can also sign in with a vendor API key, at the
@@ -115,8 +116,9 @@ type Manager struct {
 	DefaultProxy string // used when an account has no proxy of its own
 	AllowPrivate bool   // tests: let sign-in requests reach loopback
 	ClaudeBin    string // the claude CLI
-	Browser      string // what `claude auth login` is given as BROWSER (sub2agentd itself)
-	ScratchDir   string // where the claude CLI's scratch config dirs go
+	AgyBin       string // the agy CLI
+	Browser      string // what CLI sign-ins are given as BROWSER (sub2agentd itself)
+	ScratchDir   string // where CLI sign-ins' scratch homes go
 	Timeout      time.Duration
 
 	mu    sync.Mutex
@@ -125,7 +127,7 @@ type Manager struct {
 
 // New makes a Manager.
 func New(save Saver) *Manager {
-	return &Manager{Save: save, Endpoints: DefaultEndpoints, Timeout: 15 * time.Minute, ClaudeBin: "claude",
+	return &Manager{Save: save, Endpoints: DefaultEndpoints, Timeout: 15 * time.Minute, ClaudeBin: "claude", AgyBin: "agy",
 		flows: map[string]*flow{}}
 }
 

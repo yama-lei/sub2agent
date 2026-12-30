@@ -92,6 +92,10 @@ type Server struct {
 	// /workspace; WorkspacesOff says why it is nil.
 	Workspaces    Workspaces
 	WorkspacesOff string
+	// MCP, when set, serves the public MCP endpoint and its OAuth beside
+	// the portal; MCPOff says why it is nil.
+	MCP    MCP
+	MCPOff string
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -163,6 +167,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("PATCH "+prefix+"/users/{id}", s.adminOnly(s.patchUser))
 		mux.HandleFunc("POST "+prefix+"/users/{id}/password", s.adminOnly(s.resetPassword))
 		s.workspaceRoutes(mux, prefix)
+		s.mcpRoutes(mux, prefix)
 	}
 	s.workspacePage(mux)
 	if s.Downloads != nil {
@@ -170,7 +175,7 @@ func (s *Server) Handler() http.Handler {
 			mux.Handle(p, s.Downloads)
 		}
 	}
-	return secureHeaders(sameSite(mux))
+	return s.withMCP(mux, secureHeaders(sameSite(mux)))
 }
 
 func secureHeaders(h http.Handler) http.Handler {
@@ -229,6 +234,9 @@ func fromLocalProxy(r *http.Request) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
 }
+
+// ClientAddr is who is asking, seen through a reverse proxy on this host.
+func ClientAddr(r *http.Request) string { return clientAddr(r) }
 
 // clientAddr is who is asking, for counting failed logins.
 func clientAddr(r *http.Request) string {

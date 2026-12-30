@@ -1,5 +1,6 @@
 //! Runs the agent's tool calls, all of them through the gate.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -10,6 +11,33 @@ use sub_wire::proto::McpCallPayload;
 use crate::Error;
 use crate::session::Options;
 
+/// What the config denies, and our own files.
+fn denied(config: &ClientConfig, config_path: Option<&Path>) -> Result<Vec<String>, Error> {
+    // Configs under XDG_CONFIG_HOME and explicit --config paths can
+    // lie outside the default protected location, even in a project.
+    // Deny only our own files, never the project containing them.
+    let mut deny_paths = config.policy.deny_paths.clone();
+    if let Some(path) = config_path {
+        let path = std::path::absolute(path).map_err(|e| Error::Setup(e.to_string()))?;
+        for private in [
+            path.with_file_name("config.toml"),
+            path.with_file_name(sub_wire::config::CUSTOM_STATE_DIR),
+            path.with_file_name(sub_wire::config::MACHINE_ID_FILE),
+            path.with_file_name("tui").join("history.jsonl"),
+            path.with_file_name("tui").join("ui.json"),
+            path.with_file_name("host").join("sessions.json"),
+            path.with_file_name("host").join("host.log"),
+            path,
+        ] {
+            let name = private
+                .to_str()
+                .ok_or_else(|| Error::Setup("the config path is not valid Unicode".into()))?;
+            deny_paths.push(name.to_owned());
+        }
+    }
+    Ok(deny_paths)
+}
+
 pub(crate) struct Tools {
     runtime: Arc<Runtime>,
     stop: Cancel,
@@ -17,27 +45,7 @@ pub(crate) struct Tools {
 
 impl Tools {
     pub fn new(config: &ClientConfig, options: &Options) -> Result<Tools, Error> {
-        // Configs under XDG_CONFIG_HOME and explicit --config paths can
-        // lie outside the default protected location, even in a project.
-        // Deny only our own files, never the project containing them.
-        let mut deny_paths = config.policy.deny_paths.clone();
-        if let Some(path) = &options.config_path {
-            let path = std::path::absolute(path).map_err(|e| Error::Setup(e.to_string()))?;
-            for private in [
-                path.with_file_name("config.toml"),
-                path.with_file_name(sub_wire::config::CUSTOM_STATE_DIR),
-                path.with_file_name("tui").join("history.jsonl"),
-                path.with_file_name("tui").join("ui.json"),
-                path.with_file_name("host").join("sessions.json"),
-                path.with_file_name("host").join("host.log"),
-                path,
-            ] {
-                let name = private
-                    .to_str()
-                    .ok_or_else(|| Error::Setup("the config path is not valid Unicode".into()))?;
-                deny_paths.push(name.to_owned());
-            }
-        }
+        let deny_paths = denied(config, options.config_path.as_deref())?;
         let policy = Policy {
             shell: match config.policy.shell {
                 ShellPolicy::Allow => Shell::Allow,
@@ -61,6 +69,35 @@ impl Tools {
             runtime: Arc::new(runtime),
             stop: Cancel::default(),
         })
+    }
+
+    /// The tools of a folder shared with external agents: the config's added
+    /// folders do not count, and reading ends at the folder too.
+    pub fn shared(
+        config: &ClientConfig,
+        folder: &Path,
+        home: Option<&Path>,
+        config_path: Option<&Path>,
+        shell: bool,
+    ) -> Result<Tools, Error> {
+        let policy = Policy {
+            shell: match shell && config.policy.shell == ShellPolicy::Allow {
+                true => Shell::Allow,
+                false => Shell::Deny,
+            },
+            deny_paths: denied(config, config_path)?,
+            add_dirs: Vec::new(),
+        };
+        let runtime = Runtime::new(folder, home, "claude", "claude", policy)
+            .map_err(|e| Error::Setup(e.to_string()))?;
+        Ok(Tools {
+            runtime: Arc::new(runtime.confined()),
+            stop: Cancel::default(),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        self.runtime.gate().root()
     }
 
     pub fn profile(&self) -> &str {

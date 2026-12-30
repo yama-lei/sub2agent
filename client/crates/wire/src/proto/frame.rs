@@ -27,6 +27,8 @@ string_enum! {
         ClipResp = "clip_resp",
         FileStage = "file_stage",
         FileStaged = "file_staged",
+        MachineHello = "machine_hello",
+        MachineReady = "machine_ready",
     }
 }
 

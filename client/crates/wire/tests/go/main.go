@@ -108,6 +108,8 @@ var types = map[string]func() any{
 	string(proto.FrameClipResp):         func() any { return new(clipResp) },
 	string(proto.FrameFileStage):        func() any { return new(fileStage) },
 	string(proto.FrameFileStaged):       func() any { return new(fileStaged) },
+	string(proto.FrameMachineHello):     func() any { return new(proto.MachineHelloPayload) },
+	string(proto.FrameMachineReady):     func() any { return new(proto.MachineReadyPayload) },
 	"me":                                func() any { return new(proto.MeResponse) },
 	"usage_response":                    func() any { return new(proto.UsageResponse) },
 	"quota_response":                    func() any { return new(proto.QuotaResponse) },

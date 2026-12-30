@@ -6,6 +6,7 @@ mod demo;
 mod doctor;
 mod local;
 mod managed;
+mod mcp;
 mod print;
 mod prompt;
 mod update;
@@ -79,6 +80,9 @@ enum Command {
     Login(cloud::LoginArgs),
     /// Upload this project's local sessions
     Sync(cloud::SyncArgs),
+    /// Share this folder with the external agents you connect to the server over MCP
+    #[command(subcommand)]
+    Mcp(mcp::Mcp),
     /// Check the setup and say how to fix what is missing
     Doctor {
         /// Path to config.toml
@@ -203,6 +207,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Init(args) => cloud::init(args).await,
         Command::Login(args) => cloud::login(args).await,
         Command::Sync(args) => cloud::sync(args).await,
+        Command::Mcp(mcp::Mcp::Serve(args)) => mcp::serve(args).await,
         Command::Doctor { config } => std::process::exit(doctor::run(config).await?),
         Command::Demo => {
             return open(demo::agent()?, Start::New, std::env::current_dir()?, None).await;
