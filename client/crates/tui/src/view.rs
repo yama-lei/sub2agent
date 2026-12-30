@@ -240,7 +240,7 @@ fn titled_rule(app: &App, width: u16) -> Line<'static> {
 
 fn header(app: &App, width: u16) -> Vec<Line<'static>> {
     // The logo yields to the path on narrow screens.
-    let Some(logo) = app.logo().filter(|_| width >= 48) else {
+    let Some(logo) = app.known_agent().map(|a| a.logo).filter(|_| width >= 48) else {
         return header_text(app, width, "◈ ", "  ");
     };
     let room = width - logos::width(logo) - 2;

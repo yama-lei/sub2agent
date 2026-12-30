@@ -224,9 +224,9 @@ impl App {
         self.command_label(&self.command)
     }
 
-    /// The logo of the agent in use, by its id in our configuration or on
+    /// The agent in use if we know it, by its id in our configuration or on
     /// the server, else by the program that runs it.
-    pub(crate) fn logo(&self) -> Option<crate::logos::Logo> {
+    pub(crate) fn known_agent(&self) -> Option<crate::logos::Known> {
         let id = self
             .agents
             .local

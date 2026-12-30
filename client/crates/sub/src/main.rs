@@ -1,5 +1,6 @@
 //! The installed `sub` and `sub2agent` client.
 
+mod account;
 mod agents;
 mod cloud;
 mod demo;
@@ -77,6 +78,8 @@ enum Command {
     Init(cloud::InitArgs),
     /// Portal password to transcript key: sync sessions with the server, encrypted
     Login(cloud::LoginArgs),
+    /// Print the account, its usage and quota as JSON, for other programs
+    Account(account::AccountArgs),
     /// Upload this project's local sessions
     Sync(cloud::SyncArgs),
     /// Check the setup and say how to fix what is missing
@@ -202,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Acp(args) => cloud::acp(args).await,
         Command::Init(args) => cloud::init(args).await,
         Command::Login(args) => cloud::login(args).await,
+        Command::Account(args) => return account::run(args).await,
         Command::Sync(args) => cloud::sync(args).await,
         Command::Doctor { config } => std::process::exit(doctor::run(config).await?),
         Command::Demo => {

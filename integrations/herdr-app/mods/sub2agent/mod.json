@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "sub2agent",
+  "palette": [
+    {
+      "title": "sub2agent account",
+      "command": "tab.new",
+      "args": { "name": "sub2agent", "mod": "sub2agent" },
+      "words": "sub login sign in usage quota limits cost server"
+    }
+  ]
+}

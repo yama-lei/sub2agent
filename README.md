@@ -59,7 +59,7 @@ sub pty claude              # open Claude Code's own terminal UI
 
 See the [quick start](docs/en/guide/quickstart.md) for a walkthrough and the [CLI reference](docs/en/reference/cli.md) for scripting, editor integration and session management.
 
-[Herdr App integration](integrations/herdr-app/README.md) adds sub2agent to the launch menu with the Shades pixel mascot and live agent status.
+[Herdr App integration](integrations/herdr-app/README.md) adds sub2agent to the launch menu, reports live agent status and has a page for sign-in, usage and account quota.
 
 ## Install the client
 

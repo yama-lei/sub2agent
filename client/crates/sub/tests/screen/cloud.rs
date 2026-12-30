@@ -317,6 +317,44 @@ fn the_header_shows_the_logo_of_the_agent_in_use() {
     }
 }
 
+/// Herdr picks the icon by the reported name, so it has to be the agent's
+/// name in Herdr's own table and not always ours.
+#[test]
+fn herdr_shows_the_agent_in_use_and_not_sub2agent() {
+    for (id, name) in [
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("agy", "antigravity"),
+        ("oh-my-pi", "omp"),
+        ("pi", "pi"),
+        ("gemini", "gemini"),
+        ("opencode", "opencode"),
+    ] {
+        let mut app = open_as(id, &[("HC_TERMINAL_ID", "t1")]);
+        app.wait_for_report(&format!("state=idle:app={name}"));
+        // No agent was in use yet while the launcher was open.
+        assert_eq!(
+            app.seen(|s| s.reports.first().cloned()).as_deref(),
+            Some("state=idle:app=sub2agent")
+        );
+        app.send("hello");
+        app.wait_for_report(&format!("state=done:app={name}"));
+    }
+}
+
+/// A name from the configuration is not a protocol word: it is never sent.
+#[test]
+fn herdr_is_not_told_the_name_of_an_unknown_agent() {
+    let mut app = open_as("my-private-agent", &[("HC_TERMINAL_ID", "t1")]);
+    app.send("hello");
+    app.wait_for_report("state=done:app=sub2agent");
+    let reports = app.seen(|s| s.reports.clone());
+    assert!(
+        reports.iter().all(|r| r.ends_with(":app=sub2agent")),
+        "{reports:?}"
+    );
+}
+
 #[test]
 fn a_logo_keeps_its_shape_without_colour_and_an_unknown_agent_has_none() {
     let app = open_as("claude", &[("NO_COLOR", "1")]);

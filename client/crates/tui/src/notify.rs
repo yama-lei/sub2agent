@@ -56,10 +56,13 @@ fn sequence(message: &str) -> String {
 }
 
 /// Herdr Core gives each terminal an HC_TERMINAL_ID. Only report fixed
-/// protocol words, never titles or agent-supplied text.
+/// protocol words, never titles or agent-supplied text. Herdr picks the icon
+/// by `app`: the agent in use, or sub2agent before one is chosen and for an
+/// agent we do not know.
 #[derive(Default)]
 pub struct Herdr {
     last: &'static str,
+    app: &'static str,
 }
 
 impl Herdr {
@@ -82,11 +85,13 @@ impl Herdr {
         } else {
             "idle"
         };
-        if self.last != state {
+        let name = app.known_agent().map_or("sub2agent", |agent| agent.herdr);
+        if (self.last, self.app) != (state, name) {
             let mut out = std::io::stdout().lock();
-            write!(out, "\x1b]7501;state={state}:app=sub2agent\x1b\\")?;
+            write!(out, "\x1b]7501;state={state}:app={name}\x1b\\")?;
             out.flush()?;
             self.last = state;
+            self.app = name;
         }
         Ok(())
     }

@@ -56,6 +56,8 @@ jobs:
           check-latest: false
       - name: npm launcher tests
         run: node --test npm/test/*.test.mjs
+      - name: Herdr page tests
+        run: node --test integrations/herdr-app/mods/sub2agent/*.test.mjs
       - name: Rust cross toolchain
         uses: mlugg/setup-zig@v2
         with:
