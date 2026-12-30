@@ -245,6 +245,7 @@ th.num{text-align:right}
       <a data-page="quota"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 18a9 9 0 1 1 16 0"/><path d="m12 14 4-5"/></svg>Quota</a>
       <a data-page="keys"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M17 6l3 3M14.5 8.5l2 2"/></svg>API keys</a>
       <a data-ext="/workspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 18a4 4 0 0 1-.6-7.96 6 6 0 0 1 11.7 1.5A3.25 3.25 0 0 1 17.5 18z"/></svg>Workspaces</a>
+      <a data-page="connections"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></svg>Connections</a>
       <a data-page="guide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M8 8h8M8 12h5"/></svg>Get started</a>
       <a data-page="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profile</a>
       <div class="grp admin">Administration</div>
@@ -270,6 +271,7 @@ th.num{text-align:right}
       <section id="asessionsPage" class="hidden"></section>
       <section id="ausagePage" class="hidden"></section>
       <section id="systemPage" class="hidden" style="max-width:860px"></section>
+      <section id="connectionsPage" class="hidden"></section>
       <section id="guidePage" class="hidden guide"></section>
       <section id="keysPage" class="hidden">
         <div class="card">
@@ -439,7 +441,7 @@ $("#spOut").onclick = async () => { try { await api("POST", "/logout"); } catch 
 $("#logout").onclick = async () => { try { await api("POST", "/logout"); } catch (_) {} showLogin(); };
 
 // ---------- pages ----------
-const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", quota: "Quota", keys: "API keys", guide: "Get started", account: "Profile",
+const PAGES = {dashboard: "Dashboard", usage: "Usage", sessions: "Sessions", quota: "Quota", keys: "API keys", connections: "Connections", guide: "Get started", account: "Profile",
   admin: "Overview", accounts: "Accounts", users: "Users", aquota: "Account quota", asessions: "All sessions", ausage: "All usage", system: "System"};
 const ADMIN_PAGES = new Set(["admin", "accounts", "users", "aquota", "asessions", "ausage", "system"]);
 let page = "", me = null, params = {};
@@ -458,12 +460,12 @@ function go(p, opts) {
   load(p);
 }
 function load(p) {
-  return ({dashboard: loadDashboard, usage: loadUsage, sessions: loadSessions, quota: loadQuota, guide: renderGuide, keys: loadKeys, account: renderAccount,
+  return ({dashboard: loadDashboard, usage: loadUsage, sessions: loadSessions, quota: loadQuota, guide: renderGuide, keys: loadKeys, connections: loadConnections, account: renderAccount,
     admin: loadOverview, accounts: loadAccounts, users: loadUsers, aquota: loadAdminQuota, asessions: loadAdminSessions, ausage: loadAdminUsage, system: loadSystem})[p]();
 }
 // Pages about what is running now keep themselves fresh, unless that would
 // pull something away from whoever is using the page.
-const FRESH = new Set(["dashboard", "sessions", "quota", "admin", "aquota", "asessions"]), FRESH_MS = 15000;
+const FRESH = new Set(["dashboard", "sessions", "quota", "connections", "admin", "aquota", "asessions"]), FRESH_MS = 15000;
 let quiet = false;
 async function refreshQuietly() {
   const at = document.activeElement, box = $(".content");
@@ -654,6 +656,56 @@ async function loadDashboard() {
       h("div", {class: "card"}, h("div", {class: "hd"}, h("h2", {}, "Running now"), h("a", {href: "#sessions", class: "btn sm"}, "All sessions")),
         bd(live.length ? live : h("div", {class: "empty"}, "No session is running. Start one with ", h("span", {class: "mono"}, "sub <agent>"), " in your project.")))),
     card("Models · last 14 days", bd(barList(d.models || [], modelLabel, tokensOf, totalsFmt))));
+}
+
+// ---------- connections: external agents and what they may use ----------
+const AGENT_ACCESS = [["", "No access"], ["read", "Watch"], ["control", "Watch and work"], ["approve", "Watch, work and approve"]];
+const MACHINE_ACCESS = [["", "No access"], ["read", "Read files"], ["write", "Read and write files"], ["shell", "Files and commands"]];
+const labelOf = (list, v) => (list.find(([k]) => k === v) || ["", v])[1];
+async function loadConnections() {
+  const here = stillOn("connections");
+  let d;
+  try {
+    const cfg = await api("GET", "/mcp/config");
+    if (!cfg.enabled) { if (here()) $("#connectionsPage").fill(h("div", {class: "note"}, cfg.reason || "The MCP endpoint is off on this server.")); return; }
+    d = await api("GET", "/mcp/connections");
+  } catch (e) { return fail(e); }
+  if (!here()) return;
+  const named = Object.fromEntries(d.machines.map((m) => [m.id, m]));
+  const act = async (method, path, done) => { try { await api(method, path); toast(done); go("connections"); } catch (e) { fail(e); } };
+  const grants = d.grants.map((g) => h("tr", {},
+    td(h("div", {style: "font-weight:600"}, g.name), h("div", {class: "sub"}, g.host || "name not verified")),
+    h("td", {class: "wrap"}, g.access.agents ? h("div", {}, "Agent sessions: " + labelOf(AGENT_ACCESS, g.access.agents)) : null,
+      ...Object.entries(g.access.machines || {}).map(([id, level]) => h("div", {}, (named[id] ? named[id].name + " " + named[id].folder : id) + ": " + labelOf(MACHINE_ACCESS, level)))),
+    td(when(g.created_at)), td(ago(g.last_used_at)),
+    td(h("div", {class: "acts"}, h("button", {class: "btn sm", onclick: () => editGrant(g, d)}, "Edit"),
+      h("button", {class: "btn sm danger", onclick: () => { if (confirm("Disconnect " + g.name + "? Its running calls stop now.")) act("DELETE", "/mcp/grants/" + g.id, "Disconnected"); }}, "Disconnect")))));
+  const machines = d.machines.map((m) => h("tr", {},
+    td(h("div", {style: "font-weight:600"}, m.name), h("div", {class: "sub"}, m.os)), h("td", {class: "wrap mono"}, m.folder),
+    td(m.online ? h("span", {class: "pill ok"}, h("span", {class: "dot"}), "Online") : h("span", {class: "pill mute"}, "Offline")),
+    td(m.online ? labelOf(MACHINE_ACCESS, m.level) : "last seen " + ago(m.last_seen_at)),
+    td(h("div", {class: "acts"}, m.online ? null : h("button", {class: "btn sm danger", onclick: () => { if (confirm("Remove " + m.name + " " + m.folder + "? Apps lose their access to it.")) act("DELETE", "/mcp/machines/" + m.id, "Removed"); }}, "Remove")))));
+  const calls = d.calls.map((c) => h("tr", {}, td(when(c.at)), td(c.client), td(h("span", {class: "mono"}, c.tool)), h("td", {class: "wrap mono", style: "overflow-wrap:anywhere"}, c.target || "—"),
+    td(h("span", {class: "pill " + (c.ok ? "ok" : "bad")}, c.ok ? "Done" : "Failed"))));
+  $("#connectionsPage").fill(
+    card("Connect an app", bd(h("p", {style: "margin-top:0"}, "Add this address as a remote MCP server in Claude, ChatGPT, Cursor or another agent. It opens a page here where you choose what the app may use."),
+      h("div", {class: "cmd"}, h("pre", {}, d.url), h("button", {class: "btn sm", onclick: () => copy(d.url)}, "Copy")),
+      h("div", {class: "sub"}, "Claude Code:"),
+      h("div", {class: "cmd"}, h("pre", {}, "claude mcp add --transport http sub2agent " + d.url), h("button", {class: "btn sm", onclick: () => copy("claude mcp add --transport http sub2agent " + d.url)}, "Copy")))),
+    card("Connected apps", table(["App", "May use", "Connected", "Last used", ""], grants, "No app is connected.")),
+    card("Machines", table(["Machine", "Folder", "Status", "Offers", ""], machines, "No machine yet. Run \"sub mcp serve\" in a folder to offer it.")),
+    card("Recent calls", table(["Time", "App", "Tool", "On", "Result"], calls, "No calls yet."), h("span", {class: "sub"}, "the newest 100, kept for 30 days")));
+}
+function editGrant(g, d) {
+  const access = {agents: g.access.agents || "", machines: {...g.access.machines}};
+  const field = (label, sel) => h("div", {class: "field"}, h("label", {}, label), sel);
+  openModal("What " + g.name + " may use", h("div", {},
+    d.sessions || access.agents ? field("Agent sessions", select(AGENT_ACCESS, access.agents, (v) => { access.agents = v; }, "Agent sessions")) : null,
+    ...d.machines.map((m) => field(m.name + " · " + m.folder, select(MACHINE_ACCESS, access.machines[m.id], (v) => { access.machines[m.id] = v; }, m.name + " " + m.folder))),
+    h("div", {class: "sub"}, "Changes count from the app's next call.")),
+  [h("button", {class: "btn", onclick: closeModal}, "Cancel"), h("button", {class: "btn pri", onclick: async () => {
+    try { await api("PATCH", "/mcp/grants/" + g.id, {access}); closeModal(); toast("Saved"); go("connections"); } catch (e) { fail(e); }
+  }}, "Save")]);
 }
 
 // ---------- usage (mine, or everyone's for an admin) ----------

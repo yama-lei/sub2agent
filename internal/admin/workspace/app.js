@@ -1109,7 +1109,7 @@ function handle(c, ev) {
       // the server announces a prompt when its turn starts: it left the queue
       const at = c.loaded && (!d.source || d.source === "user") ? c.queued.indexOf(str(d.text)) : -1;
       if (at >= 0) { c.queued.splice(at, 1); renderQueued(); }
-      const source = d.source && d.source !== "user" ? {autofix: "Autofix", schedule: "Schedule", system: "System"}[d.source] || d.source : "";
+      const source = d.source && d.source !== "user" ? {autofix: "Autofix", schedule: "Schedule", system: "System"}[d.source] || str(d.source) : "";
       const meta = [source, d.images ? d.images + (d.images === 1 ? " image" : " images") : ""].filter(Boolean).join(" · ");
       push(c, h("div", {class: "msg user"}, h("div", {class: "text"}, str(d.text)), meta ? h("div", {class: "meta"}, meta) : null));
       break;

@@ -101,7 +101,7 @@ pub fn prog() -> String {
     prog_name(&argv0.to_string_lossy(), &launcher)
 }
 
-fn fail(command: &str, error: impl std::fmt::Display) -> ! {
+pub fn fail(command: &str, error: impl std::fmt::Display) -> ! {
     fail_with(command, error, 1)
 }
 
@@ -110,7 +110,7 @@ fn fail_with(command: &str, error: impl std::fmt::Display, code: i32) -> ! {
     std::process::exit(code)
 }
 
-fn config_path(given: Option<PathBuf>) -> PathBuf {
+pub fn config_path(given: Option<PathBuf>) -> PathBuf {
     match given {
         Some(path) => path,
         None => config::default_client_path().unwrap_or_else(|e| fail("config", e)),

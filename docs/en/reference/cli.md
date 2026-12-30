@@ -130,6 +130,7 @@ Output formats are `text` (default), `json` and `stream-json` (one event per lin
 | `sub init --server https://agent.example.com` | Write the server address. With `SUB2AGENT_TOKEN` or `--token`, the key is verified first. `--agent` sets the default agent. |
 | `sub login` | Get the session archive key with your portal password. The password is not written to the configuration. |
 | `sub sync [ID...]` | Upload this project's local transcripts that the archive lacks. Uses Claude by default; pass `--agent codex`, `--agent pi` or `--agent omp` for others. `--cwd` selects the project. It lists the plan and asks first; `--yes` skips the question. |
+| `sub mcp serve` | Share the current folder with the [external agents](/en/guide/external-agents) you allow in the portal, until Ctrl-C. Read only by default; `--allow-write` lets them write files, and `--allow-shell` also run commands. `--cwd` selects the folder and `--name` the machine name shown in the portal. |
 
 `sub sync` uses the IDs of Claude's own records. In the full-screen interface, `/login` and `/logout` come from the agent and appear only when it supports them.
 

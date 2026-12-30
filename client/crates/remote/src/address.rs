@@ -5,6 +5,7 @@ use url::Url;
 use crate::Error;
 
 const SESSION_PATH: &str = "/v1/session";
+const MACHINE_PATH: &str = "/v1/machine";
 
 /// Turns the configured server into the address of its session endpoint. A
 /// bare address (`wss://host`, or `https://host` as copied from a browser)
@@ -38,6 +39,17 @@ pub fn session_url(server: &str) -> Result<Url, Error> {
         url.set_path(SESSION_PATH);
     }
     url.set_fragment(None);
+    Ok(url)
+}
+
+/// The endpoint beside the session's where a machine is served
+/// (`sub mcp serve`).
+pub(crate) fn machine_url(server: &str) -> Result<Url, Error> {
+    let mut url = session_url(server)?;
+    let base = url.path();
+    let base = base.strip_suffix(SESSION_PATH).unwrap_or(base).to_string();
+    url.set_path(&(base + MACHINE_PATH));
+    url.set_query(None);
     Ok(url)
 }
 

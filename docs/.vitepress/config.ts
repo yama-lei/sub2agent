@@ -12,13 +12,13 @@ const nav = (base: string, [guide, integrations, reference]: string[]) => [
 const sidebar = (base: string, [guide, integrations, reference]: string[], pages: string[]) => [
   {
     text: guide,
-    items: ['introduction', 'quickstart', 'self-host', 'cloud-workspaces', 'architecture', 'troubleshooting']
+    items: ['introduction', 'quickstart', 'self-host', 'cloud-workspaces', 'external-agents', 'architecture', 'troubleshooting']
       .map((page, i) => ({ text: pages[i], link: `${base}/guide/${page}` })),
   },
   { text: integrations, items: [{ text: 'Herdr App', link: `${base}/integrations/herdr-app` }] },
   {
     text: reference,
-    items: ['cli', 'configuration'].map((page, i) => ({ text: pages[6 + i], link: `${base}/reference/${page}` })),
+    items: ['cli', 'configuration'].map((page, i) => ({ text: pages[7 + i], link: `${base}/reference/${page}` })),
   },
 ]
 
@@ -38,7 +38,7 @@ export default defineConfig({
       description: '连接本地和云端 Agent 的 ACP 客户端，以及自托管的 Agent 代理服务端。',
       themeConfig: {
         nav: nav('', zh),
-        sidebar: sidebar('', zh, ['sub2agent 是什么', '快速开始', '自建服务', '云端工作区', '工作原理与权限', '常见问题', 'CLI 命令', '配置文件']),
+        sidebar: sidebar('', zh, ['sub2agent 是什么', '快速开始', '自建服务', '云端工作区', '连接外部 Agent', '工作原理与权限', '常见问题', 'CLI 命令', '配置文件']),
         outline: { label: '本页内容' },
         docFooter: { prev: '上一篇', next: '下一篇' },
         lastUpdated: { text: '更新于' },
@@ -56,7 +56,7 @@ export default defineConfig({
       description: 'An ACP client for local and cloud agents, and a self-hosted agent proxy server.',
       themeConfig: {
         nav: nav('/en', en),
-        sidebar: sidebar('/en', en, ['What is sub2agent?', 'Quick start', 'Self-hosting', 'Cloud workspaces', 'How it works', 'Troubleshooting', 'CLI commands', 'Configuration']),
+        sidebar: sidebar('/en', en, ['What is sub2agent?', 'Quick start', 'Self-hosting', 'Cloud workspaces', 'External agents (MCP)', 'How it works', 'Troubleshooting', 'CLI commands', 'Configuration']),
         editLink: { pattern: `${repository}/edit/main/docs/:path`, text: 'Edit this page on GitHub' },
         footer: { message: 'sub2agent documentation' },
       },

@@ -58,6 +58,10 @@ type Gateway struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	keepers  map[string]*Session // by kept history folder
+
+	// Machines, when set before Handler, takes the connections of
+	// "sub mcp serve" (see package mcphub).
+	Machines http.HandlerFunc
 }
 
 // SignInRenewer is a control plane that renews stored sign-ins under a
@@ -139,6 +143,13 @@ func (g *Gateway) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("GET /v1/session", g.handleSession)
+	mux.HandleFunc("GET "+proto.MachinePath, func(w http.ResponseWriter, r *http.Request) {
+		if g.Machines == nil {
+			http.Error(w, "this server has no MCP endpoint ([mcp] is off)", http.StatusNotFound)
+			return
+		}
+		g.Machines(w, r)
+	})
 	mux.HandleFunc("POST /v1/transcript-key", g.handleTranscriptKey)
 	mux.HandleFunc("POST "+proto.TranscriptsPlanPath, g.handleTranscriptsPlan)
 	mux.HandleFunc("POST "+proto.TranscriptsAppendPath, g.handleTranscriptsAppend)

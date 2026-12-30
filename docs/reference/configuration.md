@@ -108,7 +108,7 @@ home = "/home/dev"
 | `listen` | 网关监听地址。 |
 | `data_dir` | 服务数据目录。默认位于 `~/.local/share/sub2agent`。 |
 | `client_dir` | `make clients` 生成的二进制目录。留空会关闭服务端下载。 |
-| `public_url` | 门户生成安装和连接命令使用的外部 HTTP(S) 源地址。 |
+| `public_url` | 外部 HTTP(S) 源地址，用于门户生成的安装和连接命令，以及 MCP 入口。 |
 | `[database].dsn` | SQLite 文件路径。调整数据目录时一起检查该项。 |
 | `[security].master_key_file` | 加密主密钥文件路径。也可用 `SUB2AGENTD_MASTER_KEY` 提供密钥。 |
 | `[admin].listen` | 门户监听地址。置空可关闭门户。 |
@@ -117,4 +117,5 @@ home = "/home/dev"
 | `[binaries]` | 各 Agent CLI 的可执行文件名或路径。 |
 | `[acp_binaries]` | 为需要外部 ACP 适配器的 Agent 指定可执行文件。 |
 | `[workspace]` | 浏览器里的[云端工作区](/guide/cloud-workspaces)：`enabled`、`client_bin`、`max_running`（默认 4）、`idle_timeout`（默认 `10m`）、`trusted_hosts`。 |
+| `[mcp]` | `enabled = true` 开启[外部 Agent 的 MCP 入口](/guide/external-agents)，默认关闭。需要 HTTPS 的 `public_url` 和门户。 |
 | `[github]` | GitHub 集成：`client_id`（device flow）、`webhook_secret`、`api_url`、`web_url`。 |

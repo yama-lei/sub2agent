@@ -57,6 +57,9 @@ pub struct McpCallPayload {
     pub call_id: String,
     pub name: String,
     pub arguments: RawJson,
+    /// The external agent that asks, on a machine's connection only.
+    #[serde(skip_serializing_if = "empty")]
+    pub from: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,4 +108,23 @@ pub struct FileStagePayload {
 pub struct FileStagedPayload {
     pub remote_path: String,
     pub req_id: String,
+}
+
+/// Offers one folder of this machine to the agents the user connected over
+/// the server's public MCP endpoint. `level` is `read`, `write` or `shell`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MachineHelloPayload {
+    pub machine_id: String,
+    pub name: String,
+    pub os: String,
+    pub folder: String,
+    pub level: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MachineReadyPayload {
+    pub id: String,
 }

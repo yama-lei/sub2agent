@@ -370,6 +370,8 @@ type NewParams struct {
 	EnvironmentID  string `json:"environment_id"`
 	PermissionMode string `json:"permission_mode"`
 	Prompt         string `json:"prompt"`
+
+	source string // who wrote the prompt; "" is the user
 }
 
 var (
@@ -480,7 +482,10 @@ func (m *Manager) Create(ctx context.Context, userID string, p NewParams) (Works
 		return none, err
 	}
 	if strings.TrimSpace(p.Prompt) != "" {
-		l.enqueue(prompt{text: p.Prompt, source: "user"})
+		if p.source == "" {
+			p.source = "user"
+		}
+		l.enqueue(prompt{text: p.Prompt, source: p.source})
 	} else {
 		l.enqueue(prompt{prepareOnly: true})
 	}

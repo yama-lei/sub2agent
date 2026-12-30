@@ -11,6 +11,9 @@ use crate::secret::Secret;
 /// All sibling profile state goes under one root the tool gate can protect.
 pub const CUSTOM_STATE_DIR: &str = ".sub2agent-state";
 
+/// Beside the other state: what `sub mcp serve` calls this computer.
+pub const MACHINE_ID_FILE: &str = "machine-id";
+
 /// The Host and TUI use the same state root for a config. Keep the
 /// standard name's historical paths. No old record identifies which
 /// custom profile created it, so never import the shared files implicitly.
@@ -142,6 +145,42 @@ pub fn write_client(path: &Path, config: &ClientConfig) -> Result<(), ConfigErro
         .map_err(|e| io_error(path, e))?;
     file.persist(path).map_err(|e| io_error(path, e.error))?;
     Ok(())
+}
+
+/// This computer's random id for `sub mcp serve`, made on first use. It says
+/// nothing about the computer.
+pub fn machine_id(config: &Path) -> io::Result<String> {
+    let dir = client_state_dir(config)?;
+    let path = dir.join(MACHINE_ID_FILE);
+    if let Err(e) = fs::symlink_metadata(&path) {
+        if e.kind() != io::ErrorKind::NotFound {
+            return Err(e);
+        }
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir)?;
+        let id = crate::crypto::random_hex::<16>().map_err(io::Error::other)?;
+        let mut file = tempfile::Builder::new()
+            .prefix(".machine-")
+            .tempfile_in(&dir)?;
+        file.write_all(id.as_bytes())?;
+        // Another client may be first; its id counts then.
+        if let Err(e) = file.persist_noclobber(&path)
+            && e.error.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e.error);
+        }
+    }
+    let id = fs::read_to_string(&path)?.trim().to_string();
+    if id.len() != 32 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(io::Error::other(format!(
+            "{} is damaged; delete it to get a new one, and allow this machine again",
+            path.display()
+        )));
+    }
+    Ok(id)
 }
 
 fn io_error(path: &Path, source: io::Error) -> ConfigError {

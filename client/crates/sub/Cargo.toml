@@ -24,6 +24,9 @@ sub-tui = { workspace = true }
 sub-wire = { workspace = true }
 tokio = { workspace = true, features = ["io-std"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 

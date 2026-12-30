@@ -301,3 +301,13 @@ func blockedName(host string) bool {
 	}
 	return false
 }
+
+// PublicDialer is the egress policy as a dial function: public addresses
+// only, through upstream when it is set.
+func PublicDialer(upstream string) (func(ctx context.Context, network, addr string) (net.Conn, error), error) {
+	e, err := newEgress(upstream, false)
+	if err != nil {
+		return nil, err
+	}
+	return e.Dial, nil
+}

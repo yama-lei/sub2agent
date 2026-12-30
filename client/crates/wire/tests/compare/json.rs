@@ -32,6 +32,8 @@ fn rewrite(kind: &str, data: &[u8]) -> Result<String, JsonError> {
         "clip_resp" => again::<ClipRespPayload>(data),
         "file_stage" => again::<FileStagePayload>(data),
         "file_staged" => again::<FileStagedPayload>(data),
+        "machine_hello" => again::<MachineHelloPayload>(data),
+        "machine_ready" => again::<MachineReadyPayload>(data),
         "me" => again::<MeResponse>(data),
         "usage_response" => again::<UsageResponse>(data),
         "quota_response" => again::<QuotaResponse>(data),
@@ -84,6 +86,15 @@ const FULL: &[(&str, &str)] = &[
         "mcp_call",
         r#"{"call_id":"c","name":"Read","arguments":{"path":"a&b"}}"#,
     ),
+    (
+        "mcp_call",
+        r#"{"call_id":"c","name":"Bash","arguments":{},"from":"Claude <Code>"}"#,
+    ),
+    (
+        "machine_hello",
+        r#"{"machine_id":"ab","name":"n","os":"linux","folder":"/a & b","level":"read","version":"1"}"#,
+    ),
+    ("machine_ready", r#"{"id":"m"}"#),
     (
         "mcp_result",
         r#"{"call_id":"c","content":[{"type":"text","text":"x"}],"is_error":true}"#,

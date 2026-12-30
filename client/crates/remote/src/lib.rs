@@ -17,6 +17,7 @@ mod dial;
 mod error;
 mod hints;
 mod link;
+pub mod machine;
 mod mcp;
 mod proxy;
 pub mod push;

@@ -324,7 +324,10 @@ func TestCloudWorkspaceEndToEnd(t *testing.T) {
 	gh := newFakeGitHub(t)
 	listen, adminAddr := freeAddr(t), freeAddr(t)
 	cfg := write("config.toml", fmt.Sprintf(`listen = %q
+public_url = "http://%s"
 data_dir = %q
+[mcp]
+enabled = true
 [database]
 dsn = %q
 [security]
@@ -346,7 +349,7 @@ client_bin = %q
 api_url = %q
 web_url = %q
 webhook_secret = "hook-secret"
-`, listen, tmp+"/data", tmp+"/data/db.sqlite", tmp+"/data/master.key", adminAddr, claude, agent, client, gh.URL, gh.URL))
+`, listen, adminAddr, tmp+"/data", tmp+"/data/db.sqlite", tmp+"/data/master.key", adminAddr, claude, agent, client, gh.URL, gh.URL))
 
 	env := append(os.Environ(), "SUB2AGENTD_ADMIN_PASSWORD=first-password-123", "SUB2AGENTD_MASTER_KEY=")
 	add := exec.CommandContext(ctx, server, "account", "add", "--config", cfg, "--agent", "claude", "--name", "a1", "--config-dir", tmp+"/account")
@@ -568,6 +571,8 @@ webhook_secret = "hook-secret"
 	_ = json.Unmarshal(perm.Data, &ask)
 	p.must("POST", "/api/workspaces/"+ws.ID+"/permission", map[string]string{"request_id": ask.RequestID, "option_id": "no"}, nil)
 	await(t, events, "turn_end", seen)
+
+	p.externalAgent(ctx, tmp, listen, client, ws.ID)
 
 	// A schedule runs unattended: its tool calls are approved in the sandbox.
 	var sched struct {

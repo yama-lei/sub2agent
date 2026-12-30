@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect an app · sub2agent</title>
+<style>
+:root{--bg:#f5f7fa;--card:#fff;--line:#e5e9f0;--text:#1f2937;--muted:#6b7280;--pri:#0d9488;--pri2:#14b8a6;--pri-soft:#ccfbf1;--bad:#dc2626;--warn:#b45309;--warn-soft:#fef3c7}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#111a2b;--line:#1f2a3d;--text:#e5e7eb;--muted:#9ca3af;--pri-soft:#134e4a;--bad:#f87171;--warn:#fbbf24;--warn-soft:#451a03}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+button,input,select{font:inherit;color:inherit}
+main{width:min(520px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px;box-shadow:0 1px 3px rgba(16,24,40,.06)}
+h1{font-size:19px;margin:0 0 6px;overflow-wrap:anywhere}
+h2{font-size:14px;margin:22px 0 4px}
+p{margin:0 0 12px;color:var(--muted)}
+b{color:var(--text);overflow-wrap:anywhere}
+code{font:12.5px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+label.f{display:block;font-weight:500;margin:12px 0 5px}
+.in{width:100%;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 12px}
+.in:focus-visible,button:focus-visible{outline:2px solid var(--pri2);outline-offset:1px}
+.item{display:grid;grid-template-columns:1fr minmax(150px,45%);gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.sub{color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 12px;margin:12px 0;font-size:13px}
+.note b{color:inherit}
+.acts{display:flex;gap:10px;margin-top:22px}
+.btn{flex:1;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 14px;font-weight:500;cursor:pointer}
+.btn.pri{background:linear-gradient(135deg,var(--pri2),var(--pri));border-color:transparent;color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+.link{border:0;background:none;padding:0;color:var(--pri);cursor:pointer;text-decoration:underline}
+.err{color:var(--bad);margin-top:12px;min-height:1px}
+</style>
+</head>
+<body>
+<main id="box" aria-live="polite"><p>Loading…</p></main>
+<script>
+"use strict";
+const box = document.getElementById("box");
+// Values always go in as text.
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+}
+const show = (...kids) => box.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+async function api(method, path, body) {
+  const opt = {method, credentials: "same-origin", headers: {}};
+  if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const res = await fetch("/api" + path, opt);
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), {status: res.status, code: data.code});
+  return data;
+}
+const AGENTS = [["", "No access"], ["read", "Watch"], ["control", "Watch and work"], ["approve", "Watch, work and approve"]];
+const AGENTS_HINT = {"": "It cannot see your cloud agents.", read: "Sees your sessions, their conversations and their changes.",
+  control: "Also starts sessions, sends messages and stops turns. This uses your quota. New sessions ask before each action.",
+  approve: "Also answers the agents' permission questions for you, one action at a time."};
+const MACHINE = [["", "No access"], ["read", "Read files"], ["write", "Read and write files"], ["shell", "Files and commands"]];
+
+function login(message) {
+  const user = h("input", {class: "in", id: "u", autocomplete: "username", required: true});
+  const pw = h("input", {class: "in", id: "p", type: "password", autocomplete: "current-password", required: true});
+  const err = h("div", {class: "err", role: "alert"}, message || "");
+  show(h("h1", {}, "Sign in to sub2agent"), h("p", {}, "An app wants to connect to your account. Sign in to see what it asks."),
+    h("form", {onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = "";
+      try { await api("POST", "/login", {login: user.value.trim(), password: pw.value}); } catch (x) { err.textContent = x.message; return; }
+      start();
+    }}, h("label", {class: "f", for: "u"}, "Email"), user, h("label", {class: "f", for: "p"}, "Password"), pw,
+      h("div", {class: "acts"}, h("button", {class: "btn pri"}, "Sign in")), err));
+  user.focus();
+}
+
+function gone(url) {
+  show(h("h1", {}, "Back to the app"), h("p", {}, "You can close this page if it stays open."));
+  location.assign(url);
+}
+
+async function start() {
+  let me, ask;
+  try {
+    me = await api("GET", "/me");
+    ask = await api("GET", "/mcp/authorize" + location.search);
+  } catch (e) {
+    if (e.status === 401) return login();
+    if (e.code === "password_change") return show(h("h1", {}, "Set your password first"),
+      h("p", {}, "You signed in with a one-time password. ", h("a", {href: "/", target: "_blank"}, "Choose your own in the portal"), ", then come back."),
+      h("div", {class: "acts"}, h("button", {class: "btn pri", onclick: start}, "Go on")));
+    return show(h("h1", {}, "This app cannot connect"), h("p", {}, e.message));
+  }
+  if (ask.error) return show(h("h1", {}, ask.client + " cannot connect"), h("p", {}, ask.error),
+    h("div", {class: "acts"}, h("button", {class: "btn", onclick: () => gone(ask.redirect)}, "Return to the app")));
+  consent(me, ask);
+}
+
+function consent(me, ask) {
+  const access = {agents: "", machines: {}};
+  const err = h("div", {class: "err", role: "alert"});
+  const allow = h("button", {class: "btn pri", disabled: true, onclick: () => answer(true)}, "Allow");
+  const deny = h("button", {class: "btn", onclick: () => answer(false)}, "Cancel");
+  const check = () => { allow.disabled = !access.agents && !Object.values(access.machines).some(Boolean); };
+  async function answer(yes) {
+    err.textContent = ""; allow.disabled = deny.disabled = true;
+    try { gone((await api("POST", "/mcp/authorize", {query: location.search, allow: yes, access})).redirect); }
+    catch (e) { if (e.status === 401) return login("Your sign-in ended. Sign in again."); err.textContent = e.message; deny.disabled = false; check(); }
+  }
+  const pick = (options, label, onpick) => {
+    const s = h("select", {class: "in", "aria-label": label, onchange: () => { onpick(s.value); check(); }}, options.map(([v, l]) => h("option", {value: v}, l)));
+    return s;
+  };
+  const hint = h("div", {class: "sub"}, AGENTS_HINT[""]);
+  show(
+    h("h1", {}, ask.client + " wants to connect"),
+    h("p", {}, "You are signed in as ", h("b", {}, me.email || me.name || ""), ". ",
+      h("button", {class: "link", onclick: async () => { try { await api("POST", "/logout", {}); } catch (_) {} login(); }}, "Use another account")),
+    ask.client_host ? h("p", {}, "The app is described by ", h("b", {}, ask.client_host), ".") : h("div", {class: "note"}, "The app chose this name itself; nobody checked it."),
+    ask.local ? h("div", {class: "note"}, "Your answer goes to a program on this computer (", h("b", {}, ask.return_host), "). Go on only if you just started connecting it yourself.")
+      : h("p", {}, "Your answer goes to ", h("b", {}, ask.return_host), "."),
+    h("h2", {}, "Your cloud agents"),
+    ask.sessions ? h("div", {class: "item"}, h("div", {}, "Agent sessions", hint), pick(AGENTS, "Access to agent sessions", (v) => { access.agents = v; hint.textContent = AGENTS_HINT[v]; }))
+      : h("p", {}, "Cloud agent sessions are off on this server."),
+    h("h2", {}, "Your machines"),
+    ask.machines.length ? ask.machines.map((m) => h("div", {class: "item"},
+      h("div", {}, m.name, h("div", {class: "sub"}, m.folder + " · " + (m.online ? "online" : "offline"))),
+      pick(MACHINE, "Access to " + m.name + " " + m.folder, (v) => { access.machines[m.id] = v; })))
+      : h("p", {}, "None yet. Run ", h("code", {}, "sub mcp serve"), " in a folder to offer it, then ", h("button", {class: "link", onclick: start}, "look again"), "."),
+    ask.machines.length ? h("p", {class: "sub"}, "Each entry is one folder. Commands run as you and can reach beyond the folder. The machine itself also limits what it offers.") : null,
+    h("div", {class: "acts"}, deny, allow), err,
+    h("p", {class: "sub"}, "You can change or end this at any time under Connections in the portal."));
+}
+start();
+</script>
+</body>
+</html>

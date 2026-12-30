@@ -133,6 +133,7 @@ pub struct Gate {
     root: PathBuf,
     home: Option<PathBuf>,
     policy: Policy,
+    confined: bool,
 }
 
 impl Gate {
@@ -150,7 +151,13 @@ impl Gate {
             root: clean(&plain(root)),
             home,
             policy,
+            confined: false,
         })
+    }
+
+    /// Reading is held to the workspace too, as writing always is.
+    pub(crate) fn confine(&mut self) {
+        self.confined = true;
     }
 
     pub fn root(&self) -> &Path {
@@ -261,21 +268,33 @@ impl Gate {
 
     /// Where `target` leads, if the agent may read there.
     pub(crate) fn read(&self, target: &Path) -> Result<Located, Refused> {
-        self.find(target, Last::Follow)
+        let loc = self.find(target, Last::Follow)?;
+        if self.confined && !self.holds(target, &loc) {
+            return Err(Refused(format!(
+                "denied by local policy: {} is outside the shared folder",
+                target.display()
+            )));
+        }
+        Ok(loc)
+    }
+
+    /// Whether `target` is below the workspace or an added directory, both
+    /// as written and in reality.
+    fn holds(&self, target: &Path, loc: &Located) -> bool {
+        self.writable().iter().any(|dir| {
+            target.starts_with(dir)
+                && locate(dir, Last::Follow).is_ok_and(|root| match root.id() {
+                    Some(id) => root.kind == Kind::Dir && loc.is_within(&id),
+                    None => loc.real.starts_with(&root.real),
+                })
+        })
     }
 
     /// Where `target` leads, if the agent may write there: below the
     /// workspace or an added directory, both as written and in reality.
     pub(crate) fn write(&self, target: &Path, last: Last) -> Result<Located, Refused> {
         let loc = self.find(target, last)?;
-        let allowed = self.writable().iter().any(|dir| {
-            target.starts_with(dir)
-                && locate(dir, Last::Follow).is_ok_and(|root| match root.id() {
-                    Some(id) => root.kind == Kind::Dir && loc.is_within(&id),
-                    None => loc.real.starts_with(&root.real),
-                })
-        });
-        if !allowed {
+        if !self.holds(target, &loc) {
             return Err(Refused::outside(target));
         }
         // Git runs programs named in its own files (hooks, core.fsmonitor),

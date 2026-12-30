@@ -25,7 +25,7 @@ type image struct {
 type prompt struct {
 	text   string
 	images []image
-	source string // "user", "autofix", "schedule"
+	source string // "user", "autofix", "schedule", "via <external agent>"
 	// prepareOnly clones and sets up without a turn.
 	prepareOnly bool
 }
