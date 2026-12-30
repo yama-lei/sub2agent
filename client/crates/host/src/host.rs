@@ -2672,7 +2672,21 @@ impl State {
     fn opened(&mut self, sid: &str, start: Start, outcome: Result<Raw, RpcError>) {
         let result = match outcome {
             Ok(result) => result,
-            Err(error) => return self.start_failed(sid, start, error),
+            Err(mut error) => {
+                if let Some(s) = self.live.get(sid)
+                    && start.load
+                    && !s.rec.outcome.is_empty()
+                    && error.code == NOT_FOUND
+                    && s.agent.id.starts_with(crate::cloud::PREFIX)
+                {
+                    error.message = format!(
+                        "{} found no history of this conversation: its transcript {} is \
+                         neither on this computer nor in the cloud archive ({})",
+                        s.agent.id, s.rec.native_id, error.message
+                    );
+                }
+                return self.start_failed(sid, start, error);
+            }
         };
         let mut object: Object = decode(Some(&result)).unwrap_or_default();
         let native = object

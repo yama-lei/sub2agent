@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use sub_wire::acp::{
     CONNECTION, LOST_AGENT, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
-    META_REPLACES, OFFLINE, ONLINE, STOPPED,
+    META_REPLACES, META_RESUME, OFFLINE, ONLINE, STOPPED,
 };
 
 use sub_wire::config::ClientConfig;
@@ -94,14 +94,15 @@ where
         drop_id: None,
         host: false,
     };
-    let mut replaces = String::new();
+    let mut meta = HostMeta::default();
     let mut reader = BufReader::with_capacity(64 << 10, input);
     let mut init_params: Option<RawJson> = None;
     loop {
         let (mut line, more) = read_line(&mut reader).await;
         if let Some(mut m) = request(&line) {
             if m.method == "initialize" {
-                (editor.host, replaces) = take_host_meta(&mut m);
+                meta = take_host_meta(&mut m);
+                editor.host = meta.host;
                 line = m.encode();
             }
             // A sign-in may have changed while a client was looking at
@@ -130,7 +131,7 @@ where
                     init_params = Some(m.params.0.clone().unwrap_or_default());
                     editor.terminal = wants_terminal_auth(&m.params);
                     if configured(&config) {
-                        match open(&config, &options, &replaces).await {
+                        match open(&config, &options, &meta).await {
                             Ok((session, events)) => {
                                 editor.merge_init = Some(m.id_key());
                                 let pending = vec![lock_initialize(&line)];
@@ -172,7 +173,7 @@ where
                         );
                         editor.write(&reply).await;
                     } else {
-                        match open(&config, &options, &replaces).await {
+                        match open(&config, &options, &meta).await {
                             Ok((session, events)) => {
                                 editor.drop_id = Some(rpc::id_key(REPLAY_INIT_ID));
                                 let id =
@@ -223,21 +224,36 @@ fn request(line: &[u8]) -> Option<Msg> {
     Msg::parse(line).ok().filter(Msg::is_request)
 }
 
-/// What the Local Host adds to its `initialize`; not for the agent. Whether
-/// it wants to hear of the connection, and the session to replace.
-fn take_host_meta(m: &mut Msg) -> (bool, String) {
-    let none = (false, String::new());
+/// What the Local Host adds to its `initialize`; not for the agent.
+#[derive(Default)]
+struct HostMeta {
+    /// It wants to hear of the connection.
+    host: bool,
+    /// The server session to replace.
+    replaces: String,
+    /// The agent's id of the session that will be loaded.
+    resume: String,
+}
+
+fn take_host_meta(m: &mut Msg) -> HostMeta {
+    let mut taken = HostMeta::default();
     let Ok(mut params) = rpc::object(&m.params) else {
-        return none;
+        return taken;
     };
     let meta = params.get("_meta").and_then(|v| v.decode().ok());
     let Some(serde_json::Value::Object(mut meta)) = meta else {
-        return none;
+        return taken;
     };
-    let host = meta.remove(META_CONNECTION) == Some(true.into());
-    let replaces = meta.remove(META_REPLACES);
-    if !host && replaces.is_none() {
-        return none;
+    let before = meta.len();
+    let mut text = |key: &str| {
+        let value = meta.remove(key);
+        value.and_then(|v| v.as_str().map(String::from))
+    };
+    taken.replaces = text(META_REPLACES).unwrap_or_default();
+    taken.resume = text(META_RESUME).unwrap_or_default();
+    taken.host = meta.remove(META_CONNECTION) == Some(true.into());
+    if meta.len() == before {
+        return taken;
     }
     if meta.is_empty() {
         params.remove("_meta");
@@ -245,20 +261,25 @@ fn take_host_meta(m: &mut Msg) -> (bool, String) {
         params.insert("_meta".into(), rpc::raw(&meta));
     }
     m.params = rpc::Field(Some(rpc::raw(&params)));
-    let replaces = replaces.and_then(|v| v.as_str().map(String::from));
-    (host, replaces.unwrap_or_default())
+    taken
 }
 
 async fn open(
     config: &ClientConfig,
     options: &AcpOptions,
-    replaces: &str,
+    meta: &HostMeta,
 ) -> Result<(Session, Events), Error> {
     let mut session = Options::new(options.agent.clone(), options.cwd.clone());
     session.home = options.home.clone();
     session.model = options.model.clone();
     session.size = None;
-    session.replaces = replaces.into();
+    session.replaces = meta.replaces.clone();
+    // Only a hint: without it the agent just finds no local transcript.
+    if crate::transcripts::keeps_files(&options.agent)
+        && proto::valid_session_id(&meta.resume).is_ok()
+    {
+        session.resume_id = meta.resume.clone();
+    }
     session.config_path = options.config_path.clone();
     session.network = options.network.clone();
     connect(config, session).await

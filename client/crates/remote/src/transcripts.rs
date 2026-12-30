@@ -20,7 +20,8 @@ const LISTED_SESSIONS: usize = 500;
 
 /// How this machine names things, so the server can turn sandbox paths into
 /// ours, and, with a transcript key, which of the project's sessions are
-/// here. Reads the transcript folder: blocks.
+/// here; without one, only the session being resumed. Reads the transcript
+/// folder: blocks.
 pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<TranscriptHello> {
     let home = options.home.as_deref()?;
     let mut hello = TranscriptHello {
@@ -28,15 +29,16 @@ pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<Transcri
         rewrite_tool_names: config.transcript.rewrite_tool_names,
         ..TranscriptHello::default()
     };
-    if !config.transcript.key.is_empty()
-        && matches!(options.agent.as_str(), "claude" | "pi" | "omp" | "codex")
-    {
+    let synced = !config.transcript.key.is_empty();
+    if (synced || !options.resume_id.is_empty()) && keeps_files(&options.agent) {
         hello.key = config.transcript.key.clone();
+        hello.resume_local = true;
         hello.project = project_key(&options.agent, &options.cwd);
-        let files =
-            sub_gate::local_transcripts(home, &options.agent, &options.cwd, LISTED_SESSIONS);
+        let limit = if synced { LISTED_SESSIONS } else { usize::MAX };
+        let files = sub_gate::local_transcripts(home, &options.agent, &options.cwd, limit);
         hello.files = files
             .into_iter()
+            .filter(|f| synced || f.session_id == options.resume_id)
             .map(|f| proto::TranscriptFile {
                 session_id: f.session_id,
                 subpath: f.subpath,
@@ -46,6 +48,11 @@ pub(crate) fn hello(config: &ClientConfig, options: &Options) -> Option<Transcri
             .collect();
     }
     Some(hello)
+}
+
+/// Agents whose sessions are files that can be carried over.
+pub(crate) fn keeps_files(agent: &str) -> bool {
+    matches!(agent, "claude" | "pi" | "omp" | "codex")
 }
 
 pub(crate) struct Mirror {
@@ -94,13 +101,12 @@ impl Mirror {
     /// the session's own frames, until this connection ends: the next session
     /// asks again. Returns what the user should know.
     pub async fn answer(&self, welcome: TranscriptWelcome, link: &Arc<Link>) -> Option<String> {
-        if welcome.status == TranscriptStatus::KeyStale {
-            return Some(
-                "transcript key is out of date (password changed?): \
-                 run `sub login` to sync transcripts again"
-                    .into(),
-            );
-        }
+        // The session being resumed goes up all the same.
+        let stale = (welcome.status == TranscriptStatus::KeyStale).then(|| {
+            "transcript key is out of date (password changed?): \
+             run `sub login` to sync transcripts again"
+                .to_string()
+        });
         let files = self.files.clone()?;
         if let Some((cwd, agent)) = &self.workspace {
             let permitted = |n: &proto::TranscriptNeed| {
@@ -117,7 +123,7 @@ impl Mirror {
         if !welcome.later.is_empty() {
             tokio::spawn(upload(files, welcome.later, link.clone()));
         }
-        None
+        stale
     }
 }
 
