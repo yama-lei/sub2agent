@@ -29,7 +29,7 @@ type nativeControl struct {
 
 // opencode keeps its sessions in a database, which is not carried over.
 func (s *Session) hasHistory() bool {
-	return s.agent != "opencode" && (s.keep != "" || (s.ts != nil && s.ts.box != nil))
+	return s.agent != "opencode" && (s.keep != "" || s.ts.history())
 }
 
 // A commandInfo is a command as ACP lists it.

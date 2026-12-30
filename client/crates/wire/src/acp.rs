@@ -29,6 +29,9 @@ pub const META_NOT_CONNECTED: &str = "com.subagent/notConnected";
 pub const META_CONNECTION: &str = "com.subagent/connection";
 /// In the same params: the server session that the new one replaces.
 pub const META_REPLACES: &str = "com.subagent/replaces";
+/// In the same params: the agent's own id of the session that will be
+/// loaded, so its transcript is in the sandbox before the agent starts.
+pub const META_RESUME: &str = "com.subagent/resume";
 /// From the cloud worker to the Local Host: `state` is one of the next
 /// three. `online` names the `serverSession`.
 pub const CONNECTION: &str = "_com.subagent/connection";

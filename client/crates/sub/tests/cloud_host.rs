@@ -331,7 +331,10 @@ impl Cloud {
     }
 
     async fn open_with(extra: &str) -> Option<Self> {
-        let server = server_with(extra)?;
+        Self::with(server_with(extra)?).await
+    }
+
+    async fn with(server: server::Server) -> Option<Self> {
         let (relay, ca) = relay::Relay::start_tls(&server.address).await;
         let mut cfg = server.config();
         cfg.server = format!(
@@ -569,6 +572,90 @@ async fn a_message_sent_while_offline_waits_for_the_server() {
     assert!(seen.contains("heard say later"), "{seen}");
     assert_eq!(c.prompts(), 2);
     c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
+}
+
+/// An agent that, like claude, keeps a conversation in a file of its own
+/// home and can load only what it finds there.
+fn agent_with_transcripts() -> String {
+    let file = r#"
+def transcript():
+    root = os.path.join(os.environ["HOME"], ".claude", "projects",
+                        "".join(c if c.isascii() and c.isalnum() else "-" for c in os.getcwd()))
+    os.makedirs(root, exist_ok=True)
+    return os.path.join(root, sid + ".jsonl")
+
+sid = "cloud-"#;
+    let script = AGENT
+        .replacen("\nsid = \"cloud-", file, 1)
+        .replacen(
+            "        say(\"old history\")\n",
+            "        if not os.path.exists(transcript()):\n            \
+             send({\"id\":mid,\"error\":{\"code\":-32002,\"message\":\"Resource not found\"}})\n            \
+             continue\n        say(\"old history\")\n",
+            1,
+        )
+        .replacen(
+            "        text = blocks[-1][\"text\"]\n",
+            "        text = blocks[-1][\"text\"]\n        \
+             open(transcript(),\"a\").write(json.dumps({\"cwd\":os.getcwd(),\"text\":text}) + \"\\n\")\n",
+            1,
+        );
+    assert_eq!(script.matches("transcript()").count(), 3, "{script}");
+    script
+}
+
+/// A redeployed server lost a conversation for good: its transcript was on
+/// this computer, but the Host never said which one it was about to load,
+/// so the server did not ask for it ("Resource not found").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_comes_back_from_the_local_transcript() {
+    let script = agent_with_transcripts();
+    let agent = server::Agent {
+        name: "claude",
+        script: &script,
+        acp: true,
+    };
+    let Some(server) = server::Server::start_config(&[agent], "8m", "2s", "none", "") else {
+        return;
+    };
+    // No transcript key: nothing is archived.
+    let Some(mut c) = Cloud::with(server).await else {
+        return;
+    };
+    c.ui.prompt(&c.sid, "say first").unwrap();
+    assert!(c.answer().1["result"].is_object());
+    let projects = c.server.path("home/.claude/projects");
+    let local = || {
+        let folder = std::fs::read_dir(&projects).ok()?.next()?.ok()?.path();
+        let file = std::fs::read_dir(folder).ok()?.next()?.ok()?.path();
+        let text = std::fs::read_to_string(&file).ok()?;
+        Some((file, text))
+    };
+    let lines = |n: usize| wait(|| local().is_some_and(|(_, t)| t.lines().count() == n));
+    lines(1);
+
+    // The Host brings it back itself.
+    c.server.restart();
+    c.runtime("interrupted");
+    c.ui.prompt(&c.sid, "say second").unwrap();
+    let (_, end) = c.answer();
+    assert_eq!(end["result"]["stopReason"], "end_turn", "{end}");
+    lines(2);
+
+    // The user opens it again later, as `sub --resume` does.
+    c.ui.leave(&c.sid).unwrap();
+    c.server.restart();
+    let cwd = c.server.path("project");
+    let mut ui = c.host.connect("cloud:claude");
+    ui.attach(&c.sid, &cwd).unwrap();
+    ui.leave(&c.sid).unwrap();
+
+    // Without the file the reason says what is missing.
+    std::fs::remove_file(local().unwrap().0).unwrap();
+    let mut ui = c.host.connect("cloud:claude");
+    let error = ui.attach(&c.sid, &cwd).unwrap_err().to_string();
+    assert!(error.contains("neither on this computer"), "{error}");
     c.host.stop();
 }
 

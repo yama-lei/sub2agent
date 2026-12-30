@@ -231,3 +231,70 @@ func TestSubSyncUploadsLocalHistory(t *testing.T) {
 		t.Fatalf("archive holds %d bytes, want %d", len(got), len(body))
 	}
 }
+
+// `sub --resume` of a conversation whose transcript was on this machine
+// failed with "Resource not found" when `sub login` had never been run (or
+// the password had changed since): the server asked for no upload without
+// an archive. Resuming needs only the local file, which is then placed in
+// this one sandbox and never archived.
+func TestLocalSessionResumesWithoutArchive(t *testing.T) {
+	stale := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	for _, tc := range []struct{ name, key, status string }{
+		{"no key", "", proto.TranscriptsOff},
+		{"stale key", stale, proto.TranscriptsKeyStale},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TMPDIR", tmp)
+			seen := filepath.Join(tmp, "seen")
+			srv := startTestServer(t, map[string]string{"claude": fakeClaude(t, tmp, `
+cp "$proj/$sid.jsonl" '`+seen+`'
+echo '{"n":2}' >> "$proj/$sid.jsonl"`)}, nil)
+			// The archive exists, under another key than the stale one.
+			kek, _ := base64.StdEncoding.DecodeString(transcriptKey(t, srv, pw))
+			if _, _, err := srv.CP.TranscriptDEK(context.Background(), srv.UserID, kek); err != nil {
+				t.Fatal(err)
+			}
+			local := []byte("{\"n\":1}\n")
+			now := time.Now().Unix()
+			h := syncHello(tmp, tc.key,
+				proto.TranscriptFile{SessionID: sidA, Size: int64(len(local)), MTime: now},
+				proto.TranscriptFile{SessionID: sidB, Size: 100, MTime: now})
+			h.ResumeID = sidA
+
+			// An older client would not answer: it is not asked.
+			rc := srv.dialRaw(t)
+			rc.send(proto.FrameHello, h)
+			if w := welcomeOf(t, rc); len(w.Transcripts.Need) != 0 {
+				t.Fatalf("asked an older client: %+v", w.Transcripts.Need)
+			}
+			rc.c.Close()
+
+			h.Transcripts.ResumeLocal = true
+			rc = srv.dialRaw(t)
+			rc.send(proto.FrameHello, h)
+			w := welcomeOf(t, rc)
+			if w.Transcripts.Status != tc.status || len(w.Transcripts.Later) != 0 ||
+				len(w.Transcripts.Need) != 1 || w.Transcripts.Need[0].SessionID != sidA {
+				t.Fatalf("welcome %+v, want only the resumed session", w.Transcripts)
+			}
+			sendPrelude(rc, &proto.TranscriptUploadPayload{
+				Agent: "claude", SessionID: sidA, Final: true, SHA256: sha(local),
+				Encoding: "gzip", DataB64: gz(t, local),
+			})
+			got := collectSyncs(t, rc, map[string]int64{sidA: int64(len(local))})
+			if b, _ := os.ReadFile(seen); string(b) != string(local) {
+				t.Fatalf("sandbox file %q, want %q", b, local)
+			}
+			if got[sidA] != "{\"n\":2}\n" {
+				t.Fatalf("mirrored %q", got[sidA])
+			}
+			_ = filepath.WalkDir(tmp, func(p string, _ os.DirEntry, _ error) error {
+				if strings.HasSuffix(p, ".enc") {
+					t.Errorf("archived without a key: %s", p)
+				}
+				return nil
+			})
+		})
+	}
+}

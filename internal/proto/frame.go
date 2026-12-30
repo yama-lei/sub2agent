@@ -117,6 +117,9 @@ type TranscriptHello struct {
 	RewriteToolNames bool   `json:"rewrite_tool_names,omitempty"`
 	// Files are the project's local transcripts, most recent first.
 	Files []TranscriptFile `json:"files,omitempty"`
+	// ResumeLocal: the client uploads the session hello.resume_id names
+	// even when no archive can be opened. Older clients never answer then.
+	ResumeLocal bool `json:"resume_local,omitempty"`
 }
 
 // TranscriptFile is one local transcript: a session's file, or one nested

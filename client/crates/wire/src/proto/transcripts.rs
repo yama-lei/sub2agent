@@ -26,6 +26,10 @@ pub struct TranscriptHello {
     /// The project's local transcripts, most recent first.
     #[serde(skip_serializing_if = "empty")]
     pub files: Vec<TranscriptFile>,
+    /// The client uploads the session `hello.resume_id` names even when the
+    /// server opens no archive.
+    #[serde(skip_serializing_if = "empty")]
+    pub resume_local: bool,
 }
 
 /// One local transcript: a session's file, or one nested under it.

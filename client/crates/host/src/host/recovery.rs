@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sub_wire::acp::{
     INTERRUPTED_INTRO, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
-    META_REPLACES, OFFLINE, ONLINE, STOPPED,
+    META_REPLACES, META_RESUME, OFFLINE, ONLINE, STOPPED,
 };
 
 use super::{Call, Due, Prompt, RpcError, Session, Start, State, Task, ext_error, random_id};
@@ -331,6 +331,9 @@ impl State {
             params["_meta"] = json!({ META_CONNECTION: true });
             if !s.server_session.is_empty() {
                 params["_meta"][META_REPLACES] = s.server_session.clone().into();
+            }
+            if start.load && !s.rec.outcome.is_empty() {
+                params["_meta"][META_RESUME] = s.rec.native_id.clone().into();
             }
         }
         s.call("initialize", raw(&params), Call::Initialize(start));
