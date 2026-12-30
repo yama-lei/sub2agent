@@ -145,6 +145,7 @@ type transcripts struct {
 	known   map[string]*tfile // by key, until mounted
 	mounts  map[string][]byte // by key: client-form bytes to place in the sandbox
 	catchup []proto.TranscriptSyncPayload
+	mounted bool // a transcript was placed in the sandbox
 
 	mu    sync.Mutex        // one tail pass at a time
 	files map[string]*tfile // by sandbox path
@@ -176,7 +177,8 @@ func hexSHA(b []byte) string {
 
 // openTranscripts sets up hello's transcript sync. Sync off (no key, a
 // stale key, no archive) never fails the session: its transcripts are
-// still mirrored to the client, just not archived or mounted.
+// still mirrored to the client, just not archived, and only the session
+// being resumed is mounted, from the client's copy.
 func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *proto.HelloPayload, shadowDir, accountHome string) *transcripts {
 	t := &transcripts{
 		agent:   hello.Agent,
@@ -193,12 +195,16 @@ func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *pro
 	}
 	t.toLocal = newPathMap([2]string{shadowDir, hello.Cwd}, [2]string{accountHome, localHome})
 	t.toSandbox = newPathMap([2]string{hello.Cwd, shadowDir}, [2]string{localHome, accountHome})
-	if th == nil || th.Key == "" || th.Project == "" || !archiveAgent(hello.Agent) || g.cfg.DataDir == "" || !storageIDRe.MatchString(userID) {
+	if th == nil || th.Project == "" || !archiveAgent(hello.Agent) {
 		return t
 	}
+	t.resume = hello.ResumeID
 	box, userDir, status := g.archiveKey(ctx, userID, th.Key)
 	if box == nil {
 		t.status = status
+		if th.ResumeLocal {
+			t.planLocal(th.Files)
+		}
 		return t
 	}
 	t.status, t.box, t.project = proto.TranscriptsOn, box, th.Project
@@ -207,9 +213,28 @@ func (g *Gateway) openTranscripts(ctx context.Context, userID string, hello *pro
 	if limit <= 0 {
 		limit = 50
 	}
-	t.resume = hello.ResumeID
 	t.plan(th.Files, hello.ResumeID, limit)
 	return t
+}
+
+// planLocal asks for the resumed session's own files when there is no
+// archive: they go into this sandbox and nowhere else.
+func (t *transcripts) planLocal(files []proto.TranscriptFile) {
+	for _, f := range files {
+		key := tkey(f.SessionID, f.Subpath)
+		if f.SessionID != t.resume || f.Size == 0 || f.Size > maxTranscriptBytes || t.known[key] != nil {
+			continue
+		}
+		file := &tfile{sid: f.SessionID, sub: f.Subpath, mtime: f.MTime}
+		t.known[key] = file
+		t.need = append(t.need, proto.TranscriptNeed{SessionID: f.SessionID, Subpath: f.Subpath})
+		t.pending[key] = &tupload{f: file}
+	}
+}
+
+// history reports whether the harness can find earlier sessions here.
+func (t *transcripts) history() bool {
+	return t != nil && (t.box != nil || t.mounted)
 }
 
 // archiveKey opens a user's archive with the key `sub login` saved. It
@@ -425,7 +450,7 @@ func (t *transcripts) queueCatchup(f *tfile, cloud []byte, from int64) {
 
 // welcome is the welcome's answer to hello.transcripts.
 func (t *transcripts) welcome() *proto.TranscriptWelcome {
-	return &proto.TranscriptWelcome{Status: t.status, Need: t.need, Later: t.later, Gzip: t.status == proto.TranscriptsOn}
+	return &proto.TranscriptWelcome{Status: t.status, Need: t.need, Later: t.later, Gzip: t.status == proto.TranscriptsOn || len(t.need) > 0}
 }
 
 // pendingLeft counts the uploads the launch waits for.
@@ -486,7 +511,7 @@ func (t *transcripts) upload(tu *proto.TranscriptUploadPayload) error {
 	}
 	f := u.f
 	added := full[f.local:]
-	if len(added) > 0 {
+	if len(added) > 0 && f.arch != "" {
 		encLen, err := appendArchive(t.box, f.arch, t.aadName(f.sid, f.sub), f.encLen, f.local, added)
 		if err != nil {
 			log.Printf("transcripts: %s: %v", t.aadName(f.sid, f.sub), err)
@@ -660,6 +685,7 @@ func (t *transcripts) mount(projDir string) error {
 		f.sandbox = int64(len(sb))
 		f.path = dst
 		t.files[dst] = f
+		t.mounted = true
 	}
 	for key, u := range t.pending {
 		if !u.later {

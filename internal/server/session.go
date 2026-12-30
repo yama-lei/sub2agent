@@ -700,6 +700,11 @@ func (g *Gateway) startSession(
 	if syncBundle != nil {
 		safeSettings = syncBundle.SafeSettings
 	}
+	// Over ACP the id only says what to mount: session/load opens it.
+	resumeID := hello.ResumeID
+	if hello.Mode == proto.ModeACP {
+		resumeID = ""
+	}
 	spec, err := drv.Prepare(drivers.PrepareInput{
 		ShadowDir:    shadowDir,
 		ShadowView:   view.Path(shadowDir),
@@ -707,7 +712,7 @@ func (g *Gateway) startSession(
 		MCPCommand:   append([]string{g.selfExe}, br.MCPArgs()...),
 		RemoteTools:  mcpToolNames(initialTools),
 		Model:        hello.Model,
-		ResumeID:     hello.ResumeID,
+		ResumeID:     resumeID,
 		Mode:         hello.Mode,
 		SafeSettings: safeSettings,
 		IsRoot:       os.Geteuid() == 0,
