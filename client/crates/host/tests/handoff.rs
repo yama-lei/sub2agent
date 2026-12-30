@@ -60,11 +60,6 @@ impl Setup {
 
     /// Conversations of Claude Code and pi here, and one in another folder.
     fn leave(&self) {
-        let key = |ws: &str| -> String {
-            ws.chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .collect()
-        };
         for (ws, words) in [
             (self.f.ws.as_str(), "claude goal"),
             ("/elsewhere", "private goal"),
@@ -81,7 +76,10 @@ impl Setup {
                 ]}}),
                 json!({"type": "assistant", "cwd": ws, "message": {"content": "API_KEY=hidden\nbye"}}),
             ];
-            let dir = self.home.join(".claude/projects").join(key(ws));
+            let dir = self
+                .home
+                .join(".claude/projects")
+                .join(sub_gate::claude_project_key(Path::new(ws)));
             write(&dir.join(format!("{CLAUDE}.jsonl")), &lines);
         }
         let entry = |id: &str, parent: Option<&str>, role: &str, text: &str| {

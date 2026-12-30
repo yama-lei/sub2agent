@@ -32,10 +32,7 @@ fn host(f: &Fixture) -> (Running, PathBuf) {
 
 /// What Claude Code leaves behind, and what the mock agent replays of it.
 fn leave(f: &Fixture, home: &Path, known: bool) -> PathBuf {
-    let key: String =
-        f.ws.chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
+    let key = sub_gate::claude_project_key(Path::new(&f.ws));
     let dir = home.join(".claude/projects").join(key);
     std::fs::create_dir_all(&dir).expect("projects");
     let path = dir.join(format!("{NATIVE}.jsonl"));

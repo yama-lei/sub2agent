@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use serde_json::json;
-use sub_gate::{NativeSession, native_root, native_sessions};
+use sub_gate::{NativeSession, claude_project_key, native_root, native_sessions};
 
 use crate::support::Home;
 
@@ -41,14 +41,8 @@ fn brief(found: &[NativeSession]) -> Vec<(&str, &str, bool)> {
 #[test]
 fn claude_sessions_have_their_titles_and_empty_ones_are_left_out() {
     let home = Home::new(&[]);
-    let key: String = home
-        .ws
-        .to_str()
-        .unwrap()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let dir = home.path.join(".claude/projects").join(key);
+    let dir = home.path.join(".claude/projects");
+    let dir = dir.join(claude_project_key(&home.ws));
     let file = |id: &str| dir.join(format!("{id}.jsonl"));
     let user = |text: &str| json!({"type": "user", "cwd": home.ws, "message": {"role": "user", "content": text}});
     write(
