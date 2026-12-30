@@ -34,6 +34,11 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// And agy starts its edit hook by it.
+	if len(os.Args) > 1 && os.Args[1] == shim.CommandEditHook {
+		shim.RunEditHook(os.Args[2:], os.Stdin, os.Stdout)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 

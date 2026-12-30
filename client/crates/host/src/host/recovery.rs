@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sub_wire::acp::{
     INTERRUPTED_INTRO, LOST_CONNECTION, LOST_UNREACHABLE, LOST_UNSENT, META_CONNECTION,
-    META_REPLACES, META_RESUME, OFFLINE, ONLINE, STOPPED,
+    META_REPLACES, META_RESUME, OFFLINE, ONLINE, QUEUED, STOPPED,
 };
 
 use super::{Call, Due, Prompt, RpcError, Session, Start, State, Task, ext_error, random_id};
@@ -50,9 +50,22 @@ pub(super) struct Down {
 
 pub(super) enum Loss {
     Connection,
-    Exited,
+    /// With how it ended and what it said last, if that is known.
+    Exited(Option<String>),
     /// It ignored a cancel.
     Stuck,
+    /// The conversation opened instead needed its account.
+    Yielded,
+}
+
+impl Loss {
+    /// `text` and, if the agent said why it ended, that as well.
+    fn explain(&self, text: &str) -> String {
+        match self {
+            Loss::Exited(Some(why)) => format!("{text}: {why}"),
+            _ => text.into(),
+        }
+    }
 }
 
 /// The tool calls of one turn, in the order they appeared.
@@ -126,6 +139,10 @@ impl Session {
         self.ready && self.clients.iter().any(|c| !state.opted(*c).print)
     }
 
+    pub(super) fn same_agent(&self, source: &str, agent: &str) -> bool {
+        self.rec.source == source && self.agent.id == agent
+    }
+
     fn cloud(&self) -> bool {
         self.agent.id.starts_with(cloud::PREFIX)
     }
@@ -148,6 +165,7 @@ impl Session {
     fn drop_process(&mut self, grace: Duration) {
         self.process.clear();
         self.offline = false;
+        self.queued = false;
         self.calls.clear();
         self.link.stop(grace);
     }
@@ -353,14 +371,63 @@ impl State {
                     s.server_session = session.into();
                 }
                 s.offline = false;
+                s.queued = false;
                 if s.stopping() {
                     // Only now does the agent hear of it.
                     s.due = Some((Instant::now() + grace, Due::Cancelled));
                 }
             }
+            Some(QUEUED) => {
+                s.queued = true;
+                self.make_room();
+            }
             Some(OFFLINE) => s.offline = true,
             Some(STOPPED) => self.offline_too_long(sid),
             _ => {}
+        }
+    }
+
+    /// A conversation that waits for an account gets the one of an idle
+    /// conversation here: one that nobody has open, or the one its client
+    /// leaves for it. Otherwise the client would keep the old one until the
+    /// new one is there, which waits for the old one's account. Asked again
+    /// whenever a session settles, since the old one may still wind down.
+    pub(super) fn make_room(&mut self) {
+        let waiting: Vec<_> = self
+            .live
+            .iter()
+            .filter(|(_, s)| s.queued)
+            .map(|(sid, _)| sid.clone())
+            .collect();
+        for sid in waiting {
+            let Some(s) = self.live.get(&sid) else {
+                continue;
+            };
+            let idle = |(other, o): &(&String, &Session)| {
+                **other != sid
+                    && o.same_agent(&s.rec.source, &s.agent.id)
+                    && o.accepts_print()
+                    && o.background.is_none()
+            };
+            let left = |(other, o): &(&String, &Session)| {
+                o.clients.is_empty() || (s.leaving.as_ref() == Some(*other) && o.clients.len() == 1)
+            };
+            // One that nobody has open goes first.
+            let found = self
+                .live
+                .iter()
+                .filter(idle)
+                .filter(left)
+                .min_by_key(|(_, o)| o.clients.len())
+                .map(|(other, _)| other.clone());
+            let Some(other) = found else {
+                continue;
+            };
+            // One account is enough.
+            if let Some(s) = self.live.get_mut(&sid) {
+                s.queued = false;
+            }
+            self.lost(&other, &Loss::Yielded);
         }
     }
 
@@ -398,17 +465,17 @@ impl State {
         };
         if s.down.is_some() {
             let why = format!("{} stopped while reopening this conversation", s.agent.id);
+            let why = loss.explain(&why);
             return self.recovery_failed(sid, RpcError::new(INTERNAL, why));
         }
         if !s.recoverable(self) {
-            return self.end(
-                sid,
-                match loss {
-                    Loss::Connection => "the connection to the server was lost",
-                    Loss::Exited => "agent exited",
-                    Loss::Stuck => "agent did not finish after cancellation",
-                },
-            );
+            let why = match loss {
+                Loss::Connection => "the connection to the server was lost",
+                Loss::Exited(_) => "agent exited",
+                Loss::Stuck => "agent did not finish after cancellation",
+                Loss::Yielded => "another conversation needed its account",
+            };
+            return self.end(sid, &loss.explain(why));
         }
         self.interrupt(sid, loss);
     }
@@ -421,9 +488,10 @@ impl State {
         let cloud = s.cloud();
         let why = match loss {
             Loss::Connection => "The connection to the server was lost",
-            Loss::Exited if cloud => "The cloud agent or the connection to it ended",
-            Loss::Exited => "The agent stopped unexpectedly",
+            Loss::Exited(_) if cloud => "The cloud agent or the connection to it ended",
+            Loss::Exited(_) => &loss.explain("The agent stopped unexpectedly"),
             Loss::Stuck => "The agent did not stop in time and was shut down",
+            Loss::Yielded => "Another conversation took its account",
         };
         s.ready = false;
         s.offline = false;

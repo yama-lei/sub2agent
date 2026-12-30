@@ -553,7 +553,19 @@ fn help(keys: &[&str], several: bool, width: u16) -> String {
     }
     // Moving around first: that is what cannot be guessed.
     let questions = if several { "tab next · " } else { "" };
-    format!("{questions}{}", keys.join(" · ")).replace(" to ", " ")
+    let brief = |keys: &[&str]| {
+        let keys = keys.join(" · ").replace(" to ", " ");
+        format!("{questions}{keys} · esc cancel")
+    };
+    crate::dialog::fitting(
+        width,
+        &[
+            &brief(keys),
+            &brief(&keys[..1]),
+            &format!("{questions}esc cancel"),
+            "esc cancel",
+        ],
+    )
 }
 
 fn style(focused: bool, muted: bool) -> Style {
@@ -805,6 +817,22 @@ mod tests {
         let _ = questions.show(0..panel.answers.len()).count();
         let lines = panel.detail.iter().chain(&panel.answers);
         lines.map(|line| format!("{line}\n")).collect()
+    }
+
+    #[test]
+    fn questions_say_at_any_width_how_to_leave_them() {
+        for keys in [
+            ["↑/↓ to choose", "enter to confirm"],
+            ["type your answer", "enter to confirm"],
+        ] {
+            for width in 10..120 {
+                for several in [false, true] {
+                    let help = help(&keys, several, width);
+                    assert!(help.contains("esc"), "{width}: {help}");
+                    assert!(columns(&help) <= width, "{width}: {help}");
+                }
+            }
+        }
     }
 
     /// Presses keys as a user does: each one after a look at the screen.

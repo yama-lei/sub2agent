@@ -348,10 +348,11 @@ impl App {
         self.since = now;
         self.page = None;
         let cwd = self.cwd.clone();
+        let leaving = self.session.as_ref().map(|s| s.session_id().clone());
         let attempt = Arc::new(command);
         self.preparing = Some(attempt.clone());
         self.job = Some(self.spawn(async move {
-            let result = prepare((*attempt).clone(), start, cwd).await;
+            let result = prepare((*attempt).clone(), start, cwd, leaving).await;
             Task::Prepared(attempt, result.map(Box::new))
         }));
     }
@@ -513,14 +514,15 @@ async fn prepare(
     command: AgentCommand,
     start: Start,
     cwd: std::path::PathBuf,
+    leaving: Option<acp::SessionId>,
 ) -> Result<Prepared, String> {
     let (connection, mut receiver) = AgentConnection::connect(command, &App::client_options())
         .await
         .map_err(|e| e.to_string())?;
     let session = match start {
         Start::Reopen(info) => {
-            let request =
-                sessions::load_request(&info, cwd, Vec::new(), connection.caps().host_session());
+            let host = connection.caps().host_session();
+            let request = sessions::load_request(&info, cwd, Vec::new(), host, leaving.as_ref());
             let load = connection
                 .load_session(request)
                 .map_err(|e| e.to_string())?;
@@ -552,8 +554,12 @@ async fn prepare(
             session
         }
         Start::New => {
+            let mut request = acp::NewSessionRequest::new(cwd);
+            if connection.caps().host_session() {
+                request.meta = sessions::leaving_meta(leaving.as_ref());
+            }
             let response = connection
-                .new_session(acp::NewSessionRequest::new(cwd))
+                .new_session(request)
                 .await
                 .map_err(|e| e.to_string())?;
             let mut session = Session::new(response.session_id);

@@ -32,9 +32,15 @@ pub const META_REPLACES: &str = "com.subagent/replaces";
 /// In the same params: the agent's own id of the session that will be
 /// loaded, so its transcript is in the sandbox before the agent starts.
 pub const META_RESUME: &str = "com.subagent/resume";
+/// In a client's `session/new` or `session/load` to the Local Host: the
+/// conversation it leaves for this one. That one's agent may go if the new
+/// one needs its account.
+pub const META_LEAVING: &str = "com.subagent/leaving";
 /// From the cloud worker to the Local Host: `state` is one of the next
-/// three. `online` names the `serverSession`.
+/// four. `online` names the `serverSession`.
 pub const CONNECTION: &str = "_com.subagent/connection";
+/// Every account of the agent is in use: the server has the worker wait.
+pub const QUEUED: &str = "queued";
 pub const ONLINE: &str = "online";
 /// The connection broke; the worker is on its way back to the same agent.
 pub const OFFLINE: &str = "offline";

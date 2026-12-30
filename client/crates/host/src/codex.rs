@@ -575,17 +575,21 @@ impl CodexBridge {
         if thread.is_empty() || item.is_empty() {
             return false;
         }
-        let command = text(&p, "/command");
+        // As the call itself shows it.
+        let command = items::unwrap_shell(text(&p, "/command"));
         let (title, kind, fields): (String, _, &[&str]) = match msg.method.as_str() {
             "item/commandExecution/requestApproval" => {
-                let title = match command {
+                let title = match command.as_str() {
                     "" => "Run a command".into(),
-                    command => format!("Run {command}"),
+                    command => command.into(),
                 };
                 (title, "execute", &["command", "cwd", "reason"])
             }
             "item/fileChange/requestApproval" => (
-                "Apply file changes".into(),
+                self.agents
+                    .change(item)
+                    .unwrap_or("Apply file changes")
+                    .into(),
                 "edit",
                 &["grantRoot", "reason"],
             ),
@@ -595,6 +599,7 @@ impl CodexBridge {
             .iter()
             .filter_map(|f| {
                 let value = p.get(f)?.as_str().filter(|v| !v.is_empty())?;
+                let value = if *f == "command" { &command } else { value };
                 Some((f.to_string(), value.into()))
             })
             .collect();

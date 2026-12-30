@@ -468,7 +468,8 @@
     ],
     "_meta": {
      "com.subagent/tool": {
-      "name": "apply_patch"
+      "name": "apply_patch",
+      "rejected": true
      }
     }
    }

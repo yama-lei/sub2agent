@@ -538,3 +538,44 @@ fn a_resumed_codex_thread_tells_what_was_stopped() {
         assert_eq!(got, want, "{}", case["name"]);
     }
 }
+
+/// The approval said "Run /bin/bash -lc '…'" and the command once more, and
+/// of a file change only that there was one.
+#[test]
+fn codex_approvals_name_the_command_and_the_file() {
+    let mut r = Rig::new();
+    r.agent(
+        json!({"id":5,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":"th1","itemId":"c","command":"/bin/bash -lc 'rm -rf dist'","cwd":"/p"}}),
+    );
+    let call = r.last_client()["params"]["toolCall"].clone();
+    assert_eq!(call["title"], "rm -rf dist");
+    assert_eq!(
+        call["rawInput"],
+        json!({"command": "rm -rf dist", "cwd": "/p"})
+    );
+    // What is not plainly one command stays whole.
+    r.agent(
+        json!({"id":6,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":"th1","itemId":"d","command":"/bin/bash -lc \"echo $HOME\""}}),
+    );
+    let call = r.last_client()["params"]["toolCall"].clone();
+    assert_eq!(call["title"], "/bin/bash -lc \"echo $HOME\"");
+
+    let change = json!({"type":"fileChange","id":"f","status":"inProgress","changes":[
+        {"path":"/p/calc.py","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-a\n+b\n"}]});
+    r.agent(json!({"method":"item/started","params":{"threadId":"th1","item":change}}));
+    let shown = r.last_client()["params"]["update"]["title"].clone();
+    r.agent(
+        json!({"id":7,"method":"item/fileChange/requestApproval","params":{
+        "threadId":"th1","itemId":"f"}}),
+    );
+    let ask = r.last_client()["params"]["toolCall"]["title"].clone();
+    assert!(ask.as_str().is_some_and(|t| t.contains("calc.py")), "{ask}");
+    assert_eq!(ask, shown);
+    let mut declined = change.clone();
+    declined["status"] = "declined".into();
+    r.agent(json!({"method":"item/completed","params":{"threadId":"th1","item":declined}}));
+    let end = r.last_client()["params"]["update"].clone();
+    assert_eq!(end["_meta"]["com.subagent/tool"]["rejected"], true);
+}

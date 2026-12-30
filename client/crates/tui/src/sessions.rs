@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use acp_client::{AcpError, AgentConnection, schema as acp};
 use chrono::{DateTime, Local, Utc};
+use sub_wire::acp::META_LEAVING;
 
 use crate::page::{Action, Reply};
 use crate::picker::{Item, Picker};
@@ -78,16 +79,17 @@ pub fn state_label(info: &acp::SessionInfo) -> &'static str {
     match s["runtime"].as_str() {
         Some("starting") => "starting",
         Some("recovering") => "reconnecting",
-        Some("interrupted") => "interrupted",
         Some("live") => match s["activity"].as_str() {
             Some("running") => "running",
             Some("waiting") => "waiting",
             _ => "idle",
         },
+        // An agent that is gone says nothing about how the turn ended.
         _ => match s["lastOutcome"].as_str() {
             Some("end_turn") => "completed",
             Some("failed") => "failed",
             Some("interrupted" | "cancelled") => "interrupted",
+            _ if s["runtime"] == "interrupted" => "interrupted",
             _ => "history",
         },
     }
@@ -233,17 +235,29 @@ pub(crate) fn load_request(
     cwd: PathBuf,
     dirs: Vec<PathBuf>,
     host: bool,
+    leaving: Option<&acp::SessionId>,
 ) -> acp::LoadSessionRequest {
     let mut request =
         acp::LoadSessionRequest::new(info.session_id.clone(), cwd).additional_directories(dirs);
-    if host && let Some(generation) = generation(info) {
-        request.meta = Some(
-            [("com.subagent/generation".to_string(), generation.into())]
-                .into_iter()
-                .collect(),
-        );
+    if host {
+        let mut meta = leaving_meta(leaving).unwrap_or_default();
+        if let Some(generation) = generation(info) {
+            meta.insert("com.subagent/generation".into(), generation.into());
+        }
+        request.meta = Some(meta).filter(|m| !m.is_empty());
     }
     request
+}
+
+/// Tells the Host which conversation this client leaves for the new one,
+/// whose agent may need the old one's account.
+pub(crate) fn leaving_meta(leaving: Option<&acp::SessionId>) -> Option<acp::Meta> {
+    let id = leaving?.to_string();
+    Some(
+        [(META_LEAVING.to_string(), id.into())]
+            .into_iter()
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -266,6 +280,16 @@ mod tests {
         assert_eq!(id("one").as_deref(), Some("a"));
         assert_eq!(id("two"), None);
         assert_eq!(id("Two").as_deref(), Some("Two"), "ids go first");
+    }
+
+    #[test]
+    fn a_finished_conversation_without_its_agent_was_not_interrupted() {
+        for (outcome, label) in [("end_turn", "completed"), ("interrupted", "interrupted")] {
+            let meta = serde_json::json!({"com.subagent/status":
+                {"runtime": "interrupted", "activity": "idle", "lastOutcome": outcome}});
+            let info = session("a", "One").meta(meta.as_object().cloned());
+            assert_eq!(state_label(&info), label);
+        }
     }
 
     #[test]

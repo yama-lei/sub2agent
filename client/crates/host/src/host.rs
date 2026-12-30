@@ -16,7 +16,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sub_wire::acp::{
-    CONNECTION, DisplayCaps, LOST_AGENT, LOST_CONNECTION, LOST_UNSENT, META_NOT_CONNECTED,
+    CONNECTION, DisplayCaps, LOST_AGENT, LOST_CONNECTION, LOST_UNSENT, META_LEAVING,
+    META_NOT_CONNECTED,
 };
 use sub_wire::config::ClientConfig;
 
@@ -215,6 +216,10 @@ struct Session {
     down: Option<Down>,
     /// The cloud agent runs on, but the connection to it is gone.
     offline: bool,
+    /// The server has no free account for it yet.
+    queued: bool,
+    /// The session its client leaves for it.
+    leaving: Option<String>,
     /// The cloud session, for the next one to replace.
     server_session: String,
     /// The agent can open earlier conversations, as far as known.
@@ -759,11 +764,11 @@ impl Host {
                         .get(session)
                         .map(|x| x.agent.id.clone())
                         .unwrap_or_default();
-                    match why {
+                    match &why {
                         Some(why) => s.logf(&format!("session {session}: {agent} exited: {why}")),
                         None => s.logf(&format!("session {session}: {agent} exited")),
                     }
-                    s.lost(session, &Loss::Exited);
+                    s.lost(session, &Loss::Exited(why));
                 }
             }
         });
@@ -1442,6 +1447,12 @@ impl State {
                 let why = format!("session {} is still starting", rec.id);
                 return self.fail(conn, id, ext_error("conflict", why));
             }
+            if live.down.is_some() && !live.loads {
+                // Its agent is gone for good. Joining would only cost the
+                // client the conversation it has open.
+                let why = format!("{} cannot load earlier sessions", live.agent.id);
+                return self.fail(conn, id, ext_error("historyUnavailable", why));
+            }
             if self.opted(conn).print && !live.accepts_print() {
                 return self.fail(conn, id, ext_error("conflict", "This session is busy. Wait for the active turn to finish or start a new conversation."));
             }
@@ -1476,6 +1487,15 @@ impl State {
         };
         if rec.native_id.is_empty() {
             let why = format!("session {} has no harness history", rec.id);
+            return self.fail(conn, id, ext_error("historyUnavailable", why));
+        }
+        // One that is live has shown what this agent can do. Finding out
+        // again could cost that one its account.
+        let mut live = self.live.values();
+        if !rec.outcome.is_empty()
+            && live.any(|s| s.ready && !s.loads && s.same_agent(&rec.source, &agent.id))
+        {
+            let why = format!("{} cannot load earlier sessions", agent.id);
             return self.fail(conn, id, ext_error("historyUnavailable", why));
         }
         self.start(conn, id, p, rec, agent, &source, true);
@@ -1515,6 +1535,8 @@ impl State {
             ready: false,
             down: None,
             offline: false,
+            queued: false,
+            leaving: p.meta_text(META_LEAVING),
             server_session: String::new(),
             loads: true,
             note: None,
@@ -2659,6 +2681,7 @@ impl State {
         };
         self.announce(sid);
         self.touch();
+        self.make_room();
     }
 
     fn announce(&mut self, sid: &str) {
@@ -2807,7 +2830,7 @@ impl State {
                 {
                     match outcome.as_ref().err().and_then(RpcError::reason).as_deref() {
                         Some(LOST_CONNECTION) => self.lost(sid, &Loss::Connection),
-                        Some(LOST_AGENT) => self.lost(sid, &Loss::Exited),
+                        Some(LOST_AGENT) => self.lost(sid, &Loss::Exited(None)),
                         Some(LOST_UNSENT) => self.prompt_unsent(sid),
                         _ => self.finish_task(sid, outcome),
                     }

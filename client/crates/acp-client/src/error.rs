@@ -1,12 +1,25 @@
 use serde_json::Value;
 
 /// A JSON-RPC error returned by the agent or produced locally by the SDK.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
-#[error("{message} (code {code})")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AcpError {
     pub code: i32,
     pub message: String,
     pub data: Option<Value>,
+}
+
+impl std::error::Error for AcpError {}
+
+impl std::fmt::Display for AcpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)?;
+        // These are used for everything and tell nobody anything.
+        let vague = matches!(self.code, Self::INTERNAL_ERROR | Self::LOCAL_HOST);
+        if vague && !self.message.is_empty() {
+            return Ok(());
+        }
+        write!(f, " (code {})", self.code)
+    }
 }
 
 impl AcpError {
@@ -15,6 +28,8 @@ impl AcpError {
     pub const METHOD_NOT_FOUND: i32 = -32601;
     pub const INVALID_PARAMS: i32 = -32602;
     pub const INTERNAL_ERROR: i32 = -32603;
+    /// Of our own Local Host, whose messages are written for the user.
+    pub const LOCAL_HOST: i32 = -32090;
     pub const REQUEST_CANCELLED: i32 = -32800;
 
     pub fn new(code: i32, message: impl Into<String>) -> Self {

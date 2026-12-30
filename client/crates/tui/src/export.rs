@@ -39,6 +39,7 @@ pub fn markdown(title: Option<&str>, agent: &str, blocks: &[Block]) -> String {
                         StepState::Done => ("x", ""),
                         StepState::Skipped => (" ", " (skipped)"),
                         StepState::Failed => (" ", " (failed)"),
+                        StepState::Stopped => (" ", " (stopped)"),
                         StepState::Active | StepState::Pending => (" ", ""),
                     };
                     format!("- [{mark}] {}{note}", step.text)
@@ -67,6 +68,7 @@ fn answers(asked: &Asked) -> String {
 
 fn status(call: &ToolCall) -> &'static str {
     match call.status {
+        _ if call.rejected() => "rejected",
         _ if call.stopped() => "stopped",
         acp::ToolCallStatus::Completed => "done",
         acp::ToolCallStatus::Failed => "failed",

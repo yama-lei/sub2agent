@@ -51,5 +51,5 @@
 - **入口**：`sub pty agy` 和 `sub --agent cloud:agy`。后者需要带有 `agy acp` 命令的版本。
 - **门户登录**：Google 登录、导入已有凭据。服务端会自动续期，所需的环境变量见[自建服务](../../guide/self-host.md)。
 - **关闭的功能**：自带的命令、文件读写和工作流。除了 deny 规则，还有一个钩子在询问之前拒绝这些工具。
-- **权限**：只有 `remote` MCP 工具可用，所以 `auto` 模式不影响询问。YOLO（`"toolPermission": "always-proceed"`）不再询问 MCP 工具和联网，也不等你审阅实施计划（`artifactReviewPolicy` 同样设为 `always-proceed`），自带的工具仍然禁用。用户设置文件里只读取这一项。
+- **权限**：只有 `remote` MCP 工具可用。在 `sub`（ACP）中，`accept-edits` 和 `auto` 模式下用远程工具修改文件不再询问；`.env*`、`.git`、`.vscode` 等保存密钥或会被其他程序执行的文件仍然询问。远程命令在你的机器上运行，不在 agy 的沙箱里，所以每种模式都询问。账号的初始模式是 `auto` 时同样如此，想逐次确认请切到 `default`。`sub pty agy` 中服务端不知道当前模式，修改文件始终询问。YOLO（`"toolPermission": "always-proceed"`）不再询问 MCP 工具和联网，也不等你审阅实施计划（`artifactReviewPolicy` 同样设为 `always-proceed`），自带的工具仍然禁用。用户设置文件里只读取这一项。
 - **限制**：ACP 会话不保留历史，断开后需要新建对话。

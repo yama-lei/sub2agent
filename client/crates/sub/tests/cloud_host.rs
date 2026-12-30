@@ -955,3 +955,53 @@ fn init_preserves_policy_edits_during_verification() {
     assert!(success);
     assert_eq!(saved.policy.shell, ShellPolicy::Deny);
 }
+
+/// Only a conversation nobody else uses gives its account away, and it
+/// comes back with its history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_is_taken_only_from_a_conversation_that_is_left() {
+    let agent = server::Agent {
+        name: "claude",
+        script: AGENT,
+        acp: true,
+    };
+    let Some(server) = server::Server::start_slots(&[agent], "8m", "2s", "none", "", 1) else {
+        return;
+    };
+    let Some(mut c) = Cloud::with(server).await else {
+        return;
+    };
+    let cwd = c.server.path("project");
+    c.ui.prompt(&c.sid, "say first").unwrap();
+    assert!(c.answer().1["result"].is_object());
+
+    // Another terminal has it open as well: the new one has to wait.
+    let mut second = c.host.connect("cloud:claude");
+    second.attach(&c.sid, &cwd).unwrap();
+    let mut next = c.host.connect("cloud:claude");
+    let params =
+        json!({ "cwd": cwd, "mcpServers": [], "_meta": { "com.subagent/leaving": c.sid } });
+    let opening = std::thread::spawn(move || {
+        let answer = next.call("session/new", params);
+        (next, answer)
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!opening.is_finished(), "it took an account in use");
+    c.runtime("live");
+
+    // That terminal leaves; now it may go.
+    second.detach(&c.sid).unwrap();
+    let (mut next, answer) = opening.join().unwrap();
+    let other = answer.unwrap()["sessionId"].as_str().unwrap().to_string();
+    c.runtime("interrupted");
+
+    // Nobody has the new one open any more, so the first gets the account
+    // back at once, with its history.
+    next.detach(&other).unwrap();
+    c.ui.prompt(&c.sid, "say second").unwrap();
+    let (seen, end) = c.answer();
+    assert_eq!(end["result"]["stopReason"], "end_turn", "{end}");
+    assert!(seen.contains("heard say second"), "{seen}");
+    c.ui.leave(&c.sid).unwrap();
+    c.host.stop();
+}

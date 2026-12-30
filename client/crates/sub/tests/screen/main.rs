@@ -67,6 +67,9 @@ fn a_rejected_edit_is_not_made() {
     app.gone("Do you want");
     app.until("the end of the turn", |s| !s.contents().contains("Working"));
     assert!(!app.text().contains("Applied the edit"), "{}", app.text());
+    // The user did it on purpose: it did not fail.
+    app.see("○ Edit demo.txt  +1 · −1 · rejected");
+    assert!(!app.text().contains("failed"), "{}", app.text());
 }
 
 #[test]

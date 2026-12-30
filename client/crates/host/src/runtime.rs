@@ -1,9 +1,10 @@
 //! One running agent process: the live generation of one session.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -120,7 +121,10 @@ impl Runtime {
             stopping: AtomicBool::new(false),
         };
         let prefix = format!("{}: ", agent.id);
-        spawn(move || log_lines(stderr, &prefix, &log));
+        let (said, last_words) = mpsc::channel();
+        spawn(move || {
+            let _ = said.send(log_lines(stderr, &prefix, &log));
+        });
         let out = rt.stdin.clone();
         spawn(move || write_lines(&out, stdin));
         let bridge = bridge.map(|bridge| {
@@ -159,7 +163,15 @@ impl Runtime {
             stdin.close();
             *lock(&exited.0) = true;
             exited.1.notify_all();
-            sink(Event::Exited(failed.or(status)));
+            let mut why = failed.or(status);
+            if let Some(why) = &mut why
+                && !killed(why)
+                // A program it left behind may keep stderr open.
+                && let Ok(Some(said)) = last_words.recv_timeout(LAST_WORDS)
+            {
+                *why = format!("{why} (its log: {said})");
+            }
+            sink(Event::Exited(why));
         });
         Ok(rt)
     }
@@ -308,18 +320,64 @@ fn write_lines(out: &Outbox, mut stdin: ChildStdin) {
     });
 }
 
+/// How long to wait for the rest of stderr once the agent is gone.
+const LAST_WORDS: Duration = Duration::from_millis(500);
+/// Of stderr this much is searched for the reason why the agent ended.
+const KEPT_LINES: usize = 40;
+const REASON_CHARS: usize = 300;
+
 /// Labels each line an agent writes to stderr. Control characters go: the
-/// log may be shown in a terminal.
-fn log_lines(stderr: impl Read, prefix: &str, log: &Log) {
+/// log may be shown in a terminal. Returns the line that says best why the
+/// agent ended.
+fn log_lines(stderr: impl Read, prefix: &str, log: &Log) -> Option<String> {
+    let mut kept = VecDeque::new();
     let reader = BufReader::with_capacity(64 << 10, stderr);
     for line in reader.split(b'\n') {
         let Ok(line) = line else {
-            return;
+            break;
         };
-        let text = String::from_utf8_lossy(&line);
-        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        let clean = printable(&String::from_utf8_lossy(&line));
         log(&format!("{prefix}{clean}"));
+        if !clean.trim().is_empty() {
+            if kept.len() == KEPT_LINES {
+                kept.pop_front();
+            }
+            kept.push_back(clean.trim().chars().take(REASON_CHARS).collect());
+        }
     }
+    reason(&kept)
+}
+
+/// Whether someone else ended the agent: then its log does not say why.
+fn killed(status: &str) -> bool {
+    ["signal: 9 ", "signal: 15 "]
+        .iter()
+        .any(|signal| status.starts_with(signal))
+}
+
+/// The last line about an error, since a stack trace or a version may
+/// follow it, or else the last line.
+fn reason(lines: &VecDeque<String>) -> Option<String> {
+    let mut last = lines.iter().rev();
+    last.clone()
+        .find(|line| line.to_lowercase().contains("error"))
+        .or_else(|| last.next())
+        .cloned()
+}
+
+/// `text` without colours and other control sequences.
+fn printable(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
+            // Up to the letter that ends the sequence.
+            let _ = chars.by_ref().find(|c| ('@'..='~').contains(c));
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Waits for the process to end and reaps it, under the lock that `kill`

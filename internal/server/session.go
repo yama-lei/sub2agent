@@ -540,6 +540,7 @@ type Session struct {
 	acpInMu      sync.Mutex        // one message per write
 	acpPolicy    *acp.ServerPolicy // mode "acp": filter for editor messages
 	acpFresh     bool              // mode "acp": withdraw session history and sign-in
+	acpModes     *acp.Modes        // mode "acp": set when the edit hook follows the permission mode
 	native       *nativeControl
 	codex        *acp.CodexBridge // mode "acp" with codex: ACP <-> app-server
 	acpReadDone  chan struct{}    // closed once the agent's stdout is drained
@@ -731,7 +732,12 @@ func (g *Gateway) startSession(
 	if hello.Mode == proto.ModeACP {
 		resumeID = ""
 	}
+	var editHook []string
+	if !ask {
+		editHook = append([]string{g.selfExe}, br.EditHookArgs()...)
+	}
 	spec, err := drv.Prepare(drivers.PrepareInput{
+		EditHook:       editHook,
 		ShadowDir:      shadowDir,
 		ShadowView:     view.Path(shadowDir),
 		AccountHome:    accountHome,
