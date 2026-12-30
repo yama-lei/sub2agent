@@ -178,3 +178,23 @@ fn questions() {
         look(&app, "9-done");
     }
 }
+
+/// All that the user had stopped looked like it had gone wrong.
+#[test]
+fn what_the_user_stopped_does_not_look_failed() {
+    let mut app = start("gallery-running", 60, 60, "cards");
+    app.see("Everything is running.");
+    app.keys(crate::ESC);
+    app.see("Interrupted.");
+    save(&app, "gallery-stopped-cards-60");
+    let text = app.text();
+    for shown in [
+        "○ $ sleep 600  stopped",
+        "○ Edit src/pool.js  +1 · −1 · stopped",
+        "○ Explored 1 file, 1 search  1 stopped",
+        "○ 2 agents  2 stopped",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    assert!(!text.contains("failed") && !text.contains('✗'), "{text}");
+}

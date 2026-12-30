@@ -29,6 +29,7 @@ pub(crate) struct About {
     pub subagent: bool,
     pub exit_code: Option<i32>,
     pub measured: Option<u64>,
+    pub stopped: bool,
 }
 
 impl About {
@@ -52,12 +53,17 @@ impl About {
                 .and_then(Value::as_i64)
                 .and_then(|code| i32::try_from(code).ok()),
             measured: number("durationMs").and_then(Value::as_u64),
+            stopped: matches!(
+                text(claude, "nonExecutionKind").as_deref(),
+                Some("interrupted" | "cancelled")
+            ) || number("stopped").and_then(Value::as_bool) == Some(true),
         }
     }
 
     /// Adds what it says to the call; it never takes anything back.
     pub fn add_to(self, tool: &mut ToolCall) -> bool {
         let mut changed = self.subagent && !std::mem::replace(&mut tool.subagent, true);
+        changed |= self.stopped && !std::mem::replace(&mut tool.stopped, true);
         if self.name.is_some() {
             changed |= set(&mut tool.name, self.name);
         }

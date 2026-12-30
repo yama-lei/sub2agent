@@ -2,7 +2,7 @@
 //! their code for `/copy`.
 
 use acp_client::schema as acp;
-use sub_core::{Asked, Block, BlockKind, NoticeLevel, ToolContent};
+use sub_core::{Asked, Block, BlockKind, NoticeLevel, ToolCall, ToolContent};
 
 /// The whole conversation as Markdown. Thoughts are left out.
 pub fn markdown(title: Option<&str>, agent: &str, blocks: &[Block]) -> String {
@@ -16,7 +16,7 @@ pub fn markdown(title: Option<&str>, agent: &str, blocks: &[Block]) -> String {
                 format!("**!{}**{}", shell.command, fenced("", &shell.output))
             }
             BlockKind::Tool(call) => {
-                let mut part = format!("**{}** ({})", call.title, status(call.status));
+                let mut part = format!("**{}** ({})", call.title, status(call));
                 for content in &call.content {
                     match content {
                         ToolContent::Text(text) => part.push_str(&fenced("", text)),
@@ -60,8 +60,9 @@ fn answers(asked: &Asked) -> String {
     rows.collect::<Vec<_>>().join("\n")
 }
 
-fn status(status: acp::ToolCallStatus) -> &'static str {
-    match status {
+fn status(call: &ToolCall) -> &'static str {
+    match call.status {
+        _ if call.stopped() => "stopped",
         acp::ToolCallStatus::Completed => "done",
         acp::ToolCallStatus::Failed => "failed",
         acp::ToolCallStatus::InProgress => "running",

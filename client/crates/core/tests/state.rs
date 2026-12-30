@@ -1438,3 +1438,114 @@ fn an_unsent_message_returns_to_the_input_box() {
         assert!(!last.contains("providerUnavailable"), "{last}");
     }
 }
+
+// --- Calls that the user stopped ---
+
+#[test]
+fn what_the_user_stopped_is_not_called_failed() {
+    let mut s = session();
+    start(&mut s, "a", 1);
+    feed(
+        &mut s,
+        [
+            tool("broken", "A"),
+            tool_status("broken", "failed"),
+            tool("told", "B"),
+            tool("silent", "C"),
+            tool("finished", "D"),
+        ],
+    );
+    assert_eq!(s.cancel(), vec![Effect::Cancel]);
+    // Real agents report the calls they stopped as failed.
+    feed(
+        &mut s,
+        [
+            tool_status("told", "failed"),
+            tool_status("finished", "completed"),
+            finished(1, "cancelled"),
+        ],
+    );
+    let stopped = |id| tool_block(&s, id).stopped();
+    assert!(!stopped("broken"), "it failed before");
+    assert!(stopped("told"));
+    assert!(stopped("silent"));
+    assert!(!stopped("finished"));
+}
+
+#[test]
+fn a_lost_agent_is_not_the_user_stopping_it() {
+    let mut s = session();
+    start(&mut s, "a", 1);
+    feed(&mut s, [tool("open", "A"), exited()]);
+    let call = tool_block(&s, "open");
+    assert_eq!(call.status, acp::ToolCallStatus::Failed);
+    assert!(!call.stopped());
+}
+
+/// Claude Code keeps the interruption as a message of the user, and its
+/// adapter says of each call why it did not run.
+#[test]
+fn a_replayed_interruption_of_claude_is_told_as_one() {
+    for marker in [
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ] {
+        let mut s = session();
+        s.load_started(LoadId(1));
+        feed(
+            &mut s,
+            [
+                user("go"),
+                tool("told", "A"),
+                update(
+                    json!({"sessionUpdate": "tool_call_update", "toolCallId": "told",
+                    "status": "failed",
+                    "_meta": {"claudeCode": {"toolName": "Bash", "nonExecutionKind": "interrupted"}}}),
+                ),
+                tool("silent", "B"),
+                user(marker),
+                user("next"),
+                loaded(1, Ok(json!({}))),
+            ],
+        );
+        assert!(tool_block(&s, "told").stopped());
+        assert!(tool_block(&s, "silent").stopped());
+        let shown = outline(&s);
+        assert_eq!(
+            shown[3..],
+            ["Info: Interrupted.", "user: next"],
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn a_replayed_interruption_of_codex_is_told_as_one() {
+    let mut s = session();
+    s.load_started(LoadId(1));
+    feed(
+        &mut s,
+        [
+            user("go"),
+            tool("c", "A"),
+            update(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "c",
+                "status": "failed", "_meta": {"com.subagent/tool": {"stopped": true}}}),
+            ),
+            update(json!({"sessionUpdate": "session_info_update",
+                "_meta": {"com.subagent/turn": {"stopReason": "cancelled"}}})),
+            loaded(1, Ok(json!({}))),
+        ],
+    );
+    assert!(tool_block(&s, "c").stopped());
+    assert_eq!(outline(&s)[2..], ["Info: Interrupted."]);
+}
+
+/// Only a replay speaks for the user like that.
+#[test]
+fn a_user_may_write_the_words_of_an_interruption() {
+    let mut s = session();
+    start(&mut s, "[Request interrupted by user]", 1);
+    feed(&mut s, [user("[Request interrupted by user]")]);
+    assert_eq!(outline(&s), ["user: [Request interrupted by user]"]);
+}

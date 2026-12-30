@@ -239,7 +239,8 @@ func (b *CodexBridge) replay(thread string, result json.RawMessage) {
 		Thread struct {
 			ID    string
 			Turns []struct {
-				Items []struct {
+				Status string
+				Items  []struct {
 					codexItem
 					Content []struct{ Type, Text string }
 				}
@@ -255,7 +256,11 @@ func (b *CodexBridge) replay(thread string, result json.RawMessage) {
 	for _, turn := range v.Thread.Turns {
 		for _, item := range turn.Items {
 			b.show(func(as codexAgents) []sessionUpdate {
-				return append(as.item(thread, item.codexItem, false, true), as.item(thread, item.codexItem, true, true)...)
+				out := as.item(thread, item.codexItem, false, true)
+				if u := item.cutShort(turn.Status); u != nil {
+					return append(out, sessionUpdate{thread, u})
+				}
+				return append(out, as.item(thread, item.codexItem, true, true)...)
 			})
 			switch item.Type {
 			case "agentMessage":
@@ -269,6 +274,10 @@ func (b *CodexBridge) replay(thread string, result json.RawMessage) {
 					}
 				}
 			}
+		}
+		if turn.Status == "interrupted" {
+			b.update(thread, map[string]any{"sessionUpdate": "session_info_update",
+				"_meta": map[string]any{"com.subagent/turn": map[string]any{"stopReason": "cancelled"}}})
 		}
 	}
 }

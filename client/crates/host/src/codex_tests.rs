@@ -517,3 +517,24 @@ fn codex_questions_keep_their_answers_and_descriptions() {
         json!({"answers":{"db":{"answers":["Redis"]},"os":{"answers":["Linux"]}}})
     );
 }
+
+/// A command that the user had stopped came back as done. The Go bridge
+/// plays the same file in internal/acp/codex_test.go.
+#[test]
+fn a_resumed_codex_thread_tells_what_was_stopped() {
+    let cases = include_str!("../../../../internal/acp/testdata/codex_replay.json");
+    let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let mut r = Rig::new();
+        r.client(json!({"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"th1","cwd":std::env::temp_dir()}}));
+        r.answer(
+            &r.last_agent(),
+            json!({"thread":{"id":"th1","turns":case["turns"]}}),
+        );
+        let want: Vec<_> = case["acp"].as_array().unwrap().iter().collect();
+        let got = r.to_client.iter().map(|m| &m["params"]["update"]);
+        let got: Vec<_> = got.take(want.len()).collect();
+        assert_eq!(got, want, "{}", case["name"]);
+    }
+}

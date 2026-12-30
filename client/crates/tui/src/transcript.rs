@@ -764,6 +764,7 @@ mod tests {
                 said: Vec::new(),
                 time: Default::default(),
                 exit_code: None,
+                stopped: false,
                 asked: None,
             };
             Block {

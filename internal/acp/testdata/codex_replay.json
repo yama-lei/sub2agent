@@ -1,0 +1,239 @@
+[
+  {
+    "name": "the user stopped a command, which codex keeps as running",
+    "turns": [
+      {
+        "id": "t",
+        "status": "interrupted",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "u",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "type": "commandExecution",
+            "id": "a",
+            "command": "npm test",
+            "commandActions": [
+              {
+                "type": "unknown",
+                "command": "npm test"
+              }
+            ],
+            "cwd": "/p",
+            "status": "failed",
+            "exitCode": 1
+          },
+          {
+            "type": "commandExecution",
+            "id": "b",
+            "command": "npm test",
+            "commandActions": [
+              {
+                "type": "unknown",
+                "command": "npm test"
+              }
+            ],
+            "cwd": "/p",
+            "status": "inProgress"
+          }
+        ]
+      }
+    ],
+    "acp": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "go"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "a",
+        "status": "in_progress",
+        "title": "npm test",
+        "kind": "execute",
+        "rawInput": {
+          "command": "npm test"
+        },
+        "_meta": {
+          "com.subagent/tool": {
+            "exitCode": 1
+          }
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "a",
+        "status": "failed",
+        "_meta": {
+          "com.subagent/tool": {
+            "exitCode": 1
+          }
+        }
+      },
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "b",
+        "status": "in_progress",
+        "title": "npm test",
+        "kind": "execute",
+        "rawInput": {
+          "command": "npm test"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "b",
+        "status": "failed",
+        "_meta": {
+          "com.subagent/tool": {
+            "stopped": true
+          }
+        }
+      },
+      {
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+          "com.subagent/turn": {
+            "stopReason": "cancelled"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "a turn that failed did not finish its command",
+    "turns": [
+      {
+        "id": "t",
+        "status": "failed",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "u",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "type": "commandExecution",
+            "id": "b",
+            "command": "npm test",
+            "commandActions": [
+              {
+                "type": "unknown",
+                "command": "npm test"
+              }
+            ],
+            "cwd": "/p",
+            "status": "inProgress"
+          }
+        ]
+      }
+    ],
+    "acp": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "go"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "b",
+        "status": "in_progress",
+        "title": "npm test",
+        "kind": "execute",
+        "rawInput": {
+          "command": "npm test"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "b",
+        "status": "failed"
+      }
+    ]
+  },
+  {
+    "name": "a turn that went well",
+    "turns": [
+      {
+        "id": "t",
+        "status": "completed",
+        "items": [
+          {
+            "type": "userMessage",
+            "id": "u",
+            "content": [
+              {
+                "type": "text",
+                "text": "go"
+              }
+            ]
+          },
+          {
+            "type": "commandExecution",
+            "id": "a",
+            "command": "npm test",
+            "commandActions": [
+              {
+                "type": "unknown",
+                "command": "npm test"
+              }
+            ],
+            "cwd": "/p",
+            "status": "completed",
+            "exitCode": 0
+          }
+        ]
+      }
+    ],
+    "acp": [
+      {
+        "sessionUpdate": "user_message_chunk",
+        "content": {
+          "type": "text",
+          "text": "go"
+        }
+      },
+      {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "a",
+        "status": "in_progress",
+        "title": "npm test",
+        "kind": "execute",
+        "rawInput": {
+          "command": "npm test"
+        },
+        "_meta": {
+          "com.subagent/tool": {
+            "exitCode": 0
+          }
+        }
+      },
+      {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "a",
+        "status": "completed",
+        "_meta": {
+          "com.subagent/tool": {
+            "exitCode": 0
+          }
+        }
+      }
+    ]
+  }
+]

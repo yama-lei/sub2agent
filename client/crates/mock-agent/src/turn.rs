@@ -87,6 +87,11 @@ pub async fn run(
         Flow::Stop(reason) => Ok(reason),
         Flow::Fail(err) => Err(err),
     };
+    if cancel.is_cancelled() {
+        // Claude Code keeps it as a message, which only a replay shows.
+        let marker = acp::ContentChunk::new("[Request interrupted by user]".into());
+        agent.record(&session_id, acp::SessionUpdate::UserMessageChunk(marker));
+    }
     agent.finish_turn(&session_id);
     if let Err(err) = responder
         .respond_with_result(result.map(|reason| acp::PromptResponse::new(reason).meta(meta)))
@@ -94,6 +99,12 @@ pub async fn run(
         log!("failed to answer session/prompt: {err}");
     }
     drop(done);
+}
+
+/// What Claude's adapter says of a call that an interruption ended.
+pub(crate) fn interrupted() -> acp::Meta {
+    let about = serde_json::json!({ "nonExecutionKind": "interrupted" });
+    acp::Meta::from_iter([("claudeCode".to_string(), about)])
 }
 
 enum Flow {
@@ -223,7 +234,7 @@ impl Runner<'_> {
     fn fail_open_calls(&mut self) {
         for id in std::mem::take(&mut self.open_calls) {
             let fields = acp::ToolCallUpdateFields::new().status(acp::ToolCallStatus::Failed);
-            let update = acp::ToolCallUpdate::new(id, fields);
+            let update = acp::ToolCallUpdate::new(id, fields).meta(interrupted());
             if let Flow::Fail(err) = self.send(acp::SessionUpdate::ToolCallUpdate(update)) {
                 log!("failed to end a cancelled tool call: {err}");
                 return;
