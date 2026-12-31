@@ -33,7 +33,7 @@ sub-mock-agent = { path = "crates/mock-agent" }
 sub-wire = { path = "crates/wire" }
 
 # The ACP SDK is used by acp-client and mock-agent only.
-agent-client-protocol = "=5.9.0"
+agent-client-protocol = "=5.10.0"
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 anyhow = "1"
 base64 = "0.23"
