@@ -18,7 +18,7 @@ To look at the interface first, run `sub demo`. It plays a scripted session: no 
 
 ![sub demo: a plan, an approved edit and a test run](/demo.gif)
 
-Update later with `sub update`. It upgrades a client installed globally with npm (on Windows it shows the command to run) and says how to update any other installation.
+On macOS and Linux, a client installed globally with npm updates itself. When you open the interface it checks at most once a day, installs a new version in the background and uses it from the next start; open conversations are not affected. You can also run `sub update` at any time. On Windows and for other installations nothing is installed by itself, and `sub update` says how to update. To turn this off, see [the full-screen settings](../reference/configuration.md#auto-update).
 
 This guide describes the Rust client in the current source. If the help does not list `--agent` and `sessions`, use a client version that has them, or run `make build-client` in the repository root and start `./bin/sub`. The build needs the Rust toolchain named in `client/rust-toolchain.toml`.
 

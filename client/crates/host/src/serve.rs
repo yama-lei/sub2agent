@@ -217,13 +217,23 @@ fn handle(host: &Arc<Host>, peer: &Arc<Peer>, stop_host: &dyn Fn()) {
             if live > 0 {
                 return reply(refuse("sessions are live: close them first", live));
             }
+            if !hello.replace.is_empty() {
+                if hello.replace != version {
+                    return reply(refuse("this Host has another version", 0));
+                }
+                if host.has_clients() {
+                    return reply(refuse("a client is connected", 0));
+                }
+            }
             host.log("stop requested");
             return stop_host();
         }
         "acp" => {}
         op => return reply(refuse(&format!("unknown op {op}"), 0)),
     }
-    if hello.proto != PROTOCOL_VERSION || hello.version != version {
+    // The protocol says what works together, not the release: the user may
+    // upgrade while older terminals are open.
+    if hello.proto != PROTOCOL_VERSION {
         return reply(refuse("version mismatch", 0));
     }
     reply(HelloReply {

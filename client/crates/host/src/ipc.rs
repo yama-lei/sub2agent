@@ -40,6 +40,10 @@ pub struct Hello {
         skip_serializing_if = "Option::is_none"
     )]
     pub cloud_scope: Option<String>,
+    /// With `stop`: the version of the Host to replace. A Host of another
+    /// version, or one that a client uses, stays. Hosts up to 0.2.2 ignore it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub replace: String,
 }
 
 /// The Host's answer to a hello.
@@ -68,9 +72,12 @@ pub enum IpcError {
     #[error("no Local Host is running for this config")]
     NotRunning,
     #[error(
-        "Local Host {running} is running for this config, this sub is {mine}: run `sub host stop`, then retry"
+        "Local Host {running} is running for this config and does not work with this sub, {mine}: finish its work, run `sub host stop`, then retry"
     )]
     Version { running: String, mine: String },
+    /// It went away, or is stopping.
+    #[error("Local Host hello: {0}")]
+    Hello(String),
     #[error("{0}")]
     Other(String),
     #[error(transparent)]
@@ -243,12 +250,12 @@ pub fn dial(paths: &Paths, mut hello: Hello, timeout: Duration) -> Result<Connec
     hello.proto = PROTOCOL_VERSION;
     socket.set_read_timeout(Some(timeout))?;
     socket.set_write_timeout(Some(timeout))?;
-    write_json(&socket, &hello)?;
+    write_json(&socket, &hello).map_err(|e| IpcError::Hello(e.to_string()))?;
     let mut reader = BufReader::with_capacity(MAX_HELLO, socket.try_clone()?);
     let line = match read_line(&mut reader, MAX_HELLO) {
         Ok(Some(line)) => line,
-        Ok(None) => return Err(IpcError::Other("Local Host hello: EOF".into())),
-        Err(e) => return Err(IpcError::Other(format!("Local Host hello: {e}"))),
+        Ok(None) => return Err(IpcError::Hello("EOF".into())),
+        Err(e) => return Err(IpcError::Hello(e.to_string())),
     };
     let reply = serde_json::from_slice::<HelloReply>(&line)
         .ok()
@@ -268,9 +275,15 @@ pub fn dial(paths: &Paths, mut hello: Hello, timeout: Duration) -> Result<Connec
     })
 }
 
-fn simple(paths: &Paths, op: &str, timeout: Duration) -> Result<HelloReply, IpcError> {
+fn simple(
+    paths: &Paths,
+    op: &str,
+    replace: &str,
+    timeout: Duration,
+) -> Result<HelloReply, IpcError> {
     let hello = Hello {
         op: op.into(),
+        replace: replace.into(),
         ..Hello::default()
     };
     let reply = dial(paths, hello, timeout)?.reply;
@@ -282,17 +295,36 @@ fn simple(paths: &Paths, op: &str, timeout: Duration) -> Result<HelloReply, IpcE
 
 /// Checks that a Host answers; the reply has its version.
 pub fn ping(paths: &Paths, timeout: Duration) -> Result<HelloReply, IpcError> {
-    simple(paths, "ping", timeout)
+    simple(paths, "ping", "", timeout)
 }
 
 /// Asks the Host to exit. Busy sessions make it refuse. Allow for both
 /// shutdown grace periods and reaping before the startup lock is released.
 pub fn stop(paths: &Paths) -> Result<HelloReply, IpcError> {
-    simple(paths, "stop", Duration::from_secs(10))
+    simple(paths, "stop", "", Duration::from_secs(10))
+}
+
+/// Asks the Host to exit for another version's, if it is still `version` and
+/// nobody uses it.
+pub fn replace(paths: &Paths, version: &str) -> Result<HelloReply, IpcError> {
+    simple(paths, "stop", version, Duration::from_secs(10))
+}
+
+/// Whether `a` is a later release than `b`. A development build is neither
+/// before nor after anything.
+fn later(a: &str, b: &str) -> bool {
+    match (crate::release(a), crate::release(b)) {
+        (Some(a), Some(b)) => a > b,
+        _ => false,
+    }
 }
 
 /// Opens an ACP connection to the Host of `paths`, starting one with
 /// `start` when none answers. Concurrent callers converge on one Host.
+///
+/// Versions that speak the same protocol work together, so clients and the
+/// Host upgrade one at a time. With `start`, an idle Host of another version
+/// is replaced unless it is a later release; one in use is shared.
 pub fn connect(
     paths: &Paths,
     version: &str,
@@ -322,7 +354,7 @@ fn connect_scoped(
     start: Option<&dyn Fn() -> io::Result<()>>,
     cloud_scope: Option<String>,
 ) -> Result<Connection, IpcError> {
-    let attempt = || {
+    let hello = |version: &str| {
         let hello = Hello {
             version: version.into(),
             op: "acp".into(),
@@ -330,29 +362,53 @@ fn connect_scoped(
             cloud_scope: cloud_scope.clone(),
             ..Hello::default()
         };
-        let conn = dial(paths, hello, Duration::from_secs(5))?;
-        let reply = &conn.reply;
-        if !reply.ok {
-            if reply.proto != PROTOCOL_VERSION || reply.version != version {
+        dial(paths, hello, Duration::from_secs(5))
+    };
+    let attempt = || {
+        let mut conn = hello(version)?;
+        let running = conn.reply.version.clone();
+        let other = conn.reply.proto != PROTOCOL_VERSION || running != version;
+        if !conn.reply.ok && other {
+            // Hosts up to 0.2.2 take their own version only.
+            if start.is_some() && conn.reply.proto == PROTOCOL_VERSION {
+                conn = hello(&running)?;
+            }
+            if !conn.reply.ok {
                 return Err(IpcError::Version {
-                    running: reply.version.clone(),
+                    running,
                     mine: version.into(),
                 });
             }
-            return Err(IpcError::Other(format!("Local Host: {}", reply.error)));
+        }
+        if !conn.reply.ok {
+            return Err(IpcError::Other(format!("Local Host: {}", conn.reply.error)));
         }
         Ok(conn)
     };
-    let first = attempt();
-    let Some(start) = start.filter(|_| matches!(first, Err(IpcError::NotRunning))) else {
-        return first;
+    let Some(start) = start else {
+        return attempt();
     };
-    start().map_err(|e| IpcError::Other(format!("start Local Host: {e}")))?;
+    if let Ok(host) = ping(paths, Duration::from_secs(5))
+        && host.version != version
+        && !later(&host.version, version)
+    {
+        // A refusal means that it is in use: then it is shared.
+        let _ = replace(paths, &host.version);
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut started: Option<Instant> = None;
     loop {
         let next = attempt();
-        if !matches!(next, Err(IpcError::NotRunning)) || Instant::now() > deadline {
+        let retry = matches!(next, Err(IpcError::NotRunning | IpcError::Hello(_)));
+        if !retry || Instant::now() > deadline {
             return next;
+        }
+        // Again after a while: one started beside a stopping Host gives up.
+        if matches!(next, Err(IpcError::NotRunning))
+            && started.is_none_or(|at| at.elapsed() > Duration::from_secs(3))
+        {
+            start().map_err(|e| IpcError::Other(format!("start Local Host: {e}")))?;
+            started = Some(Instant::now());
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -363,8 +419,12 @@ fn connect_scoped(
 /// leader (see [`detach_self`]).
 pub fn start_detached(paths: &Paths, exe: &Path, args: &[&str]) -> io::Result<()> {
     crate::private::create_dir(&paths.state)?;
-    let log = crate::private::append(&paths.log())?;
-    let mut cmd = Command::new(exe);
+    spawn_detached(exe, args, crate::private::append(&paths.log())?)
+}
+
+/// Runs `exe args...` in the background, printing to `log`.
+pub fn spawn_detached(exe: &Path, args: &[&str], log: File) -> io::Result<()> {
+    let mut cmd = Command::new(sub_wire::program::current(exe));
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
@@ -381,8 +441,8 @@ pub fn start_detached(paths: &Paths, exe: &Path, args: &[&str]) -> io::Result<()
     Ok(())
 }
 
-/// Makes an auto-started Host its own session leader, so that it outlives
-/// the terminal that started it.
+/// Makes a process started by [`spawn_detached`] its own session leader, so
+/// that it outlives the terminal that started it.
 pub fn detach_self() {
     #[cfg(unix)]
     let _ = rustix::process::setsid();

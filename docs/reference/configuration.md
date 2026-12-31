@@ -36,6 +36,7 @@ predict = "adaptive"
 | `[transcript].sync` | 是否使用云同步，默认 `false`。由 `sub login` 和 `/settings` 写入，需要服务端为该密钥开启同步。 |
 | `[terminal].predict` | PTY 本地回显预测。可选 `adaptive`、`always`、`never`。 |
 | `[tui].theme` | 全屏界面的主题，可选 `dark`、`light` 或 `none`。未设置时沿用之前的主题。设置非空 `NO_COLOR` 会关闭颜色。 |
+| `[tui].auto_update` | 是否自动更新用 npm 全局安装的客户端，默认开启。设为 `false` 时关闭。 |
 | `[tui].notify` | 当前轮结束时是否发出终端通知。设置为 `true` 时开启，`false` 时关闭。省略时只在终端失去焦点时通知。 |
 
 旧配置里的 `[tools].bridge_local_mcp` 和 `[project].run_local_hooks` 会被忽略，下次保存设置时删除。客户端不会加载项目 MCP 服务或运行本机钩子。
@@ -58,12 +59,21 @@ sub -r --config ~/.config/sub2agent/work.toml
 
 ### 全屏界面
 
-下面两项均可省略。与当前版本一同构建的 Go 回退客户端会保留这些设置。更早的 Go 版本可能会拒绝 `[tui]` 配置。
+下面几项均可省略。与当前版本一同构建的 Go 回退客户端会保留这些设置。更早的 Go 版本可能会拒绝 `[tui]` 配置。
 
 ```toml
 [tui]
 theme = "dark"
 notify = true
+```
+
+#### 自动更新 {#auto-update}
+
+在 `/settings` 里关闭 `auto_update`，或写入下面的设置。0.2.2 及更早的客户端不认识这一项，降级前请先删除它。
+
+```toml
+[tui]
+auto_update = false
 ```
 
 ### 添加本地 Agent {#local-agents}

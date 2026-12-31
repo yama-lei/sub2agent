@@ -29,7 +29,7 @@ pub fn config_path(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 pub fn acp(config: &Path, agent: &str) -> anyhow::Result<()> {
     let paths = Paths::for_config(config)?;
     let start = || -> std::io::Result<()> {
-        let exe = std::env::current_exe()?;
+        let exe = sub_wire::program::own()?;
         let abs = std::path::absolute(config)?;
         let abs = abs.to_string_lossy();
         ipc::start_detached(&paths, &exe, &["host", "--auto", "--config", &abs])
@@ -80,7 +80,7 @@ pub fn host(config: &Path, op: &str, auto: bool, stop: &Stop) -> anyhow::Result<
     };
     let index = Index::open(&paths.index()).context("session index")?;
     let config = std::path::absolute(config)?;
-    let cloud = sub_host::cloud::Cloud::new(&std::env::current_exe()?, &config)
+    let cloud = sub_host::cloud::Cloud::new(&sub_wire::program::own()?, &config)
         .map_err(anyhow::Error::msg)?;
     let load = Arc::new(move || sub_wire::config::load_client(&config).map_err(|e| e.to_string()));
     let mut options = Options::new(VERSION, load, index);

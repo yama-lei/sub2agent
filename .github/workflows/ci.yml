@@ -130,6 +130,12 @@ jobs:
             trap 'rm -rf "$TMPDIR"' EXIT
           fi
           cargo test --locked --no-fail-fast
+      - name: works with the last release, both ways round
+        if: runner.os == 'Linux'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/compat.sh
 
   # Exercise the exact npm packages built on Linux on each native platform.
   client:

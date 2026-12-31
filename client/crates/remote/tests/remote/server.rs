@@ -39,6 +39,10 @@ pub fn binary() -> Option<&'static Path> {
 }
 
 fn build() -> Option<PathBuf> {
+    // A released server, for the test between versions.
+    if let Some(exe) = std::env::var_os("SUB_TEST_SERVER") {
+        return Some(exe.into());
+    }
     if let Err(e) = Command::new("go").arg("version").output() {
         let message = format!("cannot run `go` ({e}): nothing was tested against the server");
         assert!(

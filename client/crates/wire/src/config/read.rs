@@ -101,6 +101,10 @@ fn read_root(
         if s.boolean("notify", &mut notify)? {
             config.tui.notify = Some(notify);
         }
+        let mut auto_update = false;
+        if s.boolean("auto_update", &mut auto_update)? {
+            config.tui.auto_update = Some(auto_update);
+        }
         unknown.add(s);
     }
     unknown.add(top);

@@ -38,9 +38,11 @@ If you used `--config`, run `sub sessions --config <file>` with the same path. I
 
 Early versions kept the session index and input history of all configurations in a folder in one file, so the owner of each record is unknown. After upgrading, the configuration named `config.toml` keeps those records. Other file names start with their own empty folder, and the client neither copies nor deletes old records. To sort them out, exit the sessions involved, stop their Hosts and back up `host/sessions.json` and `tui/history.jsonl` in the original configuration folder. Move records only once you know whose they are, so that an old file does not overwrite newer sessions.
 
-## The Host version does not match after an upgrade
+## The Host still has the old version after an upgrade
 
-Run `sub host status` to see the process. Finish the tasks and exit every connected session in the old version, stop the old Host with `sub host stop`, and open `sub` again. The stop is refused while a task or client still uses the Host.
+This is normal. While conversations use the old Host, a newer `sub` shares it. Once no client is connected and no task runs, the next `sub` you open replaces it with the new version. `sub host status` shows the version that runs.
+
+You only see an error when the two versions speak different internal protocols. Finish the tasks, exit every session, run `sub host stop` and open `sub` again.
 
 ## The Bubblewrap check fails
 

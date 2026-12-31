@@ -18,7 +18,7 @@ sub --help
 
 ![sub demo：查看计划、审批修改、运行测试](/demo.gif)
 
-以后用 `sub update` 更新。用 npm 全局安装的客户端会直接升级（Windows 上显示要运行的命令），其他安装方式会显示更新途径。
+在 macOS 和 Linux 上，用 npm 全局安装的客户端会自动更新：打开界面时每天最多检查一次，在后台装好新版本，下次启动生效，已打开的会话不受影响。也可以随时运行 `sub update`。Windows 和其他安装方式不会自动安装，`sub update` 会显示更新方法。要关闭自动更新，见[全屏界面设置](../reference/configuration.md#auto-update)。
 
 本文介绍当前源码中的 Rust 客户端。如果帮助里没有 `--agent` 和 `sessions`，请使用包含这些命令的客户端版本，或在仓库根目录用 `make build-client` 构建后运行 `./bin/sub`。构建需要 Rust 工具链，版本见 `client/rust-toolchain.toml`。
 

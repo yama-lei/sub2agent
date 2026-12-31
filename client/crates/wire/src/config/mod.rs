@@ -141,6 +141,8 @@ pub struct TuiConfig {
     pub notify: Option<bool>,
     /// How tool calls are laid out; cards when unset.
     pub layout: Option<TuiLayout>,
+    /// Whether an npm installation updates itself; it does when unset.
+    pub auto_update: Option<bool>,
 }
 
 word_enum! {

@@ -68,7 +68,7 @@ fn with_config(ui: &Project) -> anyhow::Result<()> {
     if let Some(path) = &ui.config {
         let config = std::path::absolute(path)?;
         if config::default_client_path().as_deref().ok() != Some(config.as_path()) {
-            let mut child = std::process::Command::new(std::env::current_exe()?);
+            let mut child = std::process::Command::new(sub_wire::program::own()?);
             child
                 .args(std::env::args_os().skip(1))
                 .env("SUB2AGENT_CONFIG", config)
@@ -84,7 +84,7 @@ fn with_config(ui: &Project) -> anyhow::Result<()> {
 
 pub fn relay(name: &str) -> anyhow::Result<AgentCommand> {
     let path = std::path::absolute(config::default_client_path()?)?;
-    let exe = std::env::current_exe()?;
+    let exe = sub_wire::program::own()?;
     let mut args = vec!["acp".into(), name.to_string()];
     if name.is_empty() {
         args = vec!["host-relay".into()];

@@ -36,6 +36,7 @@ This example stops cloud agents from running commands on your machine through sh
 | `[transcript].sync` | Whether to use cloud sync. `false` by default. Written by `sub login` and `/settings`; the server must have sync on for the key. |
 | `[terminal].predict` | Local echo prediction for PTY: `adaptive`, `always` or `never`. |
 | `[tui].theme` | Full-screen theme: `dark`, `light` or `none`. When unset, the previous theme is used. A non-empty `NO_COLOR` turns colors off. |
+| `[tui].auto_update` | Whether a client installed globally with npm updates itself. On by default; `false` turns it off. |
 | `[tui].notify` | Terminal notification at the end of a turn: `true` always, `false` never. When left out, only while the terminal is not focused. |
 
 `[tools].bridge_local_mcp` and `[project].run_local_hooks` in older files are ignored, and removed the next time settings are saved. The client does not load project MCP servers or run hooks on your machine.
@@ -58,12 +59,21 @@ Keep configurations in your personal configuration folder, outside projects. The
 
 ### Full-screen interface
 
-Both settings are optional. The Go fallback client built with the current version keeps them. Older Go versions may refuse a `[tui]` table.
+These settings are optional. The Go fallback client built with the current version keeps them. Older Go versions may refuse a `[tui]` table.
 
 ```toml
 [tui]
 theme = "dark"
 notify = true
+```
+
+#### Automatic updates {#auto-update}
+
+Turn off `auto_update` in `/settings`, or write the setting below. Clients up to 0.2.2 do not know it: remove it before you go back to one of them.
+
+```toml
+[tui]
+auto_update = false
 ```
 
 ### Add local agents {#local-agents}

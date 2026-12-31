@@ -96,7 +96,7 @@ impl Target {
         Ok(Self::Local {
             paths: Paths::for_config(config)?,
             config: std::path::absolute(config)?,
-            exe: Some(std::env::current_exe()?),
+            exe: Some(sub_wire::program::own()?),
         })
     }
 }

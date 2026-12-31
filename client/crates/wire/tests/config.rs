@@ -226,18 +226,21 @@ fn tui_fields_are_optional_and_unknown_settings_are_not_dropped() {
     assert_eq!(tui.theme, None);
     assert_eq!(tui.notify, None);
     assert_eq!(tui.layout, None);
+    assert_eq!(tui.auto_update, None);
     update_client(&path, |c| c.default_agent = "codex".into()).unwrap();
     assert!(!fs::read_to_string(&path).unwrap().contains("[tui]"));
     update_client(&path, |c| {
         c.tui.theme = Some(TuiTheme::Light);
         c.tui.notify = Some(false);
         c.tui.layout = Some(TuiLayout::Compact);
+        c.tui.auto_update = Some(false);
     })
     .unwrap();
     let saved = read_client_file(&path).unwrap();
     assert_eq!(saved.tui.theme, Some(TuiTheme::Light));
     assert_eq!(saved.tui.notify, Some(false));
     assert_eq!(saved.tui.layout, Some(TuiLayout::Compact));
+    assert_eq!(saved.tui.auto_update, Some(false));
     assert_eq!(saved.policy.shell, ShellPolicy::Deny);
     let error = dir.error("[tui]\nnotifiy=true\n");
     assert!(error.contains("tui.notifiy"), "{error}");

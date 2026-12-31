@@ -56,6 +56,9 @@ pub(super) fn client(config: &ClientConfig) -> String {
         if let Some(layout) = config.tui.layout {
             out.string("layout", layout.as_str());
         }
+        if let Some(auto_update) = config.tui.auto_update {
+            out.boolean("auto_update", auto_update);
+        }
     }
     out.text
 }

@@ -224,20 +224,139 @@ fn local_host_refuses_requests_before_initialize() {
     assert_eq!(code(&e), -32600);
 }
 
+/// Dials as a client of `mine` that may start a Host of its own version.
+/// Returns the connection's Host version and the Host it started, if any.
+fn dial_as(
+    f: &Fixture,
+    mine: &str,
+) -> (Result<sub_host::ipc::Connection, IpcError>, Option<Running>) {
+    let started = std::sync::Mutex::new(None);
+    let start = || -> std::io::Result<()> {
+        let listener = ipc::listen(&f.paths).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let r = Running::on(listener, mine, f.mock_config(echo()), fast(), None);
+        *started.lock().expect("lock") = Some(r);
+        Ok(())
+    };
+    let conn = ipc::connect(&f.paths, mine, "", Some(&start));
+    (conn, started.into_inner().expect("lock"))
+}
+
+/// An upgraded client was refused for as long as the old version's Host
+/// lived, and the user had to stop it by hand.
 #[test]
-fn local_host_version_mismatch_is_refused() {
-    let (f, _r) = host(echo());
-    let start = || -> std::io::Result<()> { panic!("started a second Host") };
-    let err = ipc::connect(&f.paths, "2.0", "", Some(&start))
-        .err()
-        .expect("refused");
-    assert!(
-        matches!(&err, IpcError::Version { running, .. } if running == "1.0"),
-        "{err}"
-    );
-    assert!(err.to_string().contains("sub host stop"));
-    let reply = ipc::ping(&f.paths, Duration::from_secs(1)).expect("ping");
-    assert_eq!(reply.version, "1.0");
+fn an_idle_host_of_an_older_version_is_replaced() {
+    let (f, old) = host(echo());
+    let (conn, new) = dial_as(&f, "2.0.0");
+    assert_eq!(conn.expect("connect").reply.version, "2.0.0");
+    assert!(new.is_some());
+    wait_for("the old Host to stop", || old.finished());
+}
+
+/// Upgrading must not cut a conversation that another terminal has open.
+#[test]
+fn a_busy_host_of_another_version_is_shared() {
+    let (f, r) = host(echo());
+    let mut old = Client::dial(&f.paths, "1.0", "");
+    old.init(false);
+    let id = old.new_session(&f.ws);
+
+    let (conn, started) = dial_as(&f, "2.0.0");
+    let mut new = Client::from(conn.expect("connect"));
+    assert!(started.is_none(), "started a second Host");
+    new.init(false);
+    let other = new.new_session(&f.ws);
+    new.prompt(&other, "new");
+    assert_eq!(new.text(), format!("echo:new@{}", f.ws));
+    old.prompt(&id, "old");
+    assert_eq!(old.text(), format!("echo:old@{}", f.ws));
+    assert!(!r.finished());
+}
+
+/// A client that has not opened a session yet is not idle either.
+#[test]
+fn a_host_with_a_client_but_no_session_is_shared() {
+    let (f, r) = host(echo());
+    let mut old = Client::dial(&f.paths, "1.0", "");
+    old.init(false);
+    let (conn, started) = dial_as(&f, "2.0.0");
+    conn.expect("connect");
+    assert!(started.is_none());
+    old.new_session(&f.ws);
+    assert!(!r.finished());
+}
+
+/// A terminal still open from before the upgrade must not undo it.
+#[test]
+fn a_newer_host_is_shared_and_never_replaced() {
+    let f = Fixture::new();
+    let r = Running::start(&f.paths, "0.10.0", f.mock_config(echo()), fast());
+    let (conn, started) = dial_as(&f, "0.9.9");
+    assert_eq!(conn.expect("connect").reply.version, "0.10.0");
+    assert!(started.is_none());
+    assert!(!r.finished());
+}
+
+/// Two clients that upgrade at once agree on a Host: the second one's stop
+/// must not hit the Host that the first has just started.
+#[test]
+fn a_stop_meant_for_an_older_host_spares_its_successor() {
+    let (f, r) = host(echo());
+    let err = ipc::replace(&f.paths, "0.9").expect_err("refused");
+    assert!(err.to_string().contains("version"), "{err}");
+    assert!(!r.finished());
+    ipc::replace(&f.paths, "1.0").expect("stop");
+    wait_for("the Host to stop", || r.finished());
+}
+
+/// Released Hosts take their own version only, so a client of another
+/// version speaks as one of theirs. Without a common protocol it gives up.
+#[test]
+fn a_released_host_that_wants_its_own_version_is_shared_while_busy() {
+    use std::io::{BufRead, BufReader};
+    use sub_host::ipc::{Hello, HelloReply, PROTOCOL_VERSION};
+
+    for proto in [PROTOCOL_VERSION, PROTOCOL_VERSION + 1] {
+        let f = Fixture::new();
+        let listener = std::sync::Arc::new(ipc::listen(&f.paths).expect("listen"));
+        let host = {
+            let listener = listener.clone();
+            std::thread::spawn(move || {
+                while let Ok(socket) = listener.accept() {
+                    let mut line = String::new();
+                    // Nothing comes from a connection that only wakes accept.
+                    if BufReader::new(&socket).read_line(&mut line).unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let hello: Hello = serde_json::from_str(&line).expect("hello");
+                    let error = match hello.op.as_str() {
+                        "ping" => "",
+                        "stop" => "sessions are live: close them first",
+                        _ if hello.proto == proto && hello.version == "0.2.1" => "",
+                        _ => "version mismatch",
+                    };
+                    let reply = HelloReply {
+                        proto,
+                        version: "0.2.1".into(),
+                        ok: error.is_empty(),
+                        error: error.into(),
+                        live: 1,
+                    };
+                    ipc::write_json(&socket, &reply).expect("reply");
+                }
+            })
+        };
+        let (conn, started) = dial_as(&f, "0.2.3");
+        assert!(started.is_none());
+        if proto == PROTOCOL_VERSION {
+            assert_eq!(conn.expect("connect").reply.version, "0.2.1");
+        } else {
+            let err = conn.err().expect("refused");
+            assert!(matches!(&err, IpcError::Version { running, .. } if running == "0.2.1"));
+            assert!(err.to_string().contains("sub host stop"));
+        }
+        listener.wake();
+        host.join().expect("host");
+    }
 }
 
 #[test]

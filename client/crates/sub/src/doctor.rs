@@ -141,19 +141,23 @@ pub async fn run(given: Option<PathBuf>) -> anyhow::Result<i32> {
             line(Mark::Ok, "local host", &text);
         }
         Ok(host) => {
-            broken = true;
             let text = format!(
-                "version {} is still running; finish its work, then: {} host stop",
+                "version {} runs, {} live session(s); {} replaces it once nobody uses it",
                 host.version,
-                prog()
+                host.live,
+                sub_host::VERSION
             );
-            line(Mark::Bad, "local host", &text);
+            line(Mark::Note, "local host", &text);
         }
         Err(IpcError::NotRunning) => line(Mark::Ok, "local host", "starts when needed"),
         Err(error) => {
             broken = true;
             line(Mark::Bad, "local host", &error.to_string());
         }
+    }
+
+    if let Some(news) = crate::update::news() {
+        line(Mark::Note, "update", &news);
     }
 
     let end = match &start {

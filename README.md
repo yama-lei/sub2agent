@@ -67,7 +67,7 @@ See the [quick start](docs/en/guide/quickstart.md) for a walkthrough and the [CL
 npm i -g sub2agent
 ```
 
-The npm package installs `sub` and `sub2agent` and uses a small Node launcher to start the native x64 or arm64 binary. Update it later with `sub update`. If your server offers downloads, use the installer from its portal to get a matching binary without Node.
+The npm package installs `sub` and `sub2agent` and uses a small Node launcher to start the native x64 or arm64 binary. On macOS and Linux it then updates itself in the background (`auto_update = false` under `[tui]` turns that off); `sub update` does it at once. If your server offers downloads, use the installer from its portal to get a matching binary without Node.
 
 ```sh
 curl -fsSL https://agent.example.com/install.sh | sh
@@ -138,7 +138,7 @@ make dist            # server, clients, manifests and npm packages in dist/
 scripts/npm-smoke.sh dist/npm
 ```
 
-The client is built from the Rust workspace in the client directory. Before upgrading, finish any active work, exit connected terminals and run `sub host stop`.
+The client is built from the Rust workspace in the client directory. Clients and servers can be upgraded in any order, and conversations that are open keep the version they started with.
 
 ## Vendor API-key accounts
 
